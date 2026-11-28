@@ -658,7 +658,7 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
                 s.appliedFrame=targetFrame;s.ownsFrame=YES;
                 if(!CGRectEqualToRect(icon.frame,targetFrame))icon.frame=targetFrame;
             }
-            cursorX=MAX(cursorX,CGRectGetMaxX(inGlass)+4.0);
+            cursorX=MAX(cursorX,CGRectGetMaxX(inGlass)+6.0);
             [active addObject:s];
             [visibleStates addObject:s];
             continue;
