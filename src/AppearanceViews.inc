@@ -889,11 +889,12 @@ static NSString *HGAPanelKind(UIViewController *controller) {
 static NSArray<NSString *> *HGACommentSurfaces(void) {
     return @[@"FQCShortVideoCommentPanelTitleView", @"FQCShortVideoCommentTitleView",
         @"FQCShortVideoCommentListCollectionView", @"FQCShortVideoBottomToolBar",
-        @"FQCShortVideoNewEditorView"];
+        @"FQCShortVideoNewEditorView", @"FQReadingNavigationBar",
+        @"FQCShortVideoCommentSearchEntranceView"];
 }
 static NSArray<NSString *> *HGACommentRows(void) {
-    return @[@"FQCShortVideoCommentCommonCell",@"FQCShortVideoCommentReplyCell",
-        @"FQCShortVideoCommentSectionFooterView"];
+    return @[@"FQCShortVideoCommentCell",@"FQCShortVideoCommentCommonCell",
+        @"FQCShortVideoCommentReplyCell",@"FQCShortVideoCommentSectionFooterView"];
 }
 #include "AppearanceShare.inc"
 #include "AppearancePlayerControls.inc"

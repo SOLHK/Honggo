@@ -289,9 +289,10 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
             (!gaussian && [material.effect isKindOfClass:UIBlurEffect.class]),@"Gaussian blur samples behind the native comment list");
         HGAppearanceSet(@"panels.commentMaterial",@"frosted",nil);
         [panel viewDidLayoutSubviews];Layout(material);
-        Check(!gaussian.superlayer && ![material valueForKey:@"gaussianBackdrop"] && material.effect &&
-            [[material valueForKey:@"style"] isEqual:@"regular"] && editor.superview==nativeBlur.contentView,
-            @"frosted glass replaces the Gaussian surface without replacing the comment editor");
+        Check(!gaussian.superlayer && ![material valueForKey:@"gaussianBackdrop"] &&
+            [material.effect isKindOfClass:UIBlurEffect.class] &&
+            [[material valueForKey:@"style"] isEqual:@"blur"] && editor.superview==nativeBlur.contentView,
+            @"frosted glass uses genuine blur rather than clear liquid glass without replacing the comment editor");
         HGAppearanceSet(@"panels.commentMaterial",savedCommentMaterial,nil);
         [panel viewDidLayoutSubviews];Layout(material);
     }
@@ -389,6 +390,57 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
         @"disabling detached comment input restores original edge-to-edge white composer and keyboard alignment");
     HGAppearanceApply(@{@"panels.commentDetachedInput":@YES,@"panels.commentInputMaterial":@"liquid"},nil);
     [popupEditor removeFromSuperview];
+
+    // 7.4.7+ detached comment editor where inputCard is shorter (60pt), positioned at
+    // keyboard height (y=460) directly under editor with an inner rounded UITextView box.
+    FQCShortVideoNewEditorView *directEditor=[[FQCShortVideoNewEditorView alloc] initWithFrame:root.bounds];
+    UIView *directScrim=[[UIView alloc] initWithFrame:directEditor.bounds];
+    directScrim.backgroundColor=[UIColor colorWithWhite:0 alpha:0.30];
+    [directEditor addSubview:directScrim];
+    UIView *directCard=[[UIView alloc] initWithFrame:CGRectMake(0,460,width,60)];
+    directCard.backgroundColor=UIColor.whiteColor;directCard.clipsToBounds=YES;
+    [directEditor addSubview:directCard];
+    UIView *textWrap=[[UIView alloc] initWithFrame:CGRectMake(14,10,width-84,40)];
+    textWrap.backgroundColor=UIColor.systemGray6Color;
+    UITextView *directText=[[UITextView alloc] initWithFrame:CGRectMake(6,4,width-96,32)];
+    directText.backgroundColor=UIColor.systemGray6Color;
+    [textWrap addSubview:directText];[directCard addSubview:textWrap];
+    [root addSubview:directEditor];Layout(directEditor);
+    UIVisualEffectView *directGlass=(id)Find(directCard,@"honggo.appearance.comment.editor");
+    Check(directGlass && fabs(CGRectGetMinX(directGlass.frame)-12)<0.01 &&
+        fabs(CGRectGetWidth(directGlass.frame)-(width-24))<0.01 && fabs(CGRectGetHeight(directGlass.frame)-60)<0.01 &&
+        fabs(directCard.transform.ty+8)<0.01 && [directCard.backgroundColor isEqual:UIColor.clearColor] &&
+        [textWrap.backgroundColor isEqual:UIColor.clearColor] && [directText.backgroundColor isEqual:UIColor.clearColor],
+        @"7.4.7 detached comment editor anchored on UITextView floats even when inputCard is 60pt at keyboard y without sliding wrapper");
+    HGAppearanceSet(@"panels.commentDetachedInput",@NO,nil);Layout(directEditor);
+    Check(!Find(directCard,@"honggo.appearance.comment.editor") && CGAffineTransformIsIdentity(directCard.transform) &&
+        [directCard.backgroundColor isEqual:UIColor.whiteColor] && [textWrap.backgroundColor isEqual:UIColor.systemGray6Color],
+        @"disabling detached comment input restores direct-card editor layout and wrapper color");
+    HGAppearanceSet(@"panels.commentDetachedInput",@YES,nil);
+    [directEditor removeFromSuperview];
+
+    // 7.4.7 comment sheet presented after offscreen layout: viewDidAppear and child surface layout
+    // still mount sheet glass and clear FQCShortVideoCommentCell and opaque modal nav wrapper.
+    FQVTransitionView *lateTransition=[[FQVTransitionView alloc] initWithFrame:root.bounds];
+    lateTransition.backgroundColor=UIColor.blackColor;
+    UIView *modalNavView=[[UIView alloc] initWithFrame:CGRectMake(0,root.bounds.size.height-520,width,520)];
+    modalNavView.backgroundColor=UIColor.whiteColor;
+    [lateTransition addSubview:modalNavView];
+    [root addSubview:lateTransition];
+    FQCShortVideoCommentListViewController *lateComment=[FQCShortVideoCommentListViewController_hmd_subfix_ new];
+    [host addChildViewController:lateComment];[lateComment loadViewIfNeeded];
+    lateComment.view.frame=modalNavView.bounds;lateComment.view.backgroundColor=UIColor.whiteColor;
+    FQCShortVideoBottomToolBar *lateBar=[[FQCShortVideoBottomToolBar alloc] initWithFrame:CGRectMake(0,430,width,90)];
+    lateBar.backgroundColor=UIColor.whiteColor;
+    [lateComment.view addSubview:lateBar];
+    [modalNavView addSubview:lateComment.view];[lateComment didMoveToParentViewController:host];
+    // Trigger ONLY toolbar layout (simulating missed viewDidLayoutSubviews after offscreen init).
+    Layout(lateBar);
+    Check(Find(lateComment.view,@"honggo.appearance.material")!=nil &&
+        [modalNavView.backgroundColor isEqual:UIColor.clearColor],
+        @"comment child surface layout attaches sheet material and clears opaque modal nav wrapper even when controller layout did not rerun");
+    [lateComment.view removeFromSuperview];[lateComment removeFromParentViewController];
+    [lateTransition removeFromSuperview];
 }
 static void RunFeedShareRouteChecks(void) {
     SSShortVideoRightInteractionShareViewManager *manager=[SSShortVideoRightInteractionShareViewManager new];
@@ -735,20 +787,34 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         resolution.shadowLayer=[CALayer layer];
         resolution.shadowLayer.backgroundColor=UIColor.whiteColor.CGColor;
         [resolution.layer insertSublayer:resolution.shadowLayer atIndex:0];
+        // 7.4.7+ speed/resolution chip paints solid white on a child wrapper UIView around the UILabel.
+        FQVShortVideoSettingsOptionView *speedChip=[[FQVShortVideoSettingsOptionView alloc] initWithFrame:CGRectMake(60,310,37,30)];
+        UIView *speedChipPlate=[[UIView alloc] initWithFrame:speedChip.bounds];
+        speedChipPlate.backgroundColor=UIColor.whiteColor;
+        UILabel *speedChipLabel=[[UILabel alloc] initWithFrame:CGRectMake(1,1,35,28)];
+        speedChipLabel.text=@"1x";speedChipLabel.textColor=[UIColor colorWithWhite:0.12 alpha:1];
+        [speedChipPlate addSubview:speedChipLabel];[speedChip addSubview:speedChipPlate];
         FQVShortVideoSettingsSwitchOptionView *speed=[[FQVShortVideoSettingsSwitchOptionView alloc] initWithFrame:CGRectMake(190,310,62,30)];
         speed.selectionBackgroundView=[[UIView alloc] initWithFrame:speed.bounds];[speed addSubview:speed.selectionBackgroundView];
-        [panel.view addSubview:resolution];[panel.view addSubview:speed];
-        [resolution setIsSelected:YES];speed.optionSelected=YES;
+        [panel.view addSubview:resolution];[panel.view addSubview:speedChip];[panel.view addSubview:speed];
+        [resolution setIsSelected:YES];[speedChip setIsSelected:YES];speed.optionSelected=YES;
+        [panel viewDidLayoutSubviews];
+        CGFloat chipLabelWhite=0;
+        [speedChipLabel.textColor getWhite:&chipLabelWhite alpha:NULL];
         Check(CGColorGetAlpha(resolution.layer.backgroundColor)<0.4 &&
             CGColorGetAlpha(resolution.layer.backgroundColor)>0.05 && CGColorGetAlpha(resolution.shadowLayer.backgroundColor)<0.4 &&
+            CGColorGetAlpha(speedChipPlate.layer.backgroundColor)<0.4 &&
+            CGColorGetAlpha(speedChipPlate.layer.backgroundColor)>0.05 &&
+            (!nativeGlass || chipLabelWhite>0.90) &&
             CGColorGetAlpha(speed.selectionBackgroundView.layer.backgroundColor)<0.4 &&
             CGColorGetAlpha(speed.selectionBackgroundView.layer.backgroundColor)>0.05,
-            @"native speed and quality selection use a translucent highlight without hard white tiles");
-        [resolution setIsSelected:NO];speed.optionSelected=NO;
+            @"native speed and quality selection including 7.4.7 child wrapper plates use a translucent highlight with readable text");
+        [resolution setIsSelected:NO];[speedChip setIsSelected:NO];speed.optionSelected=NO;
         Check(CGColorGetAlpha(resolution.layer.backgroundColor)<0.01 &&
+            CGColorGetAlpha(speedChipPlate.layer.backgroundColor)>0.99 &&
             CGColorGetAlpha(speed.selectionBackgroundView.layer.backgroundColor)<0.01,
-            @"moving the selection leaves its previous positions clear");
-        [resolution setIsSelected:YES];speed.optionSelected=YES;
+            @"moving the selection restores child wrapper plate and leaves previous positions clear");
+        [resolution setIsSelected:YES];[speedChip setIsSelected:YES];speed.optionSelected=YES;
         Check([table.backgroundColor isEqual:UIColor.clearColor] && [header.backgroundColor isEqual:UIColor.clearColor] &&
             [destination.backgroundColor isEqual:UIColor.systemGreenColor] && [drawing.backgroundColor isEqual:UIColor.whiteColor],
             @"share sheet clears neutral backings and preserves unknown drawing surfaces");
@@ -804,10 +870,15 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
                 CGRectContainsRect(CGRectInset(mirror.frame,-0.5,-0.5),video.bounds) &&
                 !video.userInteractionEnabled && !renderer.hidden && [transition hitTest:CGPointMake(100,80) withEvent:nil]==outsideTap,
                 @"the longpress glass samples an aspect-filled live renderer beneath the controls and leaves preview and dismissal intact");
-            HGAppearanceSet(@"panels.longpressMaterial",@"blur",nil);Layout(base);
+            HGAppearanceSet(@"panels.longpressMaterial",@"regular",nil);[panel viewDidLayoutSubviews];Layout(base);
+            if(nativeGlass) {
+                Check(!objc_lookUpClass("CAFilter") || mirror.layer.filters.count==1,
+                    @"regular Liquid Glass longpress sheet softens its live video portal so sharp unblurred video never bleeds through");
+            }
+            HGAppearanceSet(@"panels.longpressMaterial",@"blur",nil);[panel viewDidLayoutSubviews];Layout(base);
             Check([base.effect isKindOfClass:UIBlurEffect.class] && Find(panel.view,@"honggo.appearance.sheet.video")==video &&
-                [base.contentView.backgroundColor isEqual:UIColor.clearColor],
-                @"choosing blur for longpress retains the same current video without a solid fill");
+                [base.contentView.backgroundColor isEqual:UIColor.clearColor] && mirror.layer.filters.count==0,
+                @"choosing blur for longpress retains the same current video without double-filtering or a solid fill");
             HGAppearanceSet(@"panels.longpressMaterial",@"inherit",nil);
         }
         HGAppearanceSet(@"panels.longpress",@NO,nil);

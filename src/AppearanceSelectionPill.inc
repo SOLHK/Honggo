@@ -24,7 +24,50 @@ static UIColor *HGASoftRoseMistInkColor(void) {
 @property(nonatomic) HGASelectionColorMode colorMode;
 @property(nonatomic) BOOL lightBackdrop;
 @property(nonatomic) CGFloat pillCornerRadius;
+- (void)hga_syncGeometry;
 @end
+
+static CAAnimation *HGACopyBoundsAnimationTemplate(CALayer *source) {
+    if (!source) return nil;
+    CAAnimation *anim = [source animationForKey:@"bounds.size"] ?: [source animationForKey:@"bounds"];
+    if (!anim) {
+        for (NSString *key in source.animationKeys) {
+            CAAnimation *candidate = [source animationForKey:key];
+            if ([candidate isKindOfClass:CAPropertyAnimation.class]) {
+                NSString *path = ((CAPropertyAnimation *)candidate).keyPath;
+                if ([path isEqual:@"bounds"] || [path isEqual:@"bounds.size"] || [path isEqual:@"position"]) {
+                    anim = candidate;
+                    break;
+                }
+            }
+        }
+    }
+    return anim;
+}
+
+static void HGAApplyMatchedLayerAnimation(CALayer *target, NSString *keyPath, id fromValue, id toValue, CAAnimation *tmpl) {
+    if (!target || !tmpl || !fromValue || !toValue) return;
+    if ([tmpl isKindOfClass:CASpringAnimation.class]) {
+        CASpringAnimation *src = (CASpringAnimation *)tmpl;
+        CASpringAnimation *copy = [CASpringAnimation animationWithKeyPath:keyPath];
+        copy.mass = src.mass;
+        copy.stiffness = src.stiffness;
+        copy.damping = src.damping;
+        copy.initialVelocity = src.initialVelocity;
+        copy.duration = src.duration > 0 ? src.duration : src.settlingDuration;
+        copy.timingFunction = src.timingFunction;
+        copy.fromValue = fromValue;
+        copy.toValue = toValue;
+        [target addAnimation:copy forKey:keyPath];
+    } else {
+        CABasicAnimation *copy = [CABasicAnimation animationWithKeyPath:keyPath];
+        copy.duration = tmpl.duration > 0 ? tmpl.duration : 0.25;
+        copy.timingFunction = tmpl.timingFunction;
+        copy.fromValue = fromValue;
+        copy.toValue = toValue;
+        [target addAnimation:copy forKey:keyPath];
+    }
+}
 
 @implementation HGASelectedPillLayer {
     CALayer *_clipLayer;
@@ -187,6 +230,20 @@ static UIColor *HGASoftRoseMistInkColor(void) {
     if (!isfinite(b.size.width) || !isfinite(b.size.height) || b.size.width <= 0.5 || b.size.height <= 0.5) return;
     CGFloat maxRadius = MIN(b.size.width, b.size.height) * 0.5;
     CGFloat radius = (_pillCornerRadius > 0.5) ? MIN(_pillCornerRadius, maxRadius) : maxRadius;
+    CGRect inset = CGRectInset(b, 0.375, 0.375);
+    CGFloat ir = MAX(0.0, radius - 0.375);
+    CGPathRef nextPath = [UIBezierPath bezierPathWithRoundedRect:inset cornerRadius:ir].CGPath;
+
+    CAAnimation *tmpl = HGACopyBoundsAnimationTemplate(self) ?: HGACopyBoundsAnimationTemplate(self.superlayer);
+    BOOL animate = (tmpl != nil && !CGRectIsEmpty(_clipLayer.bounds));
+    CALayer *clipPres = _clipLayer.presentationLayer;
+    CAShapeLayer *maskPres = _rimMaskLayer.presentationLayer;
+    CGRect oldClipBounds = clipPres ? clipPres.bounds : _clipLayer.bounds;
+    CGPoint oldClipPos = clipPres ? clipPres.position : _clipLayer.position;
+    CGFloat oldRadius = clipPres ? clipPres.cornerRadius : _clipLayer.cornerRadius;
+    CGPathRef oldPath = (maskPres && maskPres.path) ? maskPres.path : _rimMaskLayer.path;
+    CGPoint nextPos = CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b));
+
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _clipLayer.frame = b;
@@ -195,11 +252,24 @@ static UIColor *HGASoftRoseMistInkColor(void) {
     _pinkGlowLayer.frame = b;
     _topBevelLayer.frame = b;
     _rimGradientLayer.frame = b;
-    CGRect inset = CGRectInset(b, 0.375, 0.375);
-    CGFloat ir = MAX(0.0, radius - 0.375);
     _rimMaskLayer.frame = b;
-    _rimMaskLayer.path = [UIBezierPath bezierPathWithRoundedRect:inset cornerRadius:ir].CGPath;
+    _rimMaskLayer.path = nextPath;
     [CATransaction commit];
+
+    if (animate) {
+        NSValue *fromBoundsVal = [NSValue valueWithCGRect:oldClipBounds];
+        NSValue *toBoundsVal = [NSValue valueWithCGRect:b];
+        NSValue *fromPosVal = [NSValue valueWithCGPoint:oldClipPos];
+        NSValue *toPosVal = [NSValue valueWithCGPoint:nextPos];
+        for (CALayer *child in @[_clipLayer, _baseFillLayer, _pinkGlowLayer, _topBevelLayer, _rimGradientLayer, _rimMaskLayer]) {
+            HGAApplyMatchedLayerAnimation(child, @"bounds", fromBoundsVal, toBoundsVal, tmpl);
+            HGAApplyMatchedLayerAnimation(child, @"position", fromPosVal, toPosVal, tmpl);
+        }
+        HGAApplyMatchedLayerAnimation(_clipLayer, @"cornerRadius", @(oldRadius), @(radius), tmpl);
+        if (oldPath && nextPath) {
+            HGAApplyMatchedLayerAnimation(_rimMaskLayer, @"path", (__bridge id)oldPath, (__bridge id)nextPath, tmpl);
+        }
+    }
 }
 
 - (void)setBounds:(CGRect)bounds {
@@ -310,16 +380,45 @@ static HGASelectedPillView *HGASyncSelectedPillViewInHost(UIView *host,
     return pill;
 }
 
+static unsigned int HGAInsertIndexForSelectionPillInLayer(CALayer *hostLayer, CALayer *pillLayer) {
+    NSArray<CALayer *> *subs = hostLayer.sublayers;
+    unsigned int insertIdx = 0;
+    for (NSUInteger i = 0; i < subs.count; i++) {
+        CALayer *sub = subs[i];
+        if (sub == pillLayer) continue;
+        id delegate = sub.delegate;
+        NSString *clsName = delegate ? NSStringFromClass([delegate class]) : NSStringFromClass(sub.class);
+        if ([clsName containsString:@"Portal"] || [clsName containsString:@"Content"] ||
+            [clsName containsString:@"Icon"] || [clsName containsString:@"Label"] ||
+            [clsName containsString:@"Image"] || [clsName containsString:@"Button"] ||
+            [clsName containsString:@"Lifted"]) {
+            break;
+        }
+        insertIdx = (unsigned int)(i + 1);
+    }
+    return insertIdx;
+}
+
 static void HGASyncSelectionLayerBounds(UIView *selView) {
     if (!selView) return;
     HGASelectedPillLayer *pillLayer = objc_getAssociatedObject(selView, &HGASelectedPillLayerKey);
     if (!pillLayer) return;
+    CGRect target = selView.bounds;
+    if (CGRectEqualToRect(pillLayer.frame, target)) return;
+    CAAnimation *tmpl = HGACopyBoundsAnimationTemplate(selView.layer);
+    CALayer *pres = pillLayer.presentationLayer;
+    CGRect oldBounds = pres ? pres.bounds : pillLayer.bounds;
+    CGPoint oldPos = pres ? pres.position : pillLayer.position;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if (!CGRectEqualToRect(pillLayer.frame, selView.bounds)) {
-        pillLayer.frame = selView.bounds;
-    }
+    pillLayer.frame = target;
     [CATransaction commit];
+    if (tmpl && !CGRectIsEmpty(oldBounds)) {
+        CGPoint nextPos = CGPointMake(CGRectGetMidX(target), CGRectGetMidY(target));
+        HGAApplyMatchedLayerAnimation(pillLayer, @"bounds", [NSValue valueWithCGRect:oldBounds], [NSValue valueWithCGRect:target], tmpl);
+        HGAApplyMatchedLayerAnimation(pillLayer, @"position", [NSValue valueWithCGPoint:oldPos], [NSValue valueWithCGPoint:nextPos], tmpl);
+        [pillLayer hga_syncGeometry];
+    }
 }
 
 static void HGAEnsureTabSelectionBoundsHook(Class targetClass) {
@@ -330,7 +429,8 @@ static void HGAEnsureTabSelectionBoundsHook(Class targetClass) {
     NSString *name = NSStringFromClass(targetClass);
     if (!name.length || [hooked containsObject:name]) return;
     // Scope strictly to UIKit's private floating tab selection surfaces.
-    if (![name containsString:@"TabSelectionView"] && ![name containsString:@"SelectionPlatter"]) return;
+    if (![name containsString:@"TabSelectionView"] && ![name containsString:@"SelectionPlatter"] &&
+        ![name containsString:@"LiquidLensView"]) return;
     Method method = class_getInstanceMethod(targetClass, @selector(layoutSubviews));
     const char *enc = method ? method_getTypeEncoding(method) : NULL;
     if (!enc || strcmp(enc, "v16@0:8") != 0) return;
@@ -372,7 +472,8 @@ static HGASelectedPillLayer *HGASyncSelectedPillLayerInView(UIView *selView,
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     if (pillLayer.superlayer != selView.layer) {
-        [selView.layer addSublayer:pillLayer];
+        unsigned int idx = HGAInsertIndexForSelectionPillInLayer(selView.layer, pillLayer);
+        [selView.layer insertSublayer:pillLayer atIndex:idx];
     }
     if (!CGRectEqualToRect(pillLayer.frame, selView.bounds)) {
         pillLayer.frame = selView.bounds;

@@ -261,14 +261,23 @@ static void RunPlayerGestureChecks(UIView *root) {
     player.isSeriesType=YES;touch.hit=comment;
     Check(surface && !other && ![driver gestureRecognizer:tap shouldReceiveTouch:touch],
         @"non-drama surfaces and the native action rail retain their touches");
+    FQCShortVideoDanmakuContainerView *danmaku=[[FQCShortVideoDanmakuContainerView alloc] initWithFrame:player.bounds];
+    [player addSubview:danmaku];HGAppearanceProcessView(danmaku);
     HGAGesturePinchFixture *sample=[HGAGesturePinchFixture new];
     sample.phase=UIGestureRecognizerStateBegan;sample.scale=1.05;[driver pinched:sample];
     sample.phase=UIGestureRecognizerStateChanged;sample.scale=1.3;[driver pinched:sample];
     sample.scale=0.7;[driver pinched:sample];
     Check(HGAGestureChromeCovered(comment) && HGAGestureChromeCovered(player.fullscreenBtn) &&
+        HGAGestureChromeCovered(danmaku) &&
         HGAGestureChromeCovered(entry) && HGAGestureChromeCovered(header) && HGAGestureChromeCovered(dock) &&
         !HGAGestureChromeCovered(otherEntry) && player.userInteractionEnabled && ![driver gestureRecognizerShouldBegin:tap],
-        @"spread covers only this list's HUD and its enclosing header and dock; the paging surface stays interactive");
+        @"spread covers only this list's HUD, danmaku when keep-danmaku is off, and enclosing header and dock; the paging surface stays interactive");
+    HGAppearanceSet(@"gestures.pinchCleanKeepDanmaku",@YES,nil);
+    Check(!HGAGestureChromeCovered(danmaku) && HGAGestureChromeCovered(comment) && HGAGestureChromeCovered(dock),
+        @"enabling pinchCleanKeepDanmaku live immediately reveals danmaku while keeping other clean-screen HUD hidden");
+    HGAppearanceSet(@"gestures.pinchCleanKeepDanmaku",@NO,nil);
+    Check(HGAGestureChromeCovered(danmaku) && HGAGestureChromeCovered(comment),
+        @"disabling pinchCleanKeepDanmaku live hides danmaku again during active pinch clean");
     [progress.layer removeAllAnimations];[titleColumn.layer removeAllAnimations];
     Check(titleColumn.layer.mask && progress.layer.mask && progress.layer.mask!=nativeMask && !info.layer.mask,
         @"a host fade reset cannot reveal the real progress rail or title column, and their full-screen owner stays interactive");

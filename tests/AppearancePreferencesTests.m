@@ -179,6 +179,13 @@ int main(void) {@autoreleasepool {
     Check([HGAppearanceSearch(@"双指清屏").firstObject[@"key"] isEqual:@"gestures.pinchClean"] &&
         [HGAppearanceSearch(@"双击评论").firstObject[@"key"] isEqual:@"gestures.doubleTapComments"],
         @"global search recognizes the commonly used gesture names");
+    Check(!HGAppearanceFlag(@"gestures.pinchCleanKeepDanmaku") &&
+        HGAppearanceSet(@"gestures.pinchCleanKeepDanmaku",@YES,nil) &&
+        HGAppearanceFlag(@"gestures.pinchCleanKeepDanmaku") &&
+        [HGAppearanceSearch(@"双指全屏").firstObject[@"key"] isEqual:@"gestures.pinchCleanKeepDanmaku"] &&
+        [HGAppearanceSearch(@"保留弹幕").firstObject[@"key"] isEqual:@"gestures.pinchCleanKeepDanmaku"] &&
+        HGAppearanceSet(@"gestures.pinchCleanKeepDanmaku",@NO,nil),
+        @"pinch-clean danmaku visibility toggle defaults off, validates cleanly and is searchable");
     Check([HGAppearanceSearch(@"暂停显示控件").firstObject[@"key"] isEqual:@"gestures.cleanWhilePlaying"] &&
         !HGAppearanceFlag(@"gestures.cleanWhilePlaying"), @"automatic playback clean is searchable and opt-in");
     Check([HGAppearanceSearch(@"评论区上移").firstObject[@"key"] isEqual:@"player.commentMovesVideo"] &&

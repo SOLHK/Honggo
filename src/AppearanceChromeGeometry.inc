@@ -409,11 +409,16 @@ static UIViewController *HGAHeaderToolOwner(UIView *source,SEL selector) {
         self.channelRefraction.frame=targetBounds;
     self.channelRefraction.materialCornerRadius=radius;
     BOOL customColor=self.headerSelectionColor!=HGASelectionColorDefault;
-    HGASelectedPillView *pill=HGASyncSelectedPillViewInHost(lens,self.headerSelectionColor,
-        self.headerSelectionColor==HGASelectionColorSoftRoseMist,0,1.0,@"honggo.appearance.header.selectionPill");
+    BOOL liftedGlass=lifted && self.channelRefraction!=nil;
+    HGASelectionColorMode activePillMode=(liftedGlass && self.headerSelectionColor==HGASelectionColorSoftRoseMist) ?
+        HGASelectionColorRoseMistGlass : self.headerSelectionColor;
+    BOOL pillLight=(self.headerSelectionColor==HGASelectionColorSoftRoseMist);
+    CGFloat pillAlpha=(liftedGlass && self.headerSelectionColor==HGASelectionColorSoftRoseMist) ? 0.78 : 1.0;
+    HGASelectedPillView *pill=HGASyncSelectedPillViewInHost(lens,activePillMode,
+        pillLight,0,pillAlpha,@"honggo.appearance.header.selectionPill");
     if (pill && self.channelRefraction) [lens bringSubviewToFront:pill];
     if (self.channelRefraction) {
-        if (lifted && self.headerSelectionColor!=HGASelectionColorSoftRoseMist) {
+        if (lifted) {
             [self.channelRefraction.layer removeAnimationForKey:@"opacity"];
             self.channelRefraction.alpha=1;
             self.channelRefraction.hidden=NO;

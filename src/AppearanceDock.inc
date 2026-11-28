@@ -560,8 +560,11 @@ static UIImage *HGADockSystemImage(NSString *symbol,NSString *caption,CGFloat si
         cache=[NSCache new];
         cache.countLimit=64;
     });
-    NSString *cacheKey=[NSString stringWithFormat:@"%@|%@|%.2f|%@|%d|%@",
-        symbol ?: @"",caption ?: @"",size,HGADockColorCacheToken(color),selected,HGADockColorCacheToken(edge)];
+    UIFont *baseFont=[UIFont systemFontOfSize:symbol ? 11 : 15 weight:selected ? UIFontWeightSemibold : UIFontWeightRegular];
+    UIFont *font=(caption && HGAppearanceFlag(@"fonts.enabled")) ? HGAConfiguredFont(baseFont) : baseFont;
+    NSString *cacheKey=[NSString stringWithFormat:@"%@|%@|%.2f|%@|%d|%@|%@|%.2f",
+        symbol ?: @"",caption ?: @"",size,HGADockColorCacheToken(color),selected,HGADockColorCacheToken(edge),
+        font.fontName ?: @"",font.pointSize];
     UIImage *cached=[cache objectForKey:cacheKey];
     if(cached)return cached;
     UIImageSymbolConfiguration *config=[UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightMedium];
@@ -575,7 +578,10 @@ static UIImage *HGADockSystemImage(NSString *symbol,NSString *caption,CGFloat si
     }
     // The floating provider can collapse its title slot independently of the
     // image when the feed scrolls. Put the complete tab face inside the lens.
-    UIFont *font=[UIFont systemFontOfSize:glyph ? 11 : 15 weight:selected ? UIFontWeightSemibold : UIFontWeightRegular];
+    if(!glyph && symbol) {
+        UIFont *textOnlyBase=[UIFont systemFontOfSize:15 weight:selected ? UIFontWeightSemibold : UIFontWeightRegular];
+        font=HGAppearanceFlag(@"fonts.enabled") ? HGAConfiguredFont(textOnlyBase) : textOnlyBase;
+    }
     NSDictionary *ink=@{NSForegroundColorAttributeName:color,NSFontAttributeName:font};
     CGSize text=caption ? [caption sizeWithAttributes:ink] : CGSizeZero;
     CGSize glyphSize=glyph ? glyph.size : CGSizeZero;
@@ -933,7 +939,10 @@ static void HGADockSetViewGeometry(UIView *view,CGAffineTransform transform,CGPo
     NSMutableArray<NSNumber *> *enabled=[NSMutableArray arrayWithCapacity:keys.count];
     for(NSString *key in keys)[enabled addObject:@([(UIControl *)[self.targets objectForKey:key] isEnabled])];
     BOOL separateFeedCaptions=[self usesFeedMotion] && [content isEqual:@"both"];
-    NSArray *signature=@[keys,content,@(size),selectedInk,normal,enabled,@(videoClear),@(separateFeedCaptions),@(selColor)];
+    BOOL customFonts=HGAppearanceFlag(@"fonts.enabled");
+    UIFont *sigFont=customFonts ? HGAConfiguredFont([UIFont systemFontOfSize:11]) : nil;
+    NSArray *signature=@[keys,content,@(size),selectedInk,normal,enabled,@(videoClear),@(separateFeedCaptions),@(selColor),
+        @(customFonts),sigFont.fontName ?: @"",@(sigFont ? sigFont.pointSize : 0.0)];
     if([self.systemItemSignature isEqualToArray:signature])return NO;
     self.systemTabBar.tintColor=selectedInk;
     self.systemTabBar.unselectedItemTintColor=normal;
@@ -1582,8 +1591,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     BOOL systemEligible=NO;
     if(@available(iOS 26.0,*))
         systemEligible=nativeGlass && liquidSelection && fabs(self.hostBar.frame.origin.x)<=2.0 && !self.collapsed && visible.count>1 &&
-            radius>=height/2-0.5 &&
-            ([content isEqual:@"icon"] || !HGAppearanceFlag(@"fonts.enabled"));
+            radius>=height/2-0.5;
     BOOL useSystem=NO;
     BOOL tracking=self.pressedTab || self.selectionDragging || self.selectionSettling || self.motionMaterialPresented;
     BOOL nativePreview=tracking && self.systemDockActive && self.quietSystemTouches;
@@ -2181,8 +2189,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             if([self placeQuietLensAtX:clampedX button:destination]) {
                 if(self.selectionDragging && !UIAccessibilityIsReduceMotionEnabled()) {
                     CGFloat norm=MIN(1.0,fabs(self.dragVelocityX)/1400.0);
-                    CGAffineTransform stretch=norm>0.02 ?
-                        CGAffineTransformMakeScale(1.0+norm*0.038,1.0-norm*0.024) : CGAffineTransformIdentity;
+                    CGAffineTransform stretch=CGAffineTransformMakeScale(1.03+norm*0.055,1.07-norm*0.045);
                     if(!CGAffineTransformEqualToTransform(self.quietDragLens.transform,stretch))
                         self.quietDragLens.transform=stretch;
                 }
@@ -2215,12 +2222,18 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
                 }
                 self.dragHoveredTab=destination;
             }
-            if(self.dragLens && !self.dragLens.hidden && !UIAccessibilityIsReduceMotionEnabled()) {
+            if(!UIAccessibilityIsReduceMotionEnabled()) {
                 CGFloat norm=MIN(1.0,fabs(self.dragVelocityX)/1400.0);
-                CGAffineTransform stretch=norm>0.02 ?
-                    CGAffineTransformMakeScale(1.0+norm*0.038,1.0-norm*0.024) : CGAffineTransformIdentity;
-                if(!CGAffineTransformEqualToTransform(self.dragLens.transform,stretch))
-                    self.dragLens.transform=stretch;
+                if(self.dragLens && !self.dragLens.hidden) {
+                    CGAffineTransform stretch=CGAffineTransformMakeScale(1.03+norm*0.055,1.07-norm*0.045);
+                    if(!CGAffineTransformEqualToTransform(self.dragLens.transform,stretch))
+                        self.dragLens.transform=stretch;
+                } else if(HGADockLiquidSelection()) {
+                    CGAffineTransform stretch=CGAffineTransformMakeScale(
+                        norm>0.02 ? (1.0+norm*0.065) : 1.0,1.06-norm*0.045);
+                    if(!CGAffineTransformEqualToTransform(self.selection.transform,stretch))
+                        self.selection.transform=stretch;
+                }
             }
         }
         // Move a single selection surface while the finger is down.
@@ -2248,6 +2261,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     [self.selection.layer removeAllAnimations];
     [self.dragLens.layer removeAllAnimations];
     [self.selectionHighlight.layer removeAllAnimations];
+    self.selection.transform=CGAffineTransformIdentity;
     self.dragLens.transform=CGAffineTransformIdentity;
     self.dragLens.alpha=1;
     self.dragLens.hidden=YES;
@@ -2262,15 +2276,19 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
 - (void)prepareSelectionLens {
     // Never stack a second UIGlassEffect lens inside a glass capsule: nested
     // Clear/Regular backdrop layers double-refract background covers and warp glyphs.
-    // Reserve the moving optical lens strictly for the non-glass flat segment track,
-    // and skip it for matte SoftRoseMist so the resting pill behind buttons glides unobstructed.
+    // Reserve the moving optical lens for the non-glass flat segment track,
+    // keeping translucent sakura-mist glass alive during travel for custom colors.
     HGASelectionColorMode selColor=HGASelectionColorModeForKey(@"dock.selectionColor");
     if(!self.flatSegments || !HGADockLiquidSelection() || !HGNativeGlassConfigured() ||
-        UIAccessibilityIsReduceTransparencyEnabled() || selColor==HGASelectionColorSoftRoseMist) {
+        UIAccessibilityIsReduceTransparencyEnabled()) {
         [self.dragLens removeFromSuperview];self.dragLens=nil;
         self.dragLensIsCapsule=NO;self.dragLensCornerRadius=0;
         return;
     }
+    BOOL customSel=(selColor!=HGASelectionColorDefault);
+    BOOL lensLightTint=(selColor==HGASelectionColorSoftRoseMist) ? YES : self.feedLightSurface;
+    CGFloat lensPillAlpha=(selColor==HGASelectionColorSoftRoseMist) ? 0.78 : 1.0;
+    HGASelectionColorMode lensPillMode=customSel ? HGASelectionColorRoseMistGlass : HGASelectionColorDefault;
     if(@available(iOS 26.0,*)) {
         if([self.dragLens.effect isKindOfClass:UIGlassEffect.class] &&
             ((UIGlassEffect *)self.dragLens.effect).interactive!=HGAppearanceFlag(@"dock.haptics")) {
@@ -2282,9 +2300,8 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             self.dragLens.overrideUserInterfaceStyle=self.capsule.overrideUserInterfaceStyle;
             if(@available(iOS 17.0,*))[self.dragLens updateTraitsIfNeeded];
         }
-        HGASyncSelectedPillViewInHost(self.dragLens,
-            selColor==HGASelectionColorRoseMistGlass ? HGASelectionColorRoseMistGlass : HGASelectionColorDefault,
-            self.feedLightSurface,0,1.0,@"honggo.appearance.dock.drag-lens-pill");
+        HGASyncSelectedPillViewInHost(self.dragLens,lensPillMode,lensLightTint,0,lensPillAlpha,
+            @"honggo.appearance.dock.drag-lens-pill");
         return;
     }
     if(CGRectIsEmpty(self.selection.bounds))return;
@@ -2307,9 +2324,8 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         // and caption beneath the moving optical surface.
         [self.capsule addSubview:lens];
         lens.effect=effect;
-        HGASyncSelectedPillViewInHost(lens,
-            selColor==HGASelectionColorRoseMistGlass ? HGASelectionColorRoseMistGlass : HGASelectionColorDefault,
-            self.feedLightSurface,0,1.0,@"honggo.appearance.dock.drag-lens-pill");
+        HGASyncSelectedPillViewInHost(lens,lensPillMode,lensLightTint,0,lensPillAlpha,
+            @"honggo.appearance.dock.drag-lens-pill");
     }
 }
 - (void)showSelectionMotionMaterial {
@@ -2336,12 +2352,12 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         [self applyFeedMotion:_feedSpring.progress];
         return;
     }
-    [UIView animateWithDuration:glyph?0.18:0.24 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0
+    [UIView animateWithDuration:glyph?0.24:0.30 delay:0 usingSpringWithDamping:glyph?0.64:0.72 initialSpringVelocity:glyph?0.5:0
         options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{
             previous.imageView.transform=CGAffineTransformIdentity;
             previous.titleLabel.transform=CGAffineTransformIdentity;
-            glyph.imageView.transform=CGAffineTransformMakeScale(1.14,1.14);
-            glyph.titleLabel.transform=CGAffineTransformMakeScale(1.06,1.06);
+            glyph.imageView.transform=CGAffineTransformMakeScale(1.16,1.16);
+            glyph.titleLabel.transform=CGAffineTransformMakeScale(1.07,1.07);
         } completion:nil];
 }
 - (NSString *)dockMotionMode {
@@ -2388,9 +2404,9 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
                 [self setQuietSourcesHidden:YES];
             }];
             [self syncSystemSelection:button.tag force:NO];
-            [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.80 initialSpringVelocity:0.8
+            [UIView animateWithDuration:0.26 delay:0 usingSpringWithDamping:0.66 initialSpringVelocity:0.8
                 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{
-                    self.quietDragLens.transform=CGAffineTransformIdentity;
+                    self.quietDragLens.transform=CGAffineTransformMakeScale(1.03,1.07);
                     [self placeQuietLensFrame:targetFrame];
                 } completion:nil];
         } else {
@@ -2420,9 +2436,12 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     }
     [self showSelectionMotionMaterial];
     [self animateMotionGlyph:button];
-    [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.7
+    BOOL liquidSwell=HGADockLiquidSelection();
+    [UIView animateWithDuration:0.28 delay:0 usingSpringWithDamping:0.66 initialSpringVelocity:0.75
         options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{
-            self.dragLens.transform=CGAffineTransformIdentity;
+            self.dragLens.transform=liquidSwell ? CGAffineTransformMakeScale(1.03,1.07) : CGAffineTransformIdentity;
+            self.selection.transform=(liquidSwell && (!self.dragLens || self.dragLens.hidden)) ?
+                CGAffineTransformMakeScale(1.0,1.06) : CGAffineTransformIdentity;
             [self positionDragSelection:position];
         } completion:nil];
 }
@@ -2488,7 +2507,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
                     dock.quietDragLens.alpha=0;
                 } completion:nil];
         });
-        [UIView animateWithDuration:0.20 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:springVelocity
+        [UIView animateWithDuration:0.34 delay:0 usingSpringWithDamping:0.70 initialSpringVelocity:springVelocity
             options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
             animations:^{
                 self.quietDragLens.transform=CGAffineTransformIdentity;
@@ -2555,10 +2574,11 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
                 if(self.restingSelectionColor)self.selection.backgroundColor=self.restingSelectionColor;
             } completion:nil];
     }
-    [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.84 initialSpringVelocity:springVelocity
+    [UIView animateWithDuration:0.36 delay:0 usingSpringWithDamping:0.68 initialSpringVelocity:springVelocity
         options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
         animations:^{
             if(!CGRectIsNull(resting))[self placeSelection:resting];
+            self.selection.transform=CGAffineTransformIdentity;
             self.dragLens.transform=CGAffineTransformIdentity;
             self.selectionHighlight.alpha=0;
             if(!fadeLens && self.restingSelectionColor)self.selection.backgroundColor=self.restingSelectionColor;

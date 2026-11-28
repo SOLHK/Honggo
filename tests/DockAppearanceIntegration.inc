@@ -1853,7 +1853,8 @@ static void HGRunDockSelectionColorChecks(SSTabBarController *host) {
         gr > 0.95 && gg > 0.95 && gb > 0.95 && ga > 0.95,
         @"roseMistGlass mounts translucent sakura glass pill on Dock selection with white ink over dark video");
 
-    // 3. Flat Dock supports custom selection colors by yielding UISegmentedControl's gray thumb.
+    // 3. Flat Dock supports custom selection colors by yielding UISegmentedControl's gray thumb
+    //    while preserving interactive dragLens motion on iOS 26+.
     HGAppearanceApply(@{@"dock.style": @"flat", @"dock.selectionColor": @"softRoseMist"}, nil);
     HGAppearanceLayoutDock(bar, host);
     Layout(dock);
@@ -1861,6 +1862,13 @@ static void HGRunDockSelectionColorChecks(SSTabBarController *host) {
     Check(flatTrack && flatTrack.selectedSegmentIndex == UISegmentedControlNoSegment &&
         !selection.hidden && Find(selection, @"honggo.appearance.dock.selection-pill") != nil,
         @"flat Dock suppresses stock segment thumb when softRoseMist is active and displays sakura pill above track");
+    if (@available(iOS 26.0, *)) {
+        if (HGNativeGlassConfigured() && !UIAccessibilityIsReduceTransparencyEnabled()) {
+            Check(Find(capsule, @"honggo.appearance.dock.drag-lens") != nil &&
+                Find(capsule, @"honggo.appearance.dock.drag-lens-pill") != nil,
+                @"flat Dock keeps interactive liquid glass dragLens with sakura-mist tint alive for softRoseMist");
+        }
+    }
 
     // 4. Restoring default cleans up custom pills and restores flat thumb cleanly.
     HGAppearanceSet(@"dock.selectionColor", @"default", nil);
@@ -1872,28 +1880,45 @@ static void HGRunDockSelectionColorChecks(SSTabBarController *host) {
         @"restoring default Dock selection color removes custom pills and returns stock flat selection");
 
     // 5. Native private _UITabSelectionView path: pure CALayer attach (zero subview mutation),
-    //    DestOut exclusion, layoutSubviews bounds tracking, and lossless removal on default.
+    //    DestOut exclusion, z-order below lifted content, animated bounds tracking, and lossless removal on default.
     HGAAppearanceDock *probe = [[HGAAppearanceDock alloc] initWithFrame:CGRectMake(0, 0, 320, 62)];
     UIView *fakePlatter = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 274, 62)];
     HGATestDestOutView *destOut = [[HGATestDestOutView alloc] initWithFrame:CGRectMake(4, 4, 94, 54)];
     HGATestTabSelectionView *selView = [[HGATestTabSelectionView alloc] initWithFrame:CGRectMake(4, 4, 94, 54)];
+    CALayer *backdropLayer = [CALayer layer];
+    backdropLayer.frame = selView.bounds;
+    [selView.layer addSublayer:backdropLayer];
+    UIImageView *liftedIcon = [[UIImageView alloc] initWithFrame:CGRectMake(32, 12, 30, 30)];
+    [selView addSubview:liftedIcon];
     [fakePlatter addSubview:destOut];
     [fakePlatter addSubview:selView];
     [probe setValue:fakePlatter forKey:@"systemPlatter"];
     [probe syncSystemSelectionColor:1 lightBackdrop:YES];
     CALayer *attached = nil;
-    for (CALayer *sub in selView.layer.sublayers)
-        if ([sub.name isEqualToString:@"honggo.appearance.dock.selection-pill"]) attached = sub;
+    NSUInteger attachedIdx = NSNotFound, liftedIdx = NSNotFound;
+    for (NSUInteger i = 0; i < selView.layer.sublayers.count; i++) {
+        CALayer *sub = selView.layer.sublayers[i];
+        if ([sub.name isEqualToString:@"honggo.appearance.dock.selection-pill"]) { attached = sub; attachedIdx = i; }
+        if (sub == liftedIcon.layer) liftedIdx = i;
+    }
     BOOL ignoredDestOut = destOut.layer.sublayers.count == 0;
-    BOOL pureLayerAttach = attached != nil && selView.subviews.count == 0 &&
+    BOOL pureLayerAttach = attached != nil && selView.subviews.count == 1 &&
+        attachedIdx != NSNotFound && liftedIdx != NSNotFound && attachedIdx < liftedIdx &&
         CGRectEqualToRect(attached.frame, selView.bounds);
+    CABasicAnimation *boundsMorph = [CABasicAnimation animationWithKeyPath:@"bounds"];
+    boundsMorph.duration = 0.28;
+    boundsMorph.fromValue = [NSValue valueWithCGRect:selView.bounds];
     selView.frame = CGRectMake(98, 4, 110, 54);
+    boundsMorph.toValue = [NSValue valueWithCGRect:selView.bounds];
+    [selView.layer addAnimation:boundsMorph forKey:@"bounds"];
     [selView layoutSubviews];
-    BOOL trackedBounds = attached != nil && CGRectEqualToRect(attached.frame, selView.bounds);
+    BOOL trackedBounds = attached != nil && CGRectEqualToRect(attached.frame, selView.bounds) &&
+        attached.sublayers.firstObject != nil && [attached.sublayers.firstObject animationForKey:@"bounds"] != nil;
+    [selView.layer removeAllAnimations];
     [probe syncSystemSelectionColor:0 lightBackdrop:YES];
-    BOOL cleanedUp = attached.superlayer == nil && selView.subviews.count == 0;
+    BOOL cleanedUp = attached.superlayer == nil && selView.subviews.count == 1;
     Check(ignoredDestOut && pureLayerAttach && trackedBounds && cleanedUp,
-        @"native UITabBar selection color skips DestOut, attaches pure CALayer with zero subview mutation, tracks bounds, and removes cleanly on default");
+        @"native UITabBar selection color skips DestOut, inserts pill below lifted content, preserves CoreAnimation bounds morphs, and removes cleanly on default");
 
     host.overrideUserInterfaceStyle = savedStyle;
     host.selectedIndex = savedTab;

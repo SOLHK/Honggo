@@ -439,7 +439,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         section(@"显示以下项目");
         HGAAddDefs(rows,[HGHostSettingsEntries() valueForKey:@"key"]);
     } else if([self.group isEqual:@"gestures"]) {
-        HGAAddDefs(rows,@[@"gestures.cleanWhilePlaying",@"gestures.pinchClean",@"gestures.doubleTapComments"]);
+        HGAAddDefs(rows,@[@"gestures.cleanWhilePlaying",@"gestures.pinchClean",@"gestures.pinchCleanKeepDanmaku",@"gestures.doubleTapComments"]);
     } else if([self.group isEqual:@"chrome.finder.hide"]) {
         NSArray *prefixes=@[@"finder.hide.category.",@"finder.hide.shortcut."];
         for(NSString *prefix in prefixes) {
@@ -458,7 +458,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     } else if([self.group isEqual:@"player"]) {
         section(@"播放与手势");
         HGAAddDefs(rows,@[@"player.fullscreen",@"player.highestQuality",@"player.hideNowPlayingIsland",
-            @"player.disableEpisodeSwipe",@"gestures.cleanWhilePlaying",@"gestures.pinchClean"]);
+            @"player.disableEpisodeSwipe",@"gestures.cleanWhilePlaying",@"gestures.pinchClean",@"gestures.pinchCleanKeepDanmaku"]);
         section(@"播放控件");
         [rows addObject:HGASubpage(@"@group.player.visibility",@"画面控件显隐",@"顶部频道、全屏观看、右侧按钮与底部信息")];
         [rows addObject:HGASubpage(@"@group.rightButtons",@"右侧按钮",@"头像、收藏、评论、点赞、分享、更多")];
@@ -594,6 +594,8 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
             cell.detailTextLabel.text=@"点首页预览下方的全集入口时，如果红果提供了当前片段对应的剧集，就打开那一集。关闭后沿用红果的选集方式。";
         if([key isEqual:@"gestures.cleanWhilePlaying"])
             cell.detailTextLabel.text=@"播放时隐藏控件，点按画面暂停后显示，继续播放时再次隐藏。";
+        if([key isEqual:@"gestures.pinchCleanKeepDanmaku"])
+            cell.detailTextLabel.text=@"开启后，双指展开全屏时仍显示弹幕；关闭则隐藏弹幕。";
         if([key isEqual:@"player.hideAIFictionNotice"])
             cell.detailTextLabel.text=@"显示播放器左侧的独立文字提示，保留原始画幅。";
         if([key isEqual:@"player.hideNowPlayingIsland"])

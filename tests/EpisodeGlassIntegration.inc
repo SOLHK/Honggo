@@ -283,6 +283,37 @@ static void RunEpisodeGlassChecks(UIView *root) {
         Check(!wrapper.clipsToBounds && [wrapper.backgroundColor isEqual:UIColor.darkGrayColor] &&
             !entry.clipsToBounds && [content.backgroundColor isEqual:UIColor.brownColor],
             @"episode detach restores every owned surface without retaining the old wrapper");
+
+        // 7.4.7 stacked episode capsule (275.66pt wide, leading icon stack at x=16,
+        // overflowing text UIStackView at [38, 12, 269, 20], offscreen trailing stack at x=370).
+        SSShortVideoBottomDistributionView *stackedEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(63,0,276,44)];
+        SSShortVideoDistributionContentView *stackedContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:stackedEntry.bounds];
+        UIStackView *leadStack=[[UIStackView alloc] initWithFrame:CGRectMake(16,12,20,20)];
+        UIImageView *leadPlay=[[UIImageView alloc] initWithFrame:CGRectMake(0,0,20,20)];
+        [leadStack addSubview:leadPlay];
+        UIStackView *textStack=[[UIStackView alloc] initWithFrame:CGRectMake(38,12,269,20)];
+        UILabel *longDrama=[[UILabel alloc] initWithFrame:CGRectMake(0,0,269,20)];
+        longDrama.font=[UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+        longDrama.text=@"漫剧 · 灵葫仙缘：葫中藏尽世间粮 · 全20集";
+        [textStack addSubview:longDrama];
+        UIStackView *offscreenTrail=[[UIStackView alloc] initWithFrame:CGRectMake(370,14,16,16)];
+        [stackedContent addSubview:leadStack];[stackedContent addSubview:textStack];[stackedContent addSubview:offscreenTrail];
+        [stackedEntry addSubview:stackedContent];[root addSubview:stackedEntry];
+        HGAppearanceSet(@"player.episodeGlass",@YES,nil);
+        Layout(stackedEntry);
+        CGRect cappedTextInEntry=[textStack convertRect:textStack.bounds toView:stackedEntry];
+        CGRect leadInEntry=[leadStack convertRect:leadStack.bounds toView:stackedEntry];
+        CGFloat leftMargin=CGRectGetMinX(leadInEntry);
+        CGFloat rightMargin=CGRectGetWidth(stackedEntry.bounds)-CGRectGetMaxX(cappedTextInEntry);
+        Check(offscreenTrail.hidden && textStack.clipsToBounds &&
+            longDrama.text.length<[@"漫剧 · 灵葫仙缘：葫中藏尽世间粮 · 全20集" length] &&
+            ![longDrama.text hasSuffix:@"·"] && ![longDrama.text hasSuffix:@" " ] &&
+            leftMargin>=14.0 && rightMargin>=14.0,
+            @"7.4.7 stacked episode pill hides offscreen chevron, truncates whole characters cleanly without edge hugging, and keeps symmetric >=14pt margins");
+        HGAppearanceSet(@"player.episodeGlass",@NO,nil);Layout(stackedEntry);
+        Check(!offscreenTrail.hidden && [longDrama.text isEqualToString:@"漫剧 · 灵葫仙缘：葫中藏尽世间粮 · 全20集"],
+            @"disabling episode glass restores stacked episode pill full text and trailing stack");
+        [stackedEntry removeFromSuperview];
     }@finally {
         [entry removeFromSuperview];[wrapper removeFromSuperview];
         HGAppearanceSet(@"player.episodeGlass",@YES,nil);

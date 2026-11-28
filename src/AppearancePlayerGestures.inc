@@ -162,6 +162,13 @@ static void HGAApplyCleanView(UIView *view) {
     BOOL metadata=role && (![role isEqual:@"info"] || [NSStringFromClass(view.class) hasSuffix:@"LeftContainerView"]);
     BOOL titleColumn=([role isEqual:@"info"] && [NSStringFromClass(view.class) hasSuffix:@"LeftContainerView"]) ||
         [view isKindOfClass:objc_lookUpClass("SSShortVideoSingleSeriesInfoLeftContainerView")];
+    if([view isKindOfClass:objc_lookUpClass("FQCShortVideoDanmakuContainerView")]) {
+        if(!state.automatic && HGAppearanceFlag(@"gestures.pinchCleanKeepDanmaku"))
+            HGACleanRestore(state,view);
+        else
+            HGACleanCoverChrome(state,view);
+        return;
+    }
     if([role isEqual:@"progress"] || titleColumn)
         HGACleanCoverInk(state,view);
     else if(bar || metadata || [HGACleanControlClasses() containsObject:NSStringFromClass(view.class)] ||
@@ -253,7 +260,12 @@ static void HGARefreshCleanPlayback(void) {
     BOOL automatic=HGAAutomaticCleanEnabled(),manual=HGAppearanceFlag(@"gestures.pinchClean");
     for(UIWindow *window in HGACleanPages.keyEnumerator.allObjects) {
         HGACleanPlayback *state=[HGACleanPages objectForKey:window];
-        if(!(state.automatic ? automatic : manual))HGAEndCleanPlayback(window);
+        if(!(state.automatic ? automatic : manual)) {
+            HGAEndCleanPlayback(window);
+            continue;
+        }
+        for(UIView *target in state.targets.keyEnumerator.allObjects)HGAApplyCleanView(target);
+        for(UIView *view in HGAManaged.allObjects)if(view.window==window)HGAApplyCleanView(view);
     }
     if(automatic)for(UIView *view in HGAManaged.allObjects)HGAStartAutomaticCleanForCell(view,YES);
     else HGACleanPausedModels=nil;

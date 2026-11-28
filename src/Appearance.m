@@ -843,8 +843,16 @@ void HGInstallAppearance(void) {
                 HGAHook(cls,sel_registerName("setupTheme"),"v16@0:8",NO);
                 HGAHook(cls,sel_registerName("setModel:animation:"),"v28@0:8@16B24",NO);
             }
-            if([name isEqual:@"FQCShortVideoCommentCommonCell"])
-                HGAHook(cls,sel_registerName("configTheme:"),"v20@0:8B16",NO);
+            if([name isEqual:@"FQCShortVideoCommentCommonCell"] || [name isEqual:@"FQCShortVideoCommentCell"]) {
+                if(class_getInstanceMethod(cls,sel_registerName("configTheme:")))
+                    HGAHook(cls,sel_registerName("configTheme:"),"v20@0:8B16",NO);
+                if(class_getInstanceMethod(cls,sel_registerName("setModel:")))
+                    HGAHook(cls,sel_registerName("setModel:"),"v24@0:8@16",NO);
+            }
+            if([name isEqual:@"SSShortVideoDistributionContentView"] || [name isEqual:@"SSShortVideoDistributionContentBaseView"]) {
+                if(class_getInstanceMethod(cls,sel_registerName("renderWithModel:")))
+                    HGAHook(cls,sel_registerName("renderWithModel:"),"v24@0:8@16",NO);
+            }
             if([name isEqual:@"FQCShortVideoCommentReplyCell"])
                 HGAHook(cls,sel_registerName("setModel:"),"v24@0:8@16",NO);
             if([name isEqual:@"FQVShortVideoEpisodesNumberView"])
@@ -1069,8 +1077,12 @@ void HGInstallAppearance(void) {
             Class cls=NSClassFromString(name);
             if (![cls isSubclassOfClass:UIViewController.class]) continue;
             HGAHook(cls,@selector(viewDidLayoutSubviews),"v16@0:8",YES);
-            if([HGAPanelControllers()[name] isEqual:@"episode-page"]) {
+            NSString *panelKind=HGAPanelControllers()[name];
+            if(panelKind) {
+                HGAHook(cls,@selector(viewWillAppear:),"v20@0:8B16",YES);
                 HGAHook(cls,@selector(viewDidAppear:),"v20@0:8B16",YES);
+            }
+            if([panelKind isEqual:@"episode-page"]) {
                 HGAHook(cls,sel_registerName("onDarkModeChange:"),"v20@0:8B16",YES);
             }
             if([HGAFinderControllers() containsObject:name]) {
