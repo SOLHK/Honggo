@@ -1,8 +1,8 @@
 // Scoped appearance operations. Values are restored only while they are still
 // owned by Honggo; a later host/third-party update becomes the new baseline.
 static BOOL HGAUsesNativeGlass(NSString *style) {
-    return ([style isEqual:@"regular"] || [style isEqual:@"clear"]) && HGNativeGlassConfigured() &&
-        !UIAccessibilityIsReduceTransparencyEnabled();
+    return ([style isEqual:@"regular"] || [style isEqual:@"clear"] || [style isEqual:@"frosted"]) &&
+        HGNativeGlassConfigured() && !UIAccessibilityIsReduceTransparencyEnabled();
 }
 
 @interface HGAAppearanceMaterial : UIVisualEffectView
@@ -118,10 +118,12 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     else if([s isEqual:@"blur"])styleBits=4;
     else if([s isEqual:@"gaussian"])styleBits=5;
     else if([s isEqual:@"solid"])styleBits=6;
-    else if(s.length)styleBits=7u ^ ((s.hash & 0xFFFFu) << 3);
+    else if([s isEqual:@"frosted"])styleBits=7;
+    else if(s.length)styleBits=8u ^ ((s.hash & 0xFFFFu) << 3);
     uint64_t opacityBits=(uint64_t)((NSInteger)llround(MAX(0.0,MIN(4.0,self.overlayOpacity))*1000.0) & 0xFFFF);
-    uint64_t uiStyle=(uint64_t)((self.traitCollection.userInterfaceStyle + 1) & 0xF);
-    return (1ULL << 63) | (styleBits << 28) | (opacityBits << 12) | (uiStyle << 8) |
+    uint64_t effectiveStyle=(uint64_t)(((self.overrideUserInterfaceStyle!=UIUserInterfaceStyleUnspecified ?
+        self.overrideUserInterfaceStyle : self.traitCollection.userInterfaceStyle) + 1) & 0xF);
+    return (1ULL << 63) | (styleBits << 28) | (opacityBits << 12) | (effectiveStyle << 8) |
         ((HGNativeGlassConfigured() ? 1ULL : 0ULL) << 3) |
         ((self.interactiveGlass ? 1ULL : 0ULL) << 2) |
         ((UIAccessibilityIsReduceTransparencyEnabled() ? 1ULL : 0ULL) << 1) |
@@ -209,8 +211,16 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     UIColor *color=native ? UIColor.clearColor : self.overlayColor ?: [UIColor.secondarySystemBackgroundColor colorWithAlphaComponent:
         effect ? self.overlayOpacity : 1];
     if(@available(iOS 26.0,*)) {
-        if(self.interactiveGlass && [effect isKindOfClass:UIGlassEffect.class])
-            ((UIGlassEffect *)effect).interactive=YES;
+        if([effect isKindOfClass:UIGlassEffect.class]) {
+            UIGlassEffect *glassEffect=(UIGlassEffect *)effect;
+            if(self.interactiveGlass)glassEffect.interactive=YES;
+            if([self.style isEqual:@"frosted"]) {
+                BOOL dark=(self.overrideUserInterfaceStyle==UIUserInterfaceStyleDark ||
+                    (self.overrideUserInterfaceStyle==UIUserInterfaceStyleUnspecified &&
+                     self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark));
+                glassEffect.tintColor=[UIColor colorWithWhite:(dark ? 0.10 : 1.0) alpha:(dark ? 0.18 : 0.22)];
+            }
+        }
     }
     self.effect=effect;
     if(![self.contentView.backgroundColor isEqual:color])self.contentView.backgroundColor=color;

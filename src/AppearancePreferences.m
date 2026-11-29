@@ -137,6 +137,18 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
         NSArray *tabIDs = @[@"home",@"theater",@"store",@"mine"];
         NSArray *tabNames = @[@"首页",@"剧场",@"商城",@"我的"];
         for (NSUInteger i=0; i<tabIDs.count; i++) visibility([@"dock.hide." stringByAppendingString:tabIDs[i]],@"dock",[@"显示" stringByAppendingString:tabNames[i]]);
+        NSArray *dockIconChoices = @[@"default",@"igHouse",@"portraitPlay",@"landscapePlay",@"tiktokHouse",
+            @"duoSilhouette",@"tiktokFriends",@"paperPlane",@"tiktokInbox",@"circleAvatar",@"tiktokProfile"];
+        NSArray *dockIconLabels = @[@"默认",@"IG 房屋",@"竖屏播放",@"横屏播放",@"TikTok 房屋",
+            @"双人剪影",@"TikTok 双人",@"纸飞机",@"TikTok 气泡",@"圆框人像",@"TikTok 人像"];
+        NSString *dockIconKeywords = @"底栏 按钮 图标 icon IG TikTok 抖音 B站 房屋 竖屏 横屏 播放 双人 剪影 纸飞机 气泡 圆框 人像";
+        for (NSUInteger i=0; i<tabIDs.count; i++) {
+            [a addObject:HGADef([@"dock.icon." stringByAppendingString:tabIDs[i]],@"dock",
+                [tabNames[i] stringByAppendingString:@"图标"],@"choice",@"default",
+                @{@"choices":dockIconChoices,@"labels":dockIconLabels,@"keywords":dockIconKeywords})];
+        }
+        [a addObject:HGADef(@"dock.icon.extra",@"dock",@"独立圆形按钮图标",@"choice",@"default",
+            @{@"choices":dockIconChoices,@"labels":dockIconLabels,@"keywords":dockIconKeywords})];
         flag(@"player.rightGlass",@"player",@"自定义播放动作按钮");
         visibility(@"player.hideFeedAvatarPhoto",@"player",@"显示作者头像图片");
         visibility(@"player.hideFeedFollow",@"player",@"显示头像上的关注按钮");

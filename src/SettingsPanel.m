@@ -477,6 +477,7 @@ BOOL HGConfigurationBackupApply(NSDictionary *backup, NSError **error) {
     self.tableView.accessibilityIdentifier = [@"honggo.settings.page." stringByAppendingString:self.pageID ?: @""];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 58;
+    HGConfigureResponsiveTable(self.tableView);
     [self reloadPage];
 }
 - (void)viewWillAppear:(BOOL)animated {
@@ -761,21 +762,18 @@ static UIButton *HGSettingsCapsule(UIButtonConfiguration *style,NSString *title,
 }
 
 static UIBarButtonItem *HGSettingsCapsuleItem(UIButton *button,CGSize size) {
-    // A bare configured UIButton is resized by the navigation bar to its own title.
-    UIView *slot=[[UIView alloc] initWithFrame:(CGRect){CGPointZero,size}];
-    [slot.widthAnchor constraintEqualToConstant:size.width].active=YES;
-    [slot.heightAnchor constraintEqualToConstant:size.height].active=YES;
-    button.frame=slot.bounds;
-    button.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    [slot addSubview:button];
-    UIBarButtonItem *item=[[UIBarButtonItem alloc] initWithCustomView:slot];
+    button.frame=(CGRect){CGPointZero,size};
+    [button.widthAnchor constraintGreaterThanOrEqualToConstant:size.width].active=YES;
+    [button.heightAnchor constraintEqualToConstant:size.height].active=YES;
+    UIBarButtonItem *item=[[UIBarButtonItem alloc] initWithCustomView:button];
     if (@available(iOS 26.0,*)) item.hidesSharedBackground=YES;
     return item;
 }
 
 @implementation HGSettingsController
 - (void)showReleaseNotes:(UIButton *)button {
-    if(self.presentedViewController)return;
+    if(self.isBeingDismissed || self.navigationController.isBeingDismissed)return;
+    if(self.presentedViewController && !self.presentedViewController.isBeingDismissed)return;
     HGReleaseNotesController *notes=[[HGReleaseNotesController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     notes.currentOnly=YES;
     UINavigationController *card=[[UINavigationController alloc] initWithRootViewController:notes];
@@ -795,7 +793,7 @@ static UIBarButtonItem *HGSettingsCapsuleItem(UIButton *button,CGSize size) {
         card.preferredTransition=[UIViewControllerTransition zoomWithOptions:nil
             sourceViewProvider:^UIView *(UIZoomTransitionSourceViewProviderContext *context) { return source; }];
     }
-    [self presentViewController:card animated:YES completion:nil];
+    HGPresentModalWhenReady(self, card, 25);
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -805,6 +803,7 @@ static UIBarButtonItem *HGSettingsCapsuleItem(UIButton *button,CGSize size) {
     self.tableView.accessibilityIdentifier = @"honggo.settings.options";
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 56;
+    HGConfigureResponsiveTable(self.tableView);
     UIButtonConfiguration *style;
     if (@available(iOS 26.0,*)) style=[HGALiquidButtonMaterial() isEqual:@"clear"] ?
         UIButtonConfiguration.clearGlassButtonConfiguration : UIButtonConfiguration.glassButtonConfiguration;
@@ -814,10 +813,11 @@ static UIBarButtonItem *HGSettingsCapsuleItem(UIButton *button,CGSize size) {
     style.baseForegroundColor=UIColor.labelColor;
     UIButton *version=HGSettingsCapsule(style,HG_PLUGIN_VERSION,@"honggo.settings.version",self,@selector(showReleaseNotes:));
     UIButton *done=HGSettingsCapsule(style,@"完成",@"honggo.settings.done",self,@selector(closeSettings));
-    CGSize size=CGSizeMake(MAX(44,ceil(MAX(version.intrinsicContentSize.width,done.intrinsicContentSize.width))),44);
+    CGSize versionSize=CGSizeMake(MAX(44,ceil(version.intrinsicContentSize.width)),40);
+    CGSize doneSize=CGSizeMake(MAX(56,ceil(done.intrinsicContentSize.width+4)),40);
     version.accessibilityLabel=[NSString stringWithFormat:@"版本 %@，更新记录",HG_PLUGIN_VERSION];
-    self.navigationItem.leftBarButtonItem=HGSettingsCapsuleItem(version,size);
-    self.navigationItem.rightBarButtonItem=HGSettingsCapsuleItem(done,size);
+    self.navigationItem.leftBarButtonItem=HGSettingsCapsuleItem(version,versionSize);
+    self.navigationItem.rightBarButtonItem=HGSettingsCapsuleItem(done,doneSize);
     self.rootCategories = @[
         @{@"kind": @"appearance", @"group": @"chrome", @"title": @"页面与导航", @"id": @"honggo.settings.category.chrome"},
         @{@"kind": @"appearance", @"group": @"player", @"title": @"播放页", @"id": @"honggo.settings.category.player"},
@@ -910,11 +910,8 @@ static UIBarButtonItem *HGSettingsCapsuleItem(UIButton *button,CGSize size) {
                 if (self.afterSearchDismissal) self.settingsSearch.active = NO;
             });
         }
-    } else if (!self.presentedViewController) {
-        HGAfterViewTransition(self, ^{
-            if (self.viewIfLoaded.window && !self.presentedViewController &&
-                    !self.isBeingDismissed && !self.navigationController.isBeingDismissed) action();
-        });
+    } else {
+        HGPerformWhenModalClear(self, action, 25);
     }
 }
 - (void)didDismissSearchController:(UISearchController *)searchController {
@@ -1253,10 +1250,10 @@ static UIBarButtonItem *HGSettingsCapsuleItem(UIButton *button,CGSize size) {
     [host presentViewController:alert animated:YES completion:nil];
 }
 + (void)openFromController:(UIViewController *)presenter {
-    if (!presenter || presenter.presentedViewController) return;
+    if (!presenter || (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed)) return;
     HGSettingsController *settings = [[self alloc] initWithStyle:UITableViewStyleInsetGrouped];
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:settings];
-    [presenter presentViewController:navigation animated:YES completion:nil];
+    HGPresentModalWhenReady(presenter, navigation, 20);
 }
 + (void)openFromTabBar:(UILongPressGestureRecognizer *)gesture {
     if (gesture.state != UIGestureRecognizerStateBegan) return;

@@ -103,6 +103,8 @@ static char HGAFeedDockItemPartKey;
 @property(nonatomic,weak) UIView *quietProvider;
 @property(nonatomic,strong) UISelectionFeedbackGenerator *selectionFeedback;
 @property(nonatomic,strong) NSMapTable<id,NSDictionary<NSString *,id> *> *suppressedSystemFeedback;
+@property(nonatomic,weak) UITabBar *feedbackSuppressedTabBar;
+@property(nonatomic,copy) NSString *prewarmedSystemIconKey;
 @property(nonatomic,weak) UIButton *dragHoveredTab;
 @property(nonatomic) CGFloat dragLastX;
 @property(nonatomic) CFTimeInterval dragLastTimestamp;
@@ -554,25 +556,33 @@ static NSString *HGADockColorCacheToken(UIColor *color) {
     return [NSString stringWithFormat:@"%p",color];
 }
 
-static UIImage *HGADockSystemImage(NSString *symbol,NSString *caption,CGFloat size,UIColor *color,BOOL selected,UIColor *edge) {
+static UIImage *HGADockSystemImage(NSString *symbol,NSString *customIcon,NSString *caption,CGFloat size,UIColor *color,BOOL selected,UIColor *edge) {
     static NSCache<NSString *,UIImage *> *cache;
     static dispatch_once_t once;
     dispatch_once(&once,^{
         cache=[NSCache new];
-        cache.countLimit=64;
+        cache.countLimit=256;
     });
+    NSString *resolvedCustom=(symbol && HGADockHasCustomIcon(customIcon)) ? customIcon : @"";
     UIFont *baseFont=[UIFont systemFontOfSize:symbol ? 11 : 15 weight:selected ? UIFontWeightSemibold : UIFontWeightRegular];
     UIFont *font=(caption && HGAppearanceFlag(@"fonts.enabled")) ? HGAConfiguredFont(baseFont) : baseFont;
-    NSString *cacheKey=[NSString stringWithFormat:@"%@|%@|%.2f|%@|%d|%@|%@|%.2f",
-        symbol ?: @"",caption ?: @"",size,HGADockColorCacheToken(color),selected,HGADockColorCacheToken(edge),
+    NSString *cacheKey=[NSString stringWithFormat:@"%@|%@|%@|%.2f|%@|%d|%@|%@|%.2f",
+        symbol ?: @"",resolvedCustom,caption ?: @"",size,HGADockColorCacheToken(color),selected,HGADockColorCacheToken(edge),
         font.fontName ?: @"",font.pointSize];
     UIImage *cached=[cache objectForKey:cacheKey];
     if(cached)return cached;
-    UIImageSymbolConfiguration *config=[UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightMedium];
-    UIImage *glyph=symbol ? [UIImage systemImageNamed:symbol withConfiguration:config] : nil;
-    if(selected && glyph)
-        glyph=[UIImage systemImageNamed:[symbol stringByAppendingString:@".fill"] withConfiguration:config] ?: glyph;
-    glyph=[glyph imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
+    UIImage *glyph=nil;
+    if(symbol) {
+        if(resolvedCustom.length) {
+            glyph=HGADockCustomIconImage(resolvedCustom,size,selected,color);
+        } else {
+            UIImageSymbolConfiguration *config=[UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightMedium];
+            glyph=[UIImage systemImageNamed:symbol withConfiguration:config];
+            if(selected && glyph)
+                glyph=[UIImage systemImageNamed:[symbol stringByAppendingString:@".fill"] withConfiguration:config] ?: glyph;
+            glyph=[glyph imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
+        }
+    }
     if(!caption && !edge) {
         if(glyph)[cache setObject:glyph forKey:cacheKey];
         return glyph;
@@ -857,8 +867,36 @@ static void HGADockSetViewGeometry(UIView *view,CGAffineTransform transform,CGPo
     return self.systemTabController ? self.systemTabController.view : self.systemTabBar;
 }
 
+static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
+    static NSMapTable<Class,NSArray<NSString *> *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        cache=[NSMapTable mapTableWithKeyOptions:NSPointerFunctionsOpaqueMemory|NSPointerFunctionsObjectPointerPersonality
+            valueOptions:NSPointerFunctionsStrongMemory];
+    });
+    NSArray<NSString *> *cached=[cache objectForKey:cls];
+    if(cached)return cached;
+    NSMutableArray<NSString *> *names=[NSMutableArray array];
+    for(Class cur=cls;cur && cur!=NSObject.class && cur!=UIResponder.class && cur!=UIView.class;cur=class_getSuperclass(cur)) {
+        unsigned int count=0;
+        Ivar *ivars=class_copyIvarList(cur,&count);
+        for(unsigned int i=0;i<count;i++) {
+            const char *type=ivar_getTypeEncoding(ivars[i]);
+            const char *ivarName=ivar_getName(ivars[i]);
+            if(!type || type[0]!='@' || !ivarName)continue;
+            if(!strstr(type,"Feedback") && !strstr(ivarName,"Feedback") && !strstr(ivarName,"feedback"))continue;
+            [names addObject:@(ivarName)];
+        }
+        free(ivars);
+    }
+    NSArray<NSString *> *immutable=names.copy;
+    [cache setObject:immutable forKey:cls];
+    return immutable;
+}
+
 - (void)syncSystemFeedbackSuppression:(BOOL)suppress {
     if(!self.systemTabBar)return;
+    if(suppress && self.feedbackSuppressedTabBar==self.systemTabBar)return;
     NSMutableArray *owners=[NSMutableArray arrayWithObject:self.systemTabBar];
     for(Class cls=object_getClass(self.systemTabBar);cls && cls!=UIView.class;cls=class_getSuperclass(cls)) {
         Ivar vpIvar=class_getInstanceVariable(cls,"_visualProvider");
@@ -871,38 +909,34 @@ static void HGADockSetViewGeometry(UIView *view,CGAffineTransform transform,CGPo
         for(id owner in owners) {
             NSMutableDictionary<NSString *,id> *saved=[[self.suppressedSystemFeedback objectForKey:owner] mutableCopy] ?:
                 [NSMutableDictionary dictionary];
-            for(Class cls=object_getClass(owner);cls && cls!=NSObject.class && cls!=UIResponder.class && cls!=UIView.class;
-                cls=class_getSuperclass(cls)) {
-                unsigned int count=0;
-                Ivar *ivars=class_copyIvarList(cls,&count);
-                for(unsigned int i=0;i<count;i++) {
-                    const char *type=ivar_getTypeEncoding(ivars[i]);
-                    const char *ivarName=ivar_getName(ivars[i]);
-                    if(!type || type[0]!='@' || !ivarName)continue;
-                    if(!strstr(type,"Feedback") && !strstr(ivarName,"Feedback") && !strstr(ivarName,"feedback"))continue;
-                    id val=object_getIvar(owner,ivars[i]);
-                    if([val isKindOfClass:UIFeedbackGenerator.class]) {
-                        NSString *k=@(ivarName);
-                        @try {
-                            [owner setValue:nil forKey:k];
-                            if(!object_getIvar(owner,ivars[i]))saved[k]=val;
-                        } @catch (__unused NSException *ex) {}
-                    }
+            Class ownerCls=object_getClass(owner);
+            for(NSString *k in HGADockFeedbackIvarNamesForClass(ownerCls)) {
+                Ivar ivar=class_getInstanceVariable(ownerCls,k.UTF8String);
+                if(!ivar)continue;
+                id val=object_getIvar(owner,ivar);
+                if([val isKindOfClass:UIFeedbackGenerator.class]) {
+                    @try {
+                        [owner setValue:nil forKey:k];
+                        if(!object_getIvar(owner,ivar))saved[k]=val;
+                    } @catch (__unused NSException *ex) {}
                 }
-                free(ivars);
             }
             if(saved.count)[self.suppressedSystemFeedback setObject:saved forKey:owner];
         }
-    } else if(self.suppressedSystemFeedback.count) {
-        for(id owner in self.suppressedSystemFeedback.keyEnumerator.allObjects) {
-            NSDictionary<NSString *,id> *saved=[self.suppressedSystemFeedback objectForKey:owner];
-            for(NSString *name in saved) {
-                @try {
-                    if(![owner valueForKey:name])[owner setValue:saved[name] forKey:name];
-                } @catch (__unused NSException *ex) {}
+        self.feedbackSuppressedTabBar=self.systemTabBar;
+    } else {
+        self.feedbackSuppressedTabBar=nil;
+        if(self.suppressedSystemFeedback.count) {
+            for(id owner in self.suppressedSystemFeedback.keyEnumerator.allObjects) {
+                NSDictionary<NSString *,id> *saved=[self.suppressedSystemFeedback objectForKey:owner];
+                for(NSString *name in saved) {
+                    @try {
+                        if(![owner valueForKey:name])[owner setValue:saved[name] forKey:name];
+                    } @catch (__unused NSException *ex) {}
+                }
             }
+            [self.suppressedSystemFeedback removeAllObjects];
         }
-        [self.suppressedSystemFeedback removeAllObjects];
     }
 }
 
@@ -988,27 +1022,33 @@ static void HGADockSetViewGeometry(UIView *view,CGAffineTransform transform,CGPo
     UIColor *selectedInk=(selColor==HGASelectionColorSoftRoseMist) ? HGASoftRoseMistInkColor() : selected;
     UIColor *selectedEdge=(selColor==HGASelectionColorSoftRoseMist) ? nil : edge;
     NSMutableArray<NSNumber *> *enabled=[NSMutableArray arrayWithCapacity:keys.count];
-    for(NSString *key in keys)[enabled addObject:@([(UIControl *)[self.targets objectForKey:key] isEnabled])];
+    NSMutableArray<NSString *> *customIcons=[NSMutableArray arrayWithCapacity:keys.count];
+    for(NSString *key in keys) {
+        [enabled addObject:@([(UIControl *)[self.targets objectForKey:key] isEnabled])];
+        [customIcons addObject:HGADockCustomIconForTab(key)];
+    }
     BOOL separateFeedCaptions=[self usesFeedMotion] && [content isEqual:@"both"];
     BOOL customFonts=HGAppearanceFlag(@"fonts.enabled");
     UIFont *sigFont=customFonts ? HGAConfiguredFont([UIFont systemFontOfSize:11]) : nil;
     NSArray *signature=@[keys,content,@(size),selectedInk,normal,enabled,@(videoClear),@(separateFeedCaptions),@(selColor),
-        @(customFonts),sigFont.fontName ?: @"",@(sigFont ? sigFont.pointSize : 0.0)];
+        @(customFonts),sigFont.fontName ?: @"",@(sigFont ? sigFont.pointSize : 0.0),customIcons];
     if([self.systemItemSignature isEqualToArray:signature])return NO;
     self.systemTabBar.tintColor=selectedInk;
     self.systemTabBar.unselectedItemTintColor=normal;
     BOOL replace=![self.systemItemSignature.firstObject isEqual:keys];
     BOOL metricsChanged=replace || ![self.systemItemSignature[1] isEqual:content] || ![self.systemItemSignature[2] isEqual:@(size)] ||
-        (self.systemItemSignature.count>7 && ![self.systemItemSignature[7] isEqual:@(separateFeedCaptions)]);
+        (self.systemItemSignature.count>7 && ![self.systemItemSignature[7] isEqual:@(separateFeedCaptions)]) ||
+        (self.systemItemSignature.count>12 && ![self.systemItemSignature[12] isEqual:customIcons]);
     NSMutableArray *items=[NSMutableArray arrayWithCapacity:keys.count];
     for(NSUInteger slot=0;slot<keys.count;slot++) {
         NSString *key=keys[slot];
         NSUInteger index=[HGATabIDs() indexOfObject:key];
         NSString *label=HGATabTitles()[index];
         NSString *symbol=[content isEqual:@"text"] ? nil : HGATabSymbols()[index];
+        NSString *customIcon=customIcons[slot];
         NSString *caption=([content isEqual:@"icon"] || separateFeedCaptions) ? nil : label;
-        UIImage *image=HGADockSystemImage(symbol,caption,size,normal,NO,edge);
-        UIImage *selectedImage=HGADockSystemImage(symbol,caption,size,selectedInk,YES,selectedEdge);
+        UIImage *image=HGADockSystemImage(symbol,customIcon,caption,size,normal,NO,edge);
+        UIImage *selectedImage=HGADockSystemImage(symbol,customIcon,caption,size,selectedInk,YES,selectedEdge);
         if(self.systemTabController) {
             if(@available(iOS 26.0,*)) {
                 UITab *tab=replace ? [[UITab alloc] initWithTitle:@"" image:image identifier:key viewControllerProvider:^UIViewController *(UITab *requestedTab) {
@@ -1037,6 +1077,33 @@ static void HGADockSetViewGeometry(UIView *view,CGAffineTransform transform,CGPo
         }else [self.systemTabBar setItems:items animated:NO];
     }
     self.systemItemSignature=signature;
+    NSString *prewarmKey=[NSString stringWithFormat:@"%@|%@|%.2f|%d|%ld|%@",
+        [keys componentsJoinedByString:@","],content,size,separateFeedCaptions,(long)selColor,
+        [customIcons componentsJoinedByString:@","]];
+    if(![self.prewarmedSystemIconKey isEqualToString:prewarmKey]) {
+        self.prewarmedSystemIconKey=prewarmKey;
+        NSArray<NSString *> *warmKeys=keys.copy;
+        NSArray<NSString *> *warmIcons=customIcons.copy;
+        __weak HGAAppearanceDock *weakSelf=self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,180*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            HGAAppearanceDock *dock=weakSelf;
+            if(!dock || !dock.window || dock.pressedTab || dock.selectionDragging)return;
+            for(NSNumber *styleNum in @[@(UIUserInterfaceStyleDark),@(UIUserInterfaceStyleLight)]) {
+                UITraitCollection *t=[UITraitCollection traitCollectionWithUserInterfaceStyle:styleNum.integerValue];
+                UIColor *sel=[UIColor.labelColor resolvedColorWithTraitCollection:t];
+                UIColor *norm=[sel colorWithAlphaComponent:normalAlpha];
+                UIColor *selInk=(selColor==HGASelectionColorSoftRoseMist) ? HGASoftRoseMistInkColor() : sel;
+                for(NSUInteger i=0;i<warmKeys.count;i++) {
+                    NSUInteger idx=[HGATabIDs() indexOfObject:warmKeys[i]];
+                    if(idx==NSNotFound)continue;
+                    NSString *sym=[content isEqual:@"text"] ? nil : HGATabSymbols()[idx];
+                    NSString *cap=([content isEqual:@"icon"] || separateFeedCaptions) ? nil : HGATabTitles()[idx];
+                    (void)HGADockSystemImage(sym,warmIcons[i],cap,size,norm,NO,nil);
+                    (void)HGADockSystemImage(sym,warmIcons[i],cap,size,selInk,YES,nil);
+                }
+            }
+        });
+    }
     return metricsChanged;
 }
 
@@ -1640,8 +1707,9 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     self.capsule.hidden=self.collapsed;
     self.capsule.layer.cornerRadius=radius;
     BOOL systemEligible=NO;
+    BOOL barSettledX=(fabs(self.hostBar.frame.origin.x)<=2.0) || self.systemDockActive;
     if(@available(iOS 26.0,*))
-        systemEligible=nativeGlass && liquidSelection && fabs(self.hostBar.frame.origin.x)<=2.0 && !self.collapsed && visible.count>1 &&
+        systemEligible=nativeGlass && liquidSelection && barSettledX && !self.collapsed && visible.count>1 &&
             radius>=height/2-0.5;
     BOOL useSystem=NO;
     BOOL tracking=self.pressedTab || self.selectionDragging || self.selectionSettling || self.motionMaterialPresented;
@@ -1835,11 +1903,19 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         // A host layout during tracking must not replace the image view that
         // is being animated and sampled by the moving lens.
         if((!self.pressedTab && !self.selectionDragging) || (!b.currentImage && !b.currentTitle.length)) {
-            NSArray *btnSig=@[symbol,title ?: @"",@(flat || active),@(iconSize),color,font,@(darkSurface),@(videoClear),@(b.enabled),content,@(selColor)];
+            NSString *customIcon=HGADockCustomIconForTab(key);
+            NSArray *btnSig=@[symbol,customIcon,title ?: @"",@(flat || active),@(iconSize),color,font,@(darkSurface),@(videoClear),@(b.enabled),content,@(selColor)];
             if(![b.visualSignature isEqualToArray:btnSig] || (!b.currentImage && !b.currentTitle.length)) {
-                UIImage *image=[UIImage systemImageNamed:(flat || active) ? [symbol stringByAppendingString:@".fill"] : symbol] ?: [UIImage systemImageNamed:symbol];
-                UIImageSymbolConfiguration *symbolConfig=[UIImageSymbolConfiguration configurationWithPointSize:iconSize weight:UIImageSymbolWeightMedium];
-                UIImage *glyph=[content isEqual:@"text"] ? nil : [image imageByApplyingSymbolConfiguration:symbolConfig];
+                UIImage *glyph=nil;
+                if(![content isEqual:@"text"]) {
+                    if(HGADockHasCustomIcon(customIcon)) {
+                        glyph=HGADockCustomIconImage(customIcon,iconSize,flat || active,color);
+                    } else {
+                        UIImage *image=[UIImage systemImageNamed:(flat || active) ? [symbol stringByAppendingString:@".fill"] : symbol] ?: [UIImage systemImageNamed:symbol];
+                        UIImageSymbolConfiguration *symbolConfig=[UIImageSymbolConfiguration configurationWithPointSize:iconSize weight:UIImageSymbolWeightMedium];
+                        glyph=[image imageByApplyingSymbolConfiguration:symbolConfig];
+                    }
+                }
                 [b setImage:glyph forState:UIControlStateNormal];
                 [b setTitle:title forState:UIControlStateNormal];
                 [b setTitleColor:color forState:UIControlStateNormal];
@@ -1882,10 +1958,18 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     if(matteExtraInk)accessoryColor=HGASoftRoseMistInkColor();
     UIFont *accessoryFont=[UIFont systemFontOfSize:11];
     CGFloat extraIconSize=MIN(requestedIcon,circle*0.34);
-    NSArray *extraSig=@[baseSymbol ?: @"",@(detachedSelected || (flat && detachedIndex!=NSNotFound)),@(extraIconSize),accessoryColor,@(darkSurface),@(videoClear),@(self.extraButton.enabled),@(selColor)];
+    NSString *extraCustomIcon=HGADockCustomIconForExtra(action);
+    BOOL extraFilled=detachedSelected || (flat && detachedIndex!=NSNotFound);
+    NSArray *extraSig=@[baseSymbol ?: @"",extraCustomIcon,@(extraFilled),@(extraIconSize),accessoryColor,@(darkSurface),@(videoClear),@(self.extraButton.enabled),@(selColor)];
     if(![self.extraButtonSignature isEqualToArray:extraSig] || !self.extraButton.configuration) {
-        UIImage *extraImage=detachedSelected || (flat && detachedIndex!=NSNotFound) ?
-            ([UIImage systemImageNamed:[baseSymbol stringByAppendingString:@".fill"]] ?: [UIImage systemImageNamed:baseSymbol]) : [UIImage systemImageNamed:baseSymbol];
+        UIImage *extraImage=nil;
+        if(HGADockHasCustomIcon(extraCustomIcon)) {
+            extraImage=HGADockCustomIconImage(extraCustomIcon,extraIconSize,extraFilled,accessoryColor);
+        } else {
+            extraImage=extraFilled ?
+                ([UIImage systemImageNamed:[baseSymbol stringByAppendingString:@".fill"]] ?: [UIImage systemImageNamed:baseSymbol]) :
+                [UIImage systemImageNamed:baseSymbol];
+        }
         HGADockConfigureButton(self.extraButton,nil,extraImage,extraIconSize,accessoryFont,accessoryColor);
         self.extraButtonSignature=extraSig;
     }

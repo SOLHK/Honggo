@@ -116,6 +116,9 @@ static NSString *HGAPercentDetailText(NSDictionary *def,NSInteger pct) {
         [_slider addTarget:self action:@selector(preview:) forControlEvents:UIControlEventValueChanged];
         [_slider addTarget:self action:@selector(commit) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside];
         [_slider addTarget:self action:@selector(reloadValue) forControlEvents:UIControlEventTouchCancel];
+        UITapGestureRecognizer *sliderTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapSlider:)];
+        sliderTap.cancelsTouchesInView=NO;
+        [_slider addGestureRecognizer:sliderTap];
         UIStackView *body=[[UIStackView alloc] initWithArrangedSubviews:@[top,_slider]];
         body.axis=UILayoutConstraintAxisVertical;
         body.translatesAutoresizingMaskIntoConstraints=NO;
@@ -161,6 +164,18 @@ static NSString *HGAPercentDetailText(NSDictionary *def,NSInteger pct) {
     self.slider.value=(float)stepper.value;
     [self commit];
 }
+- (void)tapSlider:(UITapGestureRecognizer *)tap {
+    if(tap.state!=UIGestureRecognizerStateEnded || self.slider.isTracking || self.adjusting)return;
+    CGRect track=[self.slider trackRectForBounds:self.slider.bounds];
+    if(CGRectGetWidth(track)<=1.0)return;
+    CGFloat x=[tap locationInView:self.slider].x;
+    CGFloat ratio=MAX(0.0,MIN(1.0,(x-CGRectGetMinX(track))/CGRectGetWidth(track)));
+    if(self.slider.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft)
+        ratio=1.0-ratio;
+    NSInteger pct=MAX(1,MIN(100,(NSInteger)llround(1.0+ratio*99.0)));
+    [self.slider setValue:(float)pct animated:YES];
+    [self commit];
+}
 @end
 
 static NSArray<NSString *> *HGARightButtonRoles(void) {
@@ -191,6 +206,7 @@ static NSString *HGAGroupDisplayTitle(NSString *group) {
     NSDictionary<NSString *,NSString *> *titles=@{
         @"general":@"外观总开关",
         @"dock":@"底栏 Dock",
+        @"dock.icons":@"底栏按钮图标",
         @"dock.geometry":@"底栏尺寸与圆角",
         @"dock.extra":@"独立圆形按钮",
         @"dock.collapse":@"收缩与手势",
@@ -295,6 +311,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     self.title=HGAGroupDisplayTitle(self.group);
     self.tableView.accessibilityIdentifier=@"honggo.appearance.settings";
     self.tableView.rowHeight=UITableViewAutomaticDimension;self.tableView.estimatedRowHeight=62;
+    HGConfigureResponsiveTable(self.tableView);
     // Only attach a UISearchController when this controller is standalone/root
     // of its own navigation stack. Stacking a second UISearchController on pushed
     // Level 2/3/4 pages causes a UIKit pop transition freeze on iOS 26/27.
@@ -333,13 +350,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
             if(self.pendingAction)self.search.active=NO;
         });
     } else {
-        dispatch_block_t perform = ^{
-            UINavigationController *navigation = self.navigationController;
-            if (self.viewIfLoaded.window && !self.presentedViewController && !self.isBeingDismissed &&
-                    !navigation.isBeingDismissed && (!navigation || navigation.topViewController == self)) action();
-        };
-        if (self.transitionCoordinator.isAnimated) HGAfterViewTransition(self, perform);
-        else perform();
+        HGPerformWhenModalClear(self, action, 25);
     }
 }
 - (void)didDismissSearchController:(UISearchController *)searchController {
@@ -396,6 +407,12 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         if(!HGFlatDockStyle())HGAAddDefs(rows,@[@"dock.material"]);
         HGAAddDefs(rows,@[@"dock.content",@"dock.haptics"]);
         section(@"布局与交互");
+        BOOL anyCustomDockIcon=NO;
+        for(NSString *ik in @[@"dock.icon.home",@"dock.icon.theater",@"dock.icon.store",@"dock.icon.mine",@"dock.icon.extra"]) {
+            if(![HGAppearanceString(ik) isEqual:@"default"]){anyCustomDockIcon=YES;break;}
+        }
+        [rows addObject:HGASubpage(@"@group.dock.icons",@"底栏按钮图标",
+            anyCustomDockIcon ? @"已自定义" : @"自定义首页、剧场、商城、我的及独立按钮图标")];
         [rows addObject:HGASubpage(@"@group.dock.extra",@"独立圆形按钮",HGAppearanceFlag(@"dock.extra")?@"已开启":@"已关闭")];
         [rows addObject:HGASubpage(@"@group.dock.geometry",@"底栏尺寸与圆角",@"宽度、高度、圆角与图标大小（1–100%）")];
         NSString *collapseMode=HGAppearanceString(@"dock.collapseMode");
@@ -405,10 +422,17 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         else if([collapseMode isEqual:@"siriai"])collapseDetail=@"Siri AI 交互";
         [rows addObject:HGASubpage(@"@group.dock.collapse",@"收缩与手势",collapseDetail)];
         [rows addObject:HGASubpage(@"@group.dock.hide",@"底栏导航项显示",@"选择要显示的首页、剧场、商城或我的入口")];
+    } else if([self.group isEqual:@"dock.icons"]) {
+        section(@"底栏导航按钮");
+        HGAAddDefs(rows,@[@"dock.icon.home",@"dock.icon.theater",@"dock.icon.store",@"dock.icon.mine"]);
+        section(@"独立圆形按钮");
+        HGAAddDefs(rows,@[@"dock.icon.extra"]);
+        section(@"");
+        [rows addObject:HGATool(@"@dock.icons.reset",@"恢复全部默认图标")];
     } else if([self.group isEqual:@"dock.geometry"]) {
         HGAAddDefs(rows,@[@"dock.width",@"dock.height",@"dock.lift",@"dock.radius",@"dock.iconSize"]);
     } else if([self.group isEqual:@"dock.extra"]) {
-        HGAAddDefs(rows,@[@"dock.extra",@"dock.action",@"dock.extraSize"]);
+        HGAAddDefs(rows,@[@"dock.extra",@"dock.action",@"dock.icon.extra",@"dock.extraSize"]);
     } else if([self.group isEqual:@"dock.collapse"]) {
         NSString *collapseMode=HGAppearanceString(@"dock.collapseMode");
         HGAAddDefs(rows,@[@"dock.collapseMode"]);
@@ -617,19 +641,31 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         NSString *value=HGAppearanceString(key);
         if([kind isEqual:@"choice"]) {
             NSUInteger i=[row[@"choices"] indexOfObject:value];cell.detailTextLabel.text=i!=NSNotFound?row[@"labels"][i]:@"默认";
+            if([key hasPrefix:@"dock.icon."]) {
+                UIImage *preview=HGADockCustomIconImage(value,18.0,NO,nil);
+                if(!preview) {
+                    NSString *slot=[key substringFromIndex:10];
+                    NSString *sym=@{@"home":@"house",@"theater":@"play.rectangle",@"store":@"bag",
+                        @"mine":@"person",@"extra":@"slider.horizontal.3"}[slot] ?: @"circle";
+                    preview=[UIImage systemImageNamed:sym
+                        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium]];
+                }
+                cell.imageView.image=preview;
+                cell.imageView.tintColor=UIColor.labelColor;
+            }
         }else if([kind isEqual:@"keywordList"]) {
             NSUInteger count=HGVideoBlockedKeywords().count;
             cell.detailTextLabel.text=count ? [NSString stringWithFormat:@"已设置 %lu 个关键词",(unsigned long)count] : @"未设置";
         }else if([kind isEqual:@"fontfile"])cell.detailTextLabel.text=value.length?@"已选择本地资源，点击可更换或清除":@"未选择";
         else if(![kind isEqual:@"action"])cell.detailTextLabel.text=value.length?value:@"跟随系统／预设";
-        if([key hasPrefix:@"@role.reset."])cell.textLabel.textColor=UIColor.systemRedColor;
+        if([key hasPrefix:@"@role.reset."] || [key isEqual:@"@dock.icons.reset"])cell.textLabel.textColor=UIColor.systemRedColor;
     }return cell;
 }
 - (void)message:(NSString *)title detail:(NSString *)detail {
-    if(!self.viewIfLoaded.window || self.presentedViewController)return;
+    if(!self.viewIfLoaded.window || self.isBeingDismissed)return;
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:title message:detail preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    HGPresentModalWhenReady(self, alert, 25);
 }
 - (void)save:(NSString *)key value:(id)value {
     NSError *error=nil;
@@ -669,15 +705,22 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
 - (void)presentSheet:(UIAlertController *)sheet {
     sheet.popoverPresentationController.sourceView=self.view;
     sheet.popoverPresentationController.sourceRect=CGRectMake(CGRectGetMidX(self.view.bounds),CGRectGetMidY(self.view.bounds),1,1);
-    [self presentViewController:sheet animated:YES completion:nil];
+    HGPresentModalWhenReady(self, sheet, 25);
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
     NSDictionary *row=self.sections[path.section][path.row];
     if ([row[@"kind"] isEqual:@"bool"]) {
-        // Logical negation in Objective-C yields int; this preference requires CFBoolean.
-        [self save:row[@"key"] value:HGAppearanceFlag(row[@"key"]) ? @NO : @YES];
-        [tableView reloadRowsAtIndexPaths:@[path] withRowAnimation:UITableViewRowAnimationNone];
+        UIView *accessory=[tableView cellForRowAtIndexPath:path].accessoryView;
+        if([accessory isKindOfClass:UISwitch.class]) {
+            UISwitch *toggle=(UISwitch *)accessory;
+            [toggle setOn:!toggle.on animated:YES];
+            [toggle sendActionsForControlEvents:UIControlEventValueChanged];
+        } else {
+            // Logical negation in Objective-C yields int; this preference requires CFBoolean.
+            [self save:row[@"key"] value:HGAppearanceFlag(row[@"key"]) ? @NO : @YES];
+            [tableView reloadRowsAtIndexPaths:@[path] withRowAnimation:UITableViewRowAnimationNone];
+        }
     } else if (![row[@"kind"] isEqual:@"number"]) {
         [self afterSearch:^{[self openRow:row];}];
     }
@@ -718,17 +761,45 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         [self reloadRows];
         return;
     }
+    if([key isEqual:@"@dock.icons.reset"]) {
+        HGAppearanceApply(@{
+            @"dock.icon.home":@"default",@"dock.icon.theater":@"default",
+            @"dock.icon.store":@"default",@"dock.icon.mine":@"default",@"dock.icon.extra":@"default"
+        },nil);
+        [self reloadRows];
+        return;
+    }
     if([key isEqual:@"@fonts.reset"]){HGAppearanceApply(@{@"fonts.enabled":@NO,@"fonts.name":@"",@"fonts.asset":@"",@"fonts.scale":@1},nil);[self reloadRows];return;}
     if([kind isEqual:@"choice"]) {
         UIAlertController *a=[UIAlertController alertControllerWithTitle:row[@"title"] message:nil preferredStyle:UIAlertControllerStyleActionSheet];
         NSArray *values=row[@"choices"],*labels=row[@"labels"];
         NSString *current=HGAppearanceString(key);
+        BOOL isDockIcon=[key hasPrefix:@"dock.icon."];
+        NSString *slot=isDockIcon ? [key substringFromIndex:10] : nil;
+        NSString *defaultSym=slot ? (@{@"home":@"house",@"theater":@"play.rectangle",@"store":@"bag",
+            @"mine":@"person",@"extra":@"slider.horizontal.3"}[slot] ?: @"circle") : nil;
         for(NSUInteger i=0;i<values.count;i++) {
-            NSString *title=[values[i] isEqual:current] ? [@"✓ " stringByAppendingString:labels[i]] : labels[i];
-            [a addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *button){
-                [self save:key value:values[i]];
+            NSString *val=values[i];
+            BOOL isSelected=[val isEqual:current];
+            NSString *title=isSelected ? [@"✓ " stringByAppendingString:labels[i]] : labels[i];
+            UIAlertAction *act=[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *button){
+                [self save:key value:val];
                 [self reloadRows];
-            }]];
+            }];
+            if(isDockIcon && [act respondsToSelector:sel_registerName("setImage:")]) {
+                UIImage *preview=HGADockCustomIconImage(val,18.0,isSelected,nil);
+                if(!preview && defaultSym) {
+                    NSString *symName=isSelected ? ([defaultSym stringByAppendingString:@".fill"]) : defaultSym;
+                    preview=[UIImage systemImageNamed:symName
+                        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium]] ?:
+                        [UIImage systemImageNamed:defaultSym
+                        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium]];
+                }
+                if(preview) {
+                    @try { [act setValue:preview forKey:@"image"]; } @catch (__unused NSException *ex) {}
+                }
+            }
+            [a addAction:act];
         }
         [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];[self presentSheet:a];return;
     }

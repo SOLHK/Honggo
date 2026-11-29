@@ -289,10 +289,19 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
             (!gaussian && [material.effect isKindOfClass:UIBlurEffect.class]),@"Gaussian blur samples behind the native comment list");
         HGAppearanceSet(@"panels.commentMaterial",@"frosted",nil);
         [panel viewDidLayoutSubviews];Layout(material);
-        Check(!gaussian.superlayer && ![material valueForKey:@"gaussianBackdrop"] &&
+        BOOL frostedNativeGlass=NO;
+        if(@available(iOS 26.0,*)) {
+            frostedNativeGlass=HGNativeGlassConfigured() &&
+                [material.effect isKindOfClass:UIGlassEffect.class] &&
+                ((UIGlassEffect *)material.effect).tintColor!=nil &&
+                [[material valueForKey:@"style"] isEqual:@"frosted"];
+        }
+        BOOL frostedFallback=!HGNativeGlassConfigured() &&
             [material.effect isKindOfClass:UIBlurEffect.class] &&
-            [[material valueForKey:@"style"] isEqual:@"blur"] && editor.superview==nativeBlur.contentView,
-            @"frosted glass uses genuine blur rather than clear liquid glass without replacing the comment editor");
+            [[material valueForKey:@"style"] isEqual:@"blur"];
+        Check(!gaussian.superlayer && ![material valueForKey:@"gaussianBackdrop"] &&
+            (frostedNativeGlass || frostedFallback) && editor.superview==nativeBlur.contentView,
+            @"frosted glass uses genuine 3D frosted Liquid Glass on iOS 26+ (or blur fallback) rather than flat Gaussian blur");
         HGAppearanceSet(@"panels.commentMaterial",savedCommentMaterial,nil);
         [panel viewDidLayoutSubviews];Layout(material);
     }
@@ -350,9 +359,11 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
         [innerPill.backgroundColor isEqual:UIColor.clearColor] && !barBlur.effect && barHairline.hidden,
         @"comment bottom toolbar floats as an inset 44pt glass capsule while clearing full-width covers and inner pill fill");
     HGAppearanceSet(@"panels.commentInputMaterial",@"blur",nil);Layout(richBar);Layout(floatingBarGlass);
-    Check([[floatingBarGlass valueForKey:@"style"] isEqual:@"blur"] &&
-        (UIAccessibilityIsReduceTransparencyEnabled() || [floatingBarGlass.effect isKindOfClass:UIBlurEffect.class]),
-        @"comment floating bar switches cleanly to blur glass style");
+    NSString *expectedBarBlurStyle=HGNativeGlassConfigured() ? @"frosted" : @"blur";
+    Class expectedBarBlurClass=HGNativeGlassConfigured() ? NSClassFromString(@"UIGlassEffect") : UIBlurEffect.class;
+    Check([[floatingBarGlass valueForKey:@"style"] isEqual:expectedBarBlurStyle] &&
+        (UIAccessibilityIsReduceTransparencyEnabled() || [floatingBarGlass.effect isKindOfClass:expectedBarBlurClass]),
+        @"comment floating bar switches cleanly to frosted glass style");
     HGAppearanceSet(@"panels.commentFloatingBar",@NO,nil);Layout(richBar);
     Check(!Find(richBar,@"honggo.appearance.comment.bar") && [richBar.backgroundColor isEqual:UIColor.whiteColor] &&
         [innerPill.backgroundColor isEqual:UIColor.secondarySystemBackgroundColor] && barBlur.effect!=nil && !barHairline.hidden,
@@ -361,6 +372,7 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     [richBar removeFromSuperview];
 
     FQCShortVideoNewEditorView *popupEditor=[[FQCShortVideoNewEditorView alloc] initWithFrame:root.bounds];
+    popupEditor.clipsToBounds=YES;
     UIView *editorScrim=[[UIView alloc] initWithFrame:popupEditor.bounds];
     UIColor *editorScrimColor=[UIColor colorWithWhite:0 alpha:0.35];
     editorScrim.backgroundColor=editorScrimColor;[popupEditor addSubview:editorScrim];
@@ -375,17 +387,19 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     [root addSubview:popupEditor];Layout(popupEditor);
     UIVisualEffectView *detachedCardGlass=(id)Find(inputCard,@"honggo.appearance.comment.editor");
     Check(detachedCardGlass && fabs(CGRectGetMinX(detachedCardGlass.frame)-12)<0.01 &&
-        fabs(CGRectGetWidth(detachedCardGlass.frame)-(width-24))<0.01 && fabs(CGRectGetHeight(detachedCardGlass.frame)-164)<0.01 &&
-        fabs(inputCard.transform.ty+8)<0.01 && !slidingBox.clipsToBounds &&
+        fabs(CGRectGetMinY(detachedCardGlass.frame)+8)<0.01 &&
+        fabs(CGRectGetWidth(detachedCardGlass.frame)-(width-24))<0.01 && fabs(CGRectGetHeight(detachedCardGlass.frame)-172)<0.01 &&
+        fabs(inputCard.transform.ty+16)<0.01 && fabs(textBox.transform.ty-4)<0.01 &&
+        !popupEditor.clipsToBounds && !slidingBox.clipsToBounds && !inputCard.clipsToBounds &&
         [slidingBox.backgroundColor isEqual:UIColor.clearColor] && [inputCard.backgroundColor isEqual:UIColor.clearColor] &&
         [textBox.backgroundColor isEqual:UIColor.clearColor] && [editorScrim.backgroundColor isEqual:UIColor.clearColor],
-        @"popup comment editor detaches into a 12pt-inset rounded glass card lifted 8pt above the keyboard");
+        @"popup comment editor detaches unclipped with 8pt top glass headroom and 16pt keyboard separation");
     HGAppearanceSet(@"panels.commentInputMaterial",@"blur",nil);Layout(popupEditor);Layout(detachedCardGlass);
-    Check([[detachedCardGlass valueForKey:@"style"] isEqual:@"blur"],
-        @"detached popup comment editor switches between liquid glass and blur glass");
+    Check([[detachedCardGlass valueForKey:@"style"] isEqual:expectedBarBlurStyle],
+        @"detached popup comment editor switches between liquid glass and frosted glass");
     HGAppearanceSet(@"panels.commentDetachedInput",@NO,nil);Layout(popupEditor);
     Check(!Find(inputCard,@"honggo.appearance.comment.editor") && CGAffineTransformIsIdentity(inputCard.transform) &&
-        slidingBox.clipsToBounds && [inputCard.backgroundColor isEqual:UIColor.whiteColor] &&
+        popupEditor.clipsToBounds && slidingBox.clipsToBounds && [inputCard.backgroundColor isEqual:UIColor.whiteColor] &&
         [textBox.backgroundColor isEqual:UIColor.systemGray6Color] && [editorScrim.backgroundColor isEqual:editorScrimColor],
         @"disabling detached comment input restores original edge-to-edge white composer and keyboard alignment");
     HGAppearanceApply(@{@"panels.commentDetachedInput":@YES,@"panels.commentInputMaterial":@"liquid"},nil);
@@ -408,10 +422,11 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     [root addSubview:directEditor];Layout(directEditor);
     UIVisualEffectView *directGlass=(id)Find(directCard,@"honggo.appearance.comment.editor");
     Check(directGlass && fabs(CGRectGetMinX(directGlass.frame)-12)<0.01 &&
-        fabs(CGRectGetWidth(directGlass.frame)-(width-24))<0.01 && fabs(CGRectGetHeight(directGlass.frame)-60)<0.01 &&
-        fabs(directCard.transform.ty+8)<0.01 && [directCard.backgroundColor isEqual:UIColor.clearColor] &&
+        fabs(CGRectGetMinY(directGlass.frame)+4)<0.01 &&
+        fabs(CGRectGetWidth(directGlass.frame)-(width-24))<0.01 && fabs(CGRectGetHeight(directGlass.frame)-64)<0.01 &&
+        fabs(directCard.transform.ty+16)<0.01 && [directCard.backgroundColor isEqual:UIColor.clearColor] &&
         [textWrap.backgroundColor isEqual:UIColor.clearColor] && [directText.backgroundColor isEqual:UIColor.clearColor],
-        @"7.4.7 detached comment editor anchored on UITextView floats even when inputCard is 60pt at keyboard y without sliding wrapper");
+        @"7.4.7 detached comment editor anchored on UITextView floats 16pt above keyboard even when inputCard is 60pt");
     HGAppearanceSet(@"panels.commentDetachedInput",@NO,nil);Layout(directEditor);
     Check(!Find(directCard,@"honggo.appearance.comment.editor") && CGAffineTransformIsIdentity(directCard.transform) &&
         [directCard.backgroundColor isEqual:UIColor.whiteColor] && [textWrap.backgroundColor isEqual:UIColor.systemGray6Color],
@@ -435,16 +450,17 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     [wideBar removeFromSuperview];
 
     FQCShortVideoNewEditorView *compactEditor=[[FQCShortVideoNewEditorView alloc] initWithFrame:CGRectMake(0,480,width,84)];
-    compactEditor.backgroundColor=UIColor.whiteColor;
+    compactEditor.backgroundColor=UIColor.whiteColor;compactEditor.clipsToBounds=YES;
     UITextView *compactText=[[UITextView alloc] initWithFrame:CGRectMake(16,12,width-88,44)];
     compactText.backgroundColor=UIColor.systemGray6Color;
     [compactEditor addSubview:compactText];
     [root addSubview:compactEditor];Layout(compactEditor);
     UIVisualEffectView *compactEditorGlass=(id)Find(compactEditor,@"honggo.appearance.comment.editor");
     Check(compactEditorGlass && fabs(CGRectGetMinX(compactEditorGlass.frame)-12)<0.01 &&
-        fabs(compactEditor.transform.ty+8)<0.01 && [compactEditor.backgroundColor isEqual:UIColor.clearColor] &&
+        !compactEditor.clipsToBounds &&
+        fabs(compactEditor.transform.ty+16)<0.01 && [compactEditor.backgroundColor isEqual:UIColor.clearColor] &&
         [compactText.backgroundColor isEqual:UIColor.clearColor],
-        @"7.4.7.32 compact docked comment editor (<240pt height) detaches into a floating glass island");
+        @"7.4.7.32 compact docked comment editor (<240pt height) detaches unclipped 16pt above the keyboard");
     [compactEditor removeFromSuperview];
 
     // 7.4.7 comment sheet presented after offscreen layout: viewDidAppear and child surface layout
@@ -912,11 +928,14 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
             @"longpress glass samples the actual underlying backdrop without injecting a fake full-screen video clone");
         if(!reduced) {
             HGAppearanceSet(@"panels.longpressMaterial",@"blur",nil);[panel viewDidLayoutSubviews];Layout(base);
-            CGFloat blurAlpha=0;
-            [[base.contentView.backgroundColor resolvedColorWithTraitCollection:dark] getWhite:NULL alpha:&blurAlpha];
-            Check([base.effect isKindOfClass:UIBlurEffect.class] && !Find(panel.view,@"honggo.appearance.sheet.video") &&
-                (!nativeGlass || blurAlpha<0.45),
-                @"choosing blur for longpress renders genuine translucent frosted glass over the real backdrop without a fake video clone");
+            BOOL frostedLongpress=NO;
+            if(@available(iOS 26.0,*)) {
+                frostedLongpress=nativeGlass && [base.effect isKindOfClass:UIGlassEffect.class] &&
+                    ((UIGlassEffect *)base.effect).tintColor!=nil && [[base valueForKey:@"style"] isEqual:@"frosted"];
+            }
+            BOOL fallbackLongpress=!nativeGlass && [base.effect isKindOfClass:UIBlurEffect.class];
+            Check((frostedLongpress || fallbackLongpress) && !Find(panel.view,@"honggo.appearance.sheet.video"),
+                @"choosing blur for longpress renders genuine 3D frosted Liquid Glass on iOS 26+ over the real backdrop without a fake video clone");
             HGAppearanceSet(@"panels.longpressMaterial",@"inherit",nil);
         }
         HGAppearanceSet(@"panels.longpress",@NO,nil);

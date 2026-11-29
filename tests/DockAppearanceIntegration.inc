@@ -1921,6 +1921,74 @@ static void HGRunDockSelectionColorChecks(SSTabBarController *host) {
     Check(ignoredDestOut && pureLayerAttach && trackedBounds && cleanedUp,
         @"native UITabBar selection color skips DestOut, inserts pill below lifted content, preserves CoreAnimation bounds morphs, and removes cleanly on default");
 
+    // 6. All 10 custom vector Dock icons across all Dock buttons (Home, Theater, Store, Mine, Extra)
+    //    plus horizontal drawer displacement preserving the active system UITabBar without cold rebuild.
+    NSArray<NSString *> *allCustomIcons = @[
+        @"igHouse", @"portraitPlay", @"landscapePlay", @"tiktokHouse",
+        @"duoSilhouette", @"tiktokFriends", @"paperPlane", @"tiktokInbox",
+        @"circleAvatar", @"tiktokProfile"
+    ];
+    HGAppearanceApply(@{
+        @"enabled": @YES, @"dock.enabled": @YES, @"dock.style": @"glass",
+        @"dock.selectionStyle": @"plain", @"dock.content": @"both",
+        @"dock.extra": @YES, @"dock.action": @"settings",
+        @"dock.hide.home": @NO, @"dock.hide.theater": @NO, @"dock.hide.store": @NO, @"dock.hide.mine": @NO
+    }, nil);
+    HGAppearanceLayoutDock(bar, host);
+    UIButton *homeBtn = (UIButton *)Find(dock, @"honggo.appearance.tab.home");
+    UIButton *theaterBtn = (UIButton *)Find(dock, @"honggo.appearance.tab.theater");
+    UIButton *storeBtn = (UIButton *)Find(dock, @"honggo.appearance.tab.store");
+    UIButton *mineBtn = (UIButton *)Find(dock, @"honggo.appearance.tab.mine");
+    UIButton *extraBtn = (UIButton *)Find(dock, @"honggo.appearance.dock.extra");
+    BOOL allVectorIconsRendered = YES;
+    for (NSString *iconID in allCustomIcons) {
+        HGAppearanceSet(@"dock.icon.home", iconID, nil);
+        host.selectedIndex = 0;
+        HGAppearanceLayoutDock(bar, host);
+        UIImage *solid = homeBtn.currentImage;
+        host.selectedIndex = 1;
+        HGAppearanceLayoutDock(bar, host);
+        UIImage *outline = homeBtn.currentImage;
+        if (!outline || !solid || outline.size.width < 14.0 || solid.size.height < 14.0 || outline.isSymbolImage || solid.isSymbolImage) {
+            allVectorIconsRendered = NO;
+            break;
+        }
+    }
+    HGAppearanceApply(@{
+        @"dock.icon.home": @"igHouse", @"dock.icon.theater": @"portraitPlay",
+        @"dock.icon.store": @"paperPlane", @"dock.icon.mine": @"circleAvatar",
+        @"dock.icon.extra": @"tiktokInbox"
+    }, nil);
+    HGAppearanceLayoutDock(bar, host);
+    Layout(dock);
+    BOOL compatCustomApplied = homeBtn.currentImage && !homeBtn.currentImage.isSymbolImage &&
+        theaterBtn.currentImage && !theaterBtn.currentImage.isSymbolImage &&
+        storeBtn.currentImage && !storeBtn.currentImage.isSymbolImage &&
+        mineBtn.currentImage && !mineBtn.currentImage.isSymbolImage &&
+        extraBtn.configuration.image && !extraBtn.configuration.image.isSymbolImage;
+    HGAppearanceSet(@"dock.selectionStyle", @"glass", nil);
+    HGAppearanceSet(@"dock.material", @"regular", nil);
+    HGAppearanceSet(@"dock.hide.store", @YES, nil);
+    HGAppearanceLayoutDock(bar, host);
+    for (NSUInteger pass = 0; pass < 3 && [[dock valueForKey:@"systemWarmupPending"] boolValue]; pass++) {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
+        HGAppearanceLayoutDock(bar, host);
+    }
+    UITabBar *liveSystemBar = [dock valueForKey:@"systemTabBar"];
+    BOOL drawerKeptSystemBar = YES;
+    if (liveSystemBar && [[dock valueForKey:@"systemDockActive"] boolValue]) {
+        CGRect displaced = bar.frame;
+        displaced.origin.x = -252.0;
+        bar.frame = displaced;
+        [dock renderGeometry];
+        drawerKeptSystemBar = ([dock valueForKey:@"systemTabBar"] == liveSystemBar) &&
+            [[dock valueForKey:@"systemDockActive"] boolValue];
+        bar.frame = savedBarFrame;
+        HGAppearanceLayoutDock(bar, host);
+    }
+    Check(allVectorIconsRendered && compatCustomApplied && drawerKeptSystemBar,
+        @"all 10 custom vector icons render crisp outline/solid glyphs across all Dock buttons while horizontal drawer displacement keeps system UITabBar alive");
+
     host.overrideUserInterfaceStyle = savedStyle;
     host.selectedIndex = savedTab;
     bar.frame = savedBarFrame;

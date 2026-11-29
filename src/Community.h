@@ -47,7 +47,7 @@ static inline UIAlertController *HGCommunityMenu(UIViewController *presenter) {
     return menu;
 }
 static inline void HGShowCommunity(UIViewController *presenter) {
-    if (!NSThread.isMainThread || !presenter.viewIfLoaded.window || presenter.presentedViewController ||
-            presenter.isBeingDismissed || presenter.navigationController.isBeingDismissed) return;
-    [presenter presentViewController:HGCommunityMenu(presenter) animated:YES completion:nil];
+    if (!NSThread.isMainThread || !presenter || presenter.isBeingDismissed ||
+            presenter.navigationController.isBeingDismissed) return;
+    HGPresentModalWhenReady(presenter, HGCommunityMenu(presenter), 22);
 }

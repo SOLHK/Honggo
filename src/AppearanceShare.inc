@@ -814,8 +814,9 @@ static HGAAppearanceMaterial *HGAConfigureComposerMaterial(HGAAppearanceMaterial
         glass.layer.cornerCurve=kCACornerCurveContinuous;
     }
     BOOL useBlur=[HGAppearanceString(@"panels.commentInputMaterial") isEqual:@"blur"];
-    NSString *style=useBlur ? @"blur" : HGALiquidButtonMaterial();
-    BOOL liquid=!useBlur && ([style isEqual:@"regular"] || [style isEqual:@"clear"]);
+    NSString *style=useBlur ? (HGNativeGlassConfigured() ? @"frosted" : @"blur") : HGALiquidButtonMaterial();
+    BOOL liquid=([style isEqual:@"regular"] || [style isEqual:@"clear"] || [style isEqual:@"frosted"]) &&
+        HGNativeGlassConfigured() && !UIAccessibilityIsReduceTransparencyEnabled();
     glass.flexTouchHost=interactive ? touchHost : nil;
     glass.style=style;
     glass.overlayOpacity=0;
@@ -1047,18 +1048,25 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
         objc_setAssociatedObject(editor,&HGACommentComposerKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if(scrim)HGAComposerClearBackground(state,scrim,UIColor.clearColor);
+    HGAComposerSetUnclipped(state,editor);
+    if(edH<=380 && editor.superview && CGRectGetHeight(editor.superview.bounds)<=420)
+        HGAComposerSetUnclipped(state,editor.superview);
     if(sliding!=editor) {
         HGAComposerClearBackground(state,sliding,UIColor.clearColor);
         HGAComposerClearLayerPaint(state,sliding.layer);
         HGAComposerSetUnclipped(state,sliding);
     }
+    for(UIView *anc=inputCard;anc;anc=anc.superview) {
+        HGAComposerSetUnclipped(state,anc);
+        if(anc==editor)break;
+    }
     HGAComposerClearBackground(state,inputCard,UIColor.clearColor);
     HGAComposerClearLayerPaint(state,inputCard.layer);
-    HGAComposerSetUnclipped(state,inputCard);
     if(anchorText) {
         for(UIView *wrap=anchorText.superview;wrap && wrap!=inputCard;wrap=wrap.superview) {
             HGAComposerClearBackground(state,wrap,UIColor.clearColor);
             HGAComposerClearLayerPaint(state,wrap.layer);
+            HGAComposerSetUnclipped(state,wrap);
         }
         HGAComposerClearBackground(state,anchorText,UIColor.clearColor);
         HGAComposerClearLayerPaint(state,anchorText.layer);
@@ -1070,8 +1078,19 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
     CGFloat cardW=CGRectGetWidth(inputCard.bounds),cardH=CGRectGetHeight(inputCard.bounds);
     CGFloat insetX=12.0,radius=24.0;
 
-    HGASetGeometry(inputCard,0,emojiOpen ? -4.0 : -8.0,1.0);
+    HGASetGeometry(inputCard,0,emojiOpen ? -8.0 : -16.0,1.0);
     [state.shiftedViews addObject:inputCard];
+    if(anchorText && cardH>=96.0) {
+        UIView *textTarget=anchorText;
+        while(textTarget.superview && textTarget.superview!=inputCard)textTarget=textTarget.superview;
+        HGAViewState *tvs=HGAState(textTarget,NO);
+        CGRect textBase=(tvs.geometry && CGAffineTransformEqualToTransform(textTarget.transform,tvs.appliedTransform)) ?
+            CGRectOffset(textTarget.frame,0,-(tvs.appliedTransform.ty-tvs.sourceTransform.ty)) : textTarget.frame;
+        if(CGRectGetMinY(textBase)<16.0) {
+            HGASetGeometry(textTarget,0,4.0,1.0);
+            [state.shiftedViews addObject:textTarget];
+        }
+    }
 
     UIView *emojiStrip=nil;
     NSMutableArray<UIView *> *icons=[NSMutableArray array];
@@ -1135,7 +1154,8 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
         state.maskedStrip=nil;
     }
 
-    CGRect glassRect=CGRectMake(insetX,0,MAX(0,cardW-insetX*2.0),cardH);
+    CGFloat topExtend=cardH>=96.0 ? 8.0 : 4.0;
+    CGRect glassRect=CGRectMake(insetX,-topExtend,MAX(0,cardW-insetX*2.0),cardH+topExtend);
     state.primaryGlass=HGAConfigureComposerMaterial(state.primaryGlass,@"honggo.appearance.comment.editor",
         glassRect,radius,appearance,NO,nil);
     if(state.primaryGlass.superview!=inputCard)[inputCard insertSubview:state.primaryGlass atIndex:0];
@@ -1409,20 +1429,25 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
     NSString *material=HGAppearanceString(@"panels.material");
     if(share) {
         NSString *choice=HGAppearanceString(longPress ? @"panels.longpressMaterial" : @"panels.shareMaterial");
-        if(![choice isEqual:@"inherit"])material=choice;
+        if(![choice isEqual:@"inherit"])
+            material=([choice isEqual:@"blur"] && HGNativeGlassConfigured()) ? @"frosted" : choice;
     }
     NSString *commentMaterial=comment ? HGAppearanceString(@"panels.commentMaterial") : nil;
     BOOL frosted=[commentMaterial isEqual:@"frosted"];
     if (comment && ![commentMaterial isEqual:@"inherit"])
-        material=frosted ? @"blur" : commentMaterial;
+        material=frosted ? (HGNativeGlassConfigured() ? @"frosted" : @"blur") : commentMaterial;
     BOOL clear=(share || comment || episodes) && !reduceTransparency && HGNativeGlassConfigured() &&
-        ([material isEqual:@"regular"] || [material isEqual:@"clear"]);
+        ([material isEqual:@"regular"] || [material isEqual:@"clear"] || [material isEqual:@"frosted"]);
     if(state.nativeClear && !clear) {
         HGARestoreSheetOptics(state);
     }
     state.nativeClear=clear;
     HGAApplySheetAppearanceStyle(state,clear || (share && !reduceTransparency));
-    NSString *renderStyle=clear && !frosted && !share ? @"clear" : material;
+    NSString *renderStyle=material;
+    if(clear && !share) {
+        if(episodes && [material isEqual:@"regular"])renderStyle=@"clear";
+        else if(comment && [commentMaterial isEqual:@"inherit"] && [material isEqual:@"regular"])renderStyle=@"clear";
+    }
     HGAInstallGlass(surface,renderStyle,clear?0:radius,opacity);
     HGAAppearanceMaterial *glass=HGAState(surface,NO).glass;
     UIView *sheetTransition=HGASheetTransition(surface);

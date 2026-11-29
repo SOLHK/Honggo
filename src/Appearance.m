@@ -140,6 +140,7 @@ static NSError *HGAAssetError(NSString *message) {
 #include "AppearanceSelectionPill.inc"
 #include "AppearanceViews.inc"
 #include "AppearanceBottomLayout.inc"
+#include "AppearanceDockIcons.inc"
 #include "AppearanceDock.inc"
 #include "AppearanceSettings.inc"
 #include "AppearanceCommentMovement.inc"
