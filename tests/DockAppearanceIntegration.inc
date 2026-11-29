@@ -1033,11 +1033,35 @@ static void HGRunDockSystemAdapterChecks(SSTabBarController *host) {
             UITabBarItem *tab=native.items.count>=2 ? native.items[1] : nil;
             Check(native.items.count==4 && tab.tag==1,@"the standalone UIKit Dock owns four mapped UITabBarItems");
             Check(tab.title.length==0 && [tab.accessibilityLabel isEqual:@"剧场"] && tab.image.CGImage &&
-                tab.selectedImage.CGImage && tab.selectedImage.renderingMode==UIImageRenderingModeAlwaysOriginal,
-                @"standalone selection cannot omit or recolor the independently drawn caption");
+                tab.selectedImage.CGImage && tab.selectedImage.renderingMode==UIImageRenderingModeAlwaysOriginal &&
+                CGSizeEqualToSize(tab.image.size,tab.selectedImage.size),
+                @"standalone selection uses uniform AlwaysOriginal image dimensions across selected and unselected states");
             [native.delegate tabBar:native didSelectItem:tab];
         }
         Check(host.nativeTaps==taps+1 && host.selectedIndex==1,@"a UIKit selection forwards exactly one mapped host action");
+        if(!managed && native.items.count>=2) {
+            // Verify Clear glass keeps UITabBar's overrideUserInterfaceStyle stable across
+            // Home (dark video) <-> Theater (light page) so switching tabs never flashes or resets _UILiquidLensView.
+            HGAppearanceSet(@"dock.material",@"clear",nil);
+            host.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;
+            if(@available(iOS 17.0,*))[host.view updateTraitsIfNeeded];
+            host.selectedIndex=0;
+            HGAppearanceLayoutDock(host.customTabBar,host);Layout(native);
+            if([dock valueForKey:@"systemTabBar"]==native && native.items.count>=2) {
+                UIUserInterfaceStyle clearHomeStyle=native.overrideUserInterfaceStyle;
+                CGSize clearHomeImgSize=native.items[1].image.size;
+                host.selectedIndex=1;
+                HGAppearanceLayoutDock(host.customTabBar,host);Layout(native);
+                UIUserInterfaceStyle clearTheaterStyle=native.overrideUserInterfaceStyle;
+                CGSize clearTheaterImgSize=native.items[1].image.size;
+                Check(clearHomeStyle==clearTheaterStyle && CGSizeEqualToSize(clearHomeImgSize,clearTheaterImgSize),
+                    @"Clear glass keeps stable UITabBar interface style and identical item image dimensions across dark/light tab switches");
+            }
+            HGAppearanceSet(@"dock.material",@"regular",nil);
+            host.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+            if(@available(iOS 17.0,*))[host.view updateTraitsIfNeeded];
+            HGAppearanceLayoutDock(host.customTabBar,host);Layout(native);
+        }
         Check(HGAppearanceSuspendDockForSidebar(host.customTabBar) && !dock.userInteractionEnabled &&
             native.window==host.view.window && host.customTabBar.contentView.hidden,
             @"the drawer retains the mounted native platter with host labels hidden");
@@ -1519,12 +1543,12 @@ static void HGRunDockFeedMotionChecks(SSTabBarController *host) {
     Check(![dock isFeedCompact] && CGRectEqualToRect([capsule convertRect:capsule.bounds toView:dock], expCap),
         @"horizontal category swipe does not trigger TikTok Dock collapse");
 
-    // Slight gentle upward lift (< 18pt) follows slightly then springs gracefully back to expanded.
+    // Slight gentle upward lift (< 6.5pt) follows slightly then springs gracefully back to expanded.
     double clock = CACurrentMediaTime();
     pan.fixtureTranslation = CGPointZero;
     pan.fixtureState = UIGestureRecognizerStateBegan;
     [observer pan:pan];
-    for (NSNumber *ty in @[@-6, @-10, @-12]) {
+    for (NSNumber *ty in @[@-2, @-4, @-5]) {
         pan.fixtureTranslation = CGPointMake(0, ty.doubleValue);
         pan.fixtureState = UIGestureRecognizerStateChanged;
         [observer pan:pan];
@@ -1542,7 +1566,7 @@ static void HGRunDockFeedMotionChecks(SSTabBarController *host) {
     pan.fixtureTranslation = CGPointZero;
     pan.fixtureState = UIGestureRecognizerStateBegan;
     [observer pan:pan];
-    for (NSNumber *ty in @[@-6, @-45, @-85]) {
+    for (NSNumber *ty in @[@-5, @-10, @-13]) {
         pan.fixtureTranslation = CGPointMake(0, ty.doubleValue);
         pan.fixtureState = UIGestureRecognizerStateChanged;
         [observer pan:pan];
@@ -1561,7 +1585,7 @@ static void HGRunDockFeedMotionChecks(SSTabBarController *host) {
         fabs(titleWorldX - titleWorldY) < 0.015 &&
         home.titleLabel.alpha > 0.0 && home.titleLabel.alpha < 0.95,
         @"mid-collapse scales captions down uniformly in place below icons without overlapping");
-    for (NSNumber *ty in @[@-130, @-200]) {
+    for (NSNumber *ty in @[@-30, @-60]) {
         pan.fixtureTranslation = CGPointMake(0, ty.doubleValue);
         pan.fixtureState = UIGestureRecognizerStateChanged;
         [observer pan:pan];
@@ -1584,10 +1608,10 @@ static void HGRunDockFeedMotionChecks(SSTabBarController *host) {
         fabs(capScaleY - 0.80) < 0.01 &&
         fabs(CGRectGetHeight(compExtra) / CGRectGetHeight(expExtra) - 0.80) < 0.01 &&
         CGRectGetMidX(compExtra) < CGRectGetMidX(expExtra) &&
-        fabs(worldGlyphX - 0.91) < 0.015 && fabs(worldGlyphY - 0.91) < 0.015 &&
+        fabs(worldGlyphX - 0.80) < 0.015 && fabs(worldGlyphY - 0.80) < 0.015 &&
         home.titleLabel.alpha == 0.0 &&
         Find(capsule, @"honggo.appearance.material") == materialBefore,
-        @"TikTok feed motion shrinks Dock group to 81%x80%, scales icons uniformly to 91%, fades captions, shifts detached circle and reuses glass material");
+        @"TikTok feed motion shrinks Dock group to 81%x80%, scales icons uniformly to 80% in lockstep, fades captions, shifts detached circle and reuses glass material");
 
     CGPoint theaterCompactPt = [theater convertPoint:CGPointMake(CGRectGetMidX(theater.bounds), CGRectGetMidY(theater.bounds)) toView:dock];
     CGPoint extraCompactPt = [extraBtn convertPoint:CGPointMake(CGRectGetMidX(extraBtn.bounds), CGRectGetMidY(extraBtn.bounds)) toView:dock];
@@ -1770,6 +1794,50 @@ static void HGRunDockFeedMotionChecks(SSTabBarController *host) {
     HGStepDockFeedSpring(dock, 0.55, &clock);
     Check([dock isFeedCompact],
         @"first swipe after an interrupted same-gesture pan resets stale state and collapses Dock immediately");
+
+    // Sparse-frame flick (Ended carries real displacement after minimal Began) and one-handed
+    // diagonal thumb arc where vertical contentOffset actually scrolled must both respond reliably.
+    [dock setFeedCompact:NO animated:NO];
+    feed.contentSize = CGSizeMake(CGRectGetWidth(feed.bounds), CGRectGetHeight(feed.bounds) * 3.0);
+    feed.contentOffset = CGPointZero;
+    pan.fixtureView = feed;
+    pan.fixtureTranslation = CGPointZero;
+    pan.fixtureState = UIGestureRecognizerStateBegan;
+    [observer pan:pan];
+    pan.fixtureTranslation = CGPointMake(0, -1.6);
+    pan.fixtureState = UIGestureRecognizerStateChanged;
+    [observer pan:pan];
+    feed.contentOffset = CGPointMake(0, 42.0);
+    pan.fixtureTranslation = CGPointMake(0, -42.0);
+    pan.fixtureVelocity = CGPointMake(0, -60.0);
+    pan.fixtureState = UIGestureRecognizerStateEnded;
+    [observer pan:pan];
+    HGStepDockFeedSpring(dock, 0.55, &clock);
+    Check([dock isFeedCompact],
+        @"sparse-frame flick adopts final Ended displacement instead of dropping the swipe");
+
+    // Diagonal one-handed pull-down where scrollView scrolled vertically expands reliably,
+    // and an unrelated horizontal pager Began must NOT cancel the active vertical feed pan.
+    feed.contentOffset = CGPointMake(0, 120.0);
+    pan.fixtureTranslation = CGPointZero;
+    pan.fixtureState = UIGestureRecognizerStateBegan;
+    [observer pan:pan];
+    HGAFeedPanFixture *competingHorizontal = [HGAFeedPanFixture new];
+    competingHorizontal.fixtureView = horizontalPager;
+    competingHorizontal.fixtureTranslation = CGPointZero;
+    competingHorizontal.fixtureState = UIGestureRecognizerStateBegan;
+    [observer pan:competingHorizontal];
+    feed.contentOffset = CGPointMake(0, 88.0);
+    pan.fixtureTranslation = CGPointMake(30.0, 32.0);
+    pan.fixtureVelocity = CGPointMake(0, 260.0);
+    pan.fixtureState = UIGestureRecognizerStateChanged;
+    [observer pan:pan];
+    HGStepDockFeedSpring(dock, 1.0 / 60.0, &clock);
+    pan.fixtureState = UIGestureRecognizerStateEnded;
+    [observer pan:pan];
+    HGStepDockFeedSpring(dock, 0.55, &clock);
+    Check(![dock isFeedCompact],
+        @"diagonal pull-down with vertical scroll expands Dock even when a nested horizontal pager fires Began");
 
     // Host dark shade subview (modeling 7.4.7 darkNormalView reappearing on cold start / scroll) is hidden by reclaim.
     UIView *hostDarkVeil = [[UIView alloc] initWithFrame:bar.bounds];

@@ -25,6 +25,7 @@ static BOOL HGADockUsesFeedMotionMode(HGADockCollapseMode mode) {
 @property(nonatomic,weak) CALayer *buttonLayer;
 @property(nonatomic,weak) UIImageView *icon;
 @property(nonatomic,strong) UILabel *caption;
+@property(nonatomic) NSUInteger itemIndex;
 @end
 @implementation HGAFeedDockItemPart @end
 static char HGAFeedDockItemPartKey;
@@ -39,12 +40,16 @@ static char HGAFeedDockItemPartKey;
 @property(nonatomic,weak) UITouch *trackedTouch;
 @property(nonatomic) CGPoint dockPoint;
 @end
+@interface HGADockFastTapRecognizer : UIGestureRecognizer
+@property(nonatomic,weak) HGAAppearanceDock *dock;
+@end
 
 @interface HGAAppearanceDock : UIView <UIGestureRecognizerDelegate, UITabBarDelegate, UITabBarControllerDelegate>
 @property(nonatomic,weak) UIView *hostBar;
 @property(nonatomic,weak) UIViewController *hostController;
 @property(nonatomic,strong) UITabBar *systemTabBar;
 @property(nonatomic,strong) UITabBarController *systemTabController;
+@property(nonatomic,strong) HGADockFastTapRecognizer *systemFastTap;
 @property(nonatomic,weak) UIView *systemPlatter;
 @property(nonatomic,weak) UIView *systemWrapper;
 @property(nonatomic,weak) UIView *customSystemPlatter;
@@ -63,6 +68,12 @@ static char HGAFeedDockItemPartKey;
 @property(nonatomic) CGRect systemCapsuleFrame;
 @property(nonatomic) CGRect lastExpandedCapsuleInWindow;
 @property(nonatomic) NSInteger systemHostSelection;
+@property(nonatomic) NSInteger pendingSystemTabIndex;
+@property(nonatomic) CFTimeInterval pendingSystemTabDeadline;
+@property(nonatomic) NSInteger fastTapForwardedIndex;
+@property(nonatomic) CFTimeInterval fastTapForwardedTime;
+@property(nonatomic,strong) UIColor *systemFeedSelectedColor;
+@property(nonatomic,strong) UIColor *systemFeedNormalColor;
 @property(nonatomic) BOOL systemDockActive;
 @property(nonatomic) BOOL quietSystemTouches;
 @property(nonatomic,copy) NSArray<NSValue *> *systemHitSlots;
@@ -145,12 +156,16 @@ static char HGAFeedDockItemPartKey;
 - (void)setCollapsed:(BOOL)value animated:(BOOL)animated;
 - (BOOL)usesFeedMotion;
 - (BOOL)isFeedCompact;
-- (BOOL)beginFeedDrag;
-- (void)moveFeedDrag:(CGFloat)delta;
-- (void)endFeedDragCompact:(BOOL)compact velocity:(CGFloat)velocity;
+- (CGFloat)currentFeedShown;
+- (BOOL)beginFeedDrag:(BOOL *)caughtMotion;
+- (void)updateFeedDragTarget:(CGFloat)target;
+- (void)endFeedDragCompact:(BOOL)compact velocity:(CGFloat)velocity cancelReturn:(BOOL)cancelReturn;
 - (void)setFeedCompact:(BOOL)compact animated:(BOOL)animated;
+- (void)reconcileFeedIdle:(BOOL)hasActivePan;
 - (void)advanceFeedSpring:(CADisplayLink *)link;
 - (void)cancelActiveFeedObserverIfNeeded;
+- (BOOL)handleSystemFastTapAtTouch:(UITouch *)touch;
+- (void)syncSystemFeedCaptionColors;
 - (void)dragSelection:(UIPanGestureRecognizer *)gesture;
 - (void)beginDockTouchAtPoint:(CGPoint)point;
 - (void)moveDockTouchToPoint:(CGPoint)point;
@@ -160,15 +175,70 @@ static char HGAFeedDockItemPartKey;
 
 @interface HGADockScrollObserver : NSObject
 @property(nonatomic,weak) UIPanGestureRecognizer *activeGesture;
+@property(nonatomic,weak) UIPanGestureRecognizer *pendingGesture;
+@property(nonatomic,weak) UIWindow *pendingWindow;
 @property(nonatomic,weak) HGAAppearanceDock *activeDock;
+@property(nonatomic) HGADockCollapseMode activeCollapseMode;
 @property(nonatomic) DKFeedPanState panState;
+@property(nonatomic) CGPoint panOrigin;
+@property(nonatomic) CGFloat startOffsetY;
 + (instancetype)shared;
 - (void)pan:(UIPanGestureRecognizer *)gesture;
+- (void)reconcileStaleFeedPan;
 - (void)clearStaleFeedPanIfNeeded;
+- (BOOL)hasActiveFeedPan;
 - (void)prepareForTouchOnView:(UIView *)leaf;
 - (BOOL)isObservingScrollView:(UIScrollView *)scroll;
 - (void)scanWindowsForMountedScrollViews;
+- (void)resetFeedGesture;
 - (void)cancelFeedPan;
+- (void)cancelFeedPanForGesture:(UIPanGestureRecognizer *)pan;
+@end
+
+@implementation HGADockFastTapRecognizer {
+    CGPoint _startInBar;
+    CFTimeInterval _startTime;
+    BOOL _moved;
+}
+- (void)reset {
+    [super reset];
+    _moved=NO;
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesBegan:touches withEvent:event];
+    if(touches.count!=1 || self.numberOfTouches>1) {
+        self.state=UIGestureRecognizerStateFailed;
+        return;
+    }
+    UITouch *touch=touches.anyObject;
+    _startInBar=[touch locationInView:self.view];
+    _startTime=CACurrentMediaTime();
+    _moved=NO;
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesMoved:touches withEvent:event];
+    UITouch *touch=touches.anyObject;
+    if(!touch)return;
+    CGPoint cur=[touch locationInView:self.view];
+    if(hypot(cur.x-_startInBar.x,cur.y-_startInBar.y)>10.0) {
+        _moved=YES;
+        self.state=UIGestureRecognizerStateFailed;
+    }
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesEnded:touches withEvent:event];
+    UITouch *touch=touches.anyObject;
+    CFTimeInterval now=CACurrentMediaTime();
+    if(_moved || !touch || (now-_startTime)>0.38 || ![self.dock handleSystemFastTapAtTouch:touch]) {
+        self.state=UIGestureRecognizerStateFailed;
+        return;
+    }
+    self.state=UIGestureRecognizerStateEnded;
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesCancelled:touches withEvent:event];
+    self.state=UIGestureRecognizerStateCancelled;
+}
 @end
 
 @implementation HGADockPointer
@@ -581,7 +651,10 @@ static UIImage *HGADockSystemImage(NSString *symbol,NSString *customIcon,NSStrin
         cache.countLimit=256;
     });
     NSString *resolvedCustom=(symbol && HGADockHasCustomIcon(customIcon)) ? customIcon : @"";
-    UIFont *baseFont=[UIFont systemFontOfSize:symbol ? 11 : 15 weight:selected ? UIFontWeightSemibold : UIFontWeightRegular];
+    // Keep selected and unselected faces on identical Semibold font metrics and
+    // uniform 1pt shadow-safe padding (matching DYe DKGlassTabBar.xm) so
+    // UITabBarItem image dimensions never jump across tab or dark/light switches.
+    UIFont *baseFont=[UIFont systemFontOfSize:symbol ? 11 : 15 weight:UIFontWeightSemibold];
     UIFont *font=(caption && HGAppearanceFlag(@"fonts.enabled")) ? HGAConfiguredFont(baseFont) : baseFont;
     NSString *cacheKey=[NSString stringWithFormat:@"%@|%@|%@|%.2f|%@|%d|%@|%@|%.2f",
         symbol ?: @"",resolvedCustom,caption ?: @"",size,HGADockColorCacheToken(color),selected,HGADockColorCacheToken(edge),
@@ -600,27 +673,30 @@ static UIImage *HGADockSystemImage(NSString *symbol,NSString *customIcon,NSStrin
             glyph=[glyph imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
         }
     }
-    if(!caption && !edge) {
-        if(glyph)[cache setObject:glyph forKey:cacheKey];
-        return glyph;
-    }
-    // The floating provider can collapse its title slot independently of the
-    // image when the feed scrolls. Put the complete tab face inside the lens.
     if(!glyph && symbol) {
-        UIFont *textOnlyBase=[UIFont systemFontOfSize:15 weight:selected ? UIFontWeightSemibold : UIFontWeightRegular];
+        UIFont *textOnlyBase=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
         font=HGAppearanceFlag(@"fonts.enabled") ? HGAConfiguredFont(textOnlyBase) : textOnlyBase;
     }
     NSDictionary *ink=@{NSForegroundColorAttributeName:color,NSFontAttributeName:font};
     CGSize text=caption ? [caption sizeWithAttributes:ink] : CGSizeZero;
     CGSize glyphSize=glyph ? glyph.size : CGSizeZero;
-    CGFloat titleY=glyph ? ceil(glyphSize.height)+(caption ? 2 : 0) : 0;
-    CGFloat pad=edge ? 1 : 0;
-    CGSize canvas=CGSizeMake(ceil(MAX(glyphSize.width,text.width))+2*pad,titleY+ceil(text.height)+2*pad);
-    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:canvas];
+    const CGFloat pad=1.0;
+    CGFloat slotW=symbol ? ceil(MAX(size*1.32,glyphSize.width)) : 0.0;
+    CGFloat slotH=symbol ? ceil(MAX(size*1.12,glyphSize.height)) : 0.0;
+    CGFloat titleY=glyph ? slotH+(caption ? 2.0 : 0.0) : 0.0;
+    CGSize canvas=CGSizeMake(ceil(MAX(slotW,text.width))+2.0*pad,titleY+ceil(text.height)+2.0*pad);
+    if(canvas.width<=0.0 || canvas.height<=0.0)return glyph;
+    UIGraphicsImageRendererFormat *format=UIGraphicsImageRendererFormat.preferredFormat;
+    format.opaque=NO;
+    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:canvas format:format];
     UIImage *face=[renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         if(edge)CGContextSetShadowWithColor(context.CGContext,CGSizeZero,1,edge.CGColor);
-        [glyph drawAtPoint:CGPointMake((canvas.width-glyphSize.width)/2,pad)];
-        [caption drawAtPoint:CGPointMake((canvas.width-text.width)/2,titleY+pad) withAttributes:ink];
+        if(glyph) {
+            [glyph drawAtPoint:CGPointMake((canvas.width-glyphSize.width)*0.5,pad+(slotH-glyphSize.height)*0.5)];
+        }
+        if(caption) {
+            [caption drawAtPoint:CGPointMake((canvas.width-text.width)*0.5,titleY+pad) withAttributes:ink];
+        }
     }];
     UIImage *result=[face imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
     if(result)[cache setObject:result forKey:cacheKey];
@@ -642,19 +718,24 @@ static BOOL HGADockContainsPoint(UIView *capsule,CGPoint point) {
 @end
 
 static void HGADockSetViewGeometry(UIView *view,CGAffineTransform transform,CGPoint center) {
+    if(!isfinite(transform.a) || !isfinite(transform.d) || !isfinite(transform.tx) || !isfinite(transform.ty) ||
+        !isfinite(center.x) || !isfinite(center.y))return;
     if(!CGAffineTransformEqualToTransform(view.transform,transform))view.transform=transform;
     if(!CGPointEqualToPoint(view.center,center))view.center=center;
 }
 
 @implementation HGAAppearanceDock
 - (void)cancelActiveFeedObserverIfNeeded {
-    if(HGADockScrollObserver.shared.activeDock==self)[HGADockScrollObserver.shared cancelFeedPan];
+    if(HGADockScrollObserver.shared.activeDock==self)[HGADockScrollObserver.shared resetFeedGesture];
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     if((self=[super initWithFrame:frame])) {
         self.accessibilityIdentifier=@"honggo.appearance.dock";
         self.lastOccupiedRect=CGRectNull;
         self.lastSystemPlatterMeasured=CGRectNull;
+        _systemHostSelection=NSNotFound;
+        _pendingSystemTabIndex=NSNotFound;
+        _fastTapForwardedIndex=NSNotFound;
         DKFeedSpringInit(&_feedSpring);
         _feedSystemBaseScale=1.0;
         _feedExtraScale=1.0;
@@ -826,6 +907,7 @@ static void HGADockSetViewGeometry(UIView *view,CGAffineTransform transform,CGPo
     return NO;
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    if(gesture==self.systemFastTap || other==self.systemFastTap)return YES;
     if(gesture==self.dockTouch)return [self.swipes containsObject:(id)other];
     if(other==self.dockTouch)return [self.swipes containsObject:(id)gesture];
     return gesture!=self.selectionPan && other!=self.selectionPan;
@@ -974,6 +1056,12 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
             [bar.superview insertSubview:bar belowSubview:wrapper];
     }
     self.systemWrapper=nil;
+    if(self.systemFastTap) {
+        [self.systemFastTap.view removeGestureRecognizer:self.systemFastTap];
+        self.systemFastTap.delegate=nil;
+        self.systemFastTap.dock=nil;
+        self.systemFastTap=nil;
+    }
     if(self.systemTabController) {
         self.systemTabController.delegate=nil;
         [self.systemTabController willMoveToParentViewController:nil];
@@ -986,9 +1074,12 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
     self.systemTabController=nil;self.systemTabBar=nil;self.systemPlatter=nil;
     self.customSystemPlatter=nil;self.installedSystemGlass=nil;self.systemMaterialStyle=nil;
     self.systemItemSignature=nil;self.systemFeedItems=nil;
+    self.systemFeedSelectedColor=nil;self.systemFeedNormalColor=nil;
     self.systemWarmupPending=NO;self.systemWarmupComplete=NO;
     self.systemProbeFrame=CGRectNull;
     self.systemHostSelection=NSNotFound;
+    self.pendingSystemTabIndex=NSNotFound;self.pendingSystemTabDeadline=0;
+    self.fastTapForwardedIndex=NSNotFound;self.fastTapForwardedTime=0;
 }
 
 - (BOOL)buildSystemDockUsingController:(BOOL)managed {
@@ -1008,6 +1099,14 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
     }else {
         self.systemTabBar=[[UITabBar alloc] initWithFrame:self.bounds];
         self.systemTabBar.delegate=self;
+        HGADockFastTapRecognizer *fastTap=[[HGADockFastTapRecognizer alloc] init];
+        fastTap.dock=self;
+        fastTap.cancelsTouchesInView=NO;
+        fastTap.delaysTouchesBegan=NO;
+        fastTap.delaysTouchesEnded=NO;
+        fastTap.delegate=self;
+        [self.systemTabBar addGestureRecognizer:fastTap];
+        self.systemFastTap=fastTap;
     }
     self.systemTabBar.backgroundColor=UIColor.clearColor;
     self.systemTabBar.barTintColor=nil;
@@ -1017,6 +1116,8 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
     [self insertSubview:carrier aboveSubview:self.capsule];
     [self.systemTabController didMoveToParentViewController:self.hostController];
     self.systemHostSelection=NSNotFound;
+    self.pendingSystemTabIndex=NSNotFound;self.pendingSystemTabDeadline=0;
+    self.fastTapForwardedIndex=NSNotFound;self.fastTapForwardedTime=0;
     return YES;
 }
 
@@ -1049,9 +1150,11 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
     UIFont *sigFont=customFonts ? HGAConfiguredFont([UIFont systemFontOfSize:11]) : nil;
     NSArray *signature=@[keys,content,@(size),selectedInk,normal,enabled,@(videoClear),@(separateFeedCaptions),@(selColor),
         @(customFonts),sigFont.fontName ?: @"",@(sigFont ? sigFont.pointSize : 0.0),customIcons];
+    self.systemFeedSelectedColor=selectedInk;
+    self.systemFeedNormalColor=normal;
     if([self.systemItemSignature isEqualToArray:signature])return NO;
-    self.systemTabBar.tintColor=selectedInk;
-    self.systemTabBar.unselectedItemTintColor=normal;
+    if(![self.systemTabBar.tintColor isEqual:selectedInk])self.systemTabBar.tintColor=selectedInk;
+    if(![self.systemTabBar.unselectedItemTintColor isEqual:normal])self.systemTabBar.unselectedItemTintColor=normal;
     BOOL replace=![self.systemItemSignature.firstObject isEqual:keys];
     BOOL metricsChanged=replace || ![self.systemItemSignature[1] isEqual:content] || ![self.systemItemSignature[2] isEqual:@(size)] ||
         (self.systemItemSignature.count>7 && ![self.systemItemSignature[7] isEqual:@(separateFeedCaptions)]) ||
@@ -1094,6 +1197,7 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
         }else [self.systemTabBar setItems:items animated:NO];
     }
     self.systemItemSignature=signature;
+    [self syncSystemFeedCaptionColors];
     NSString *prewarmKey=[NSString stringWithFormat:@"%@|%@|%.2f|%d|%ld|%@",
         [keys componentsJoinedByString:@","],content,size,separateFeedCaptions,(long)selColor,
         [customIcons componentsJoinedByString:@","]];
@@ -1137,7 +1241,26 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
     return metricsChanged;
 }
 
+- (void)syncSystemFeedCaptionColors {
+    if(!self.systemTabBar || !self.systemFeedItems.count)return;
+    NSArray<UITabBarItem *> *items=self.systemTabBar.items;
+    UITabBarItem *selectedItem=self.systemTabBar.selectedItem;
+    UIColor *selColor=self.systemFeedSelectedColor;
+    UIColor *normColor=self.systemFeedNormalColor;
+    if(!selColor || !normColor)return;
+    for(HGAFeedDockItemPart *part in self.systemFeedItems) {
+        UILabel *caption=part.caption;
+        if(!caption || caption.hidden || part.itemIndex>=items.count)continue;
+        UIColor *ink=(items[part.itemIndex]==selectedItem) ? selColor : normColor;
+        if(![caption.textColor isEqual:ink])caption.textColor=ink;
+    }
+}
+
 - (void)syncSystemSelection:(NSInteger)selected force:(BOOL)force {
+    if(self.pendingSystemTabIndex==selected || CACurrentMediaTime()>=self.pendingSystemTabDeadline) {
+        self.pendingSystemTabIndex=NSNotFound;
+    }
+    if(!force && !self.systemTabController && self.pendingSystemTabIndex!=NSNotFound)return;
     if(!force && self.systemHostSelection==selected)return;
     self.systemHostSelection=selected;
     if(self.systemTabController) {
@@ -1149,7 +1272,10 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
     }else {
         UITabBarItem *item=nil;
         for(UITabBarItem *candidate in self.systemTabBar.items)if(candidate.tag==selected){item=candidate;break;}
-        if(self.systemTabBar.selectedItem!=item)self.systemTabBar.selectedItem=item;
+        if(self.systemTabBar.selectedItem!=item) {
+            self.systemTabBar.selectedItem=item;
+            [self syncSystemFeedCaptionColors];
+        }
     }
     if(self.systemSelectionView)HGASyncSelectionLayerBounds(self.systemSelectionView);
 }
@@ -1492,12 +1618,22 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         UIView *carrier=[self systemDockCarrier];
         if(carrier.alpha!=1)carrier.alpha=1;
         if(!carrier.userInteractionEnabled)carrier.userInteractionEnabled=YES;
-        if(carrier.overrideUserInterfaceStyle!=self.capsule.overrideUserInterfaceStyle) {
-            carrier.overrideUserInterfaceStyle=self.capsule.overrideUserInterfaceStyle;
+        UIUserInterfaceStyle systemBarStyle=self.capsule.overrideUserInterfaceStyle;
+        if([style isEqual:@"clear"]) {
+            // Follow the scene interface style for Clear UIGlassEffect (matching DYe
+            // DKGlassTabBar.xm): Clear glass does not need per-tab Dark<->Light flips,
+            // avoiding platter flashes and _UILiquidLensView spring resets on tab switch
+            // while AlwaysOriginal tab faces carry exact per-tab ink contrast.
+            UIUserInterfaceStyle sceneStyle=self.window.windowScene.traitCollection.userInterfaceStyle;
+            if(sceneStyle==UIUserInterfaceStyleUnspecified)sceneStyle=self.window.traitCollection.userInterfaceStyle;
+            if(sceneStyle!=UIUserInterfaceStyleUnspecified)systemBarStyle=sceneStyle;
+        }
+        if(carrier.overrideUserInterfaceStyle!=systemBarStyle) {
+            carrier.overrideUserInterfaceStyle=systemBarStyle;
             if(@available(iOS 17.0,*))[carrier updateTraitsIfNeeded];
         }
-        if(self.systemTabBar!=carrier && self.systemTabBar.overrideUserInterfaceStyle!=self.capsule.overrideUserInterfaceStyle) {
-            self.systemTabBar.overrideUserInterfaceStyle=self.capsule.overrideUserInterfaceStyle;
+        if(self.systemTabBar!=carrier && self.systemTabBar.overrideUserInterfaceStyle!=systemBarStyle) {
+            self.systemTabBar.overrideUserInterfaceStyle=systemBarStyle;
             if(@available(iOS 17.0,*))[self.systemTabBar updateTraitsIfNeeded];
         }
         BOOL rebuild=[self syncSystemItems:keys content:content iconSize:size];
@@ -1574,10 +1710,64 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     return active;
 }
 
+- (BOOL)handleSystemFastTapAtTouch:(UITouch *)touch {
+    if(!touch || !self.systemDockActive || self.quietSystemTouches || self.systemTabController || !self.systemTabBar)return NO;
+    if(self.feedControlsHidden || self.sidebarSuspended)return NO;
+    UIView *platter=self.systemPlatter;
+    NSArray<UITabBarItem *> *items=self.systemTabBar.items;
+    NSUInteger count=items.count;
+    if(!platter || count==0 || CGRectGetWidth(platter.bounds)<=0.0)return NO;
+    CGPoint pt=[touch locationInView:platter];
+    CGRect hitBounds=CGRectInset(platter.bounds,-6.0,-10.0);
+    if(!CGRectContainsPoint(hitBounds,pt))return NO;
+    CGFloat ratio=MIN(0.9999,MAX(0.0,pt.x/CGRectGetWidth(platter.bounds)));
+    NSUInteger col=(NSUInteger)floor(ratio*(CGFloat)count);
+    BOOL rtl=self.systemTabBar.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;
+    NSUInteger slot=rtl ? (count-1-col) : col;
+    if(slot>=count)return NO;
+    UITabBarItem *item=items[slot];
+    if(!item.enabled)return NO;
+    CFTimeInterval now=CACurrentMediaTime();
+    if(self.systemTabBar.selectedItem!=item)self.systemTabBar.selectedItem=item;
+    [self syncSystemFeedCaptionColors];
+    self.systemHostSelection=item.tag;
+    self.pendingSystemTabIndex=item.tag;
+    self.pendingSystemTabDeadline=now+0.42;
+    self.fastTapForwardedIndex=item.tag;
+    self.fastTapForwardedTime=now;
+    if([self usesFeedMotion] && ([self isFeedCompact] || _feedSpring.progress>0.01)) {
+        [self cancelActiveFeedObserverIfNeeded];
+        [self setFeedCompact:NO animated:YES];
+    }
+    NSInteger targetTag=item.tag;
+    __weak HGAAppearanceDock *weakSelf=self;
+    // Commit selectedItem on the touch-up frame first so UIKit's native
+    // _UILiquidLensView damped spring starts gliding at 120Hz before the
+    // host tab controller performs heavy synchronous VC setup.
+    dispatch_async(dispatch_get_main_queue(),^{
+        HGAAppearanceDock *dock=weakSelf;
+        if(!dock || !dock.window || dock.sidebarSuspended || dock.restoring)return;
+        [dock activateTabAtIndex:targetTag animation:@"uikit-tabbar"];
+    });
+    return YES;
+}
+
 - (void)tabBar:(UITabBar *)tabBar didSelectItem:(UITabBarItem *)item {
     if(!self.systemDockActive || self.quietSystemTouches || self.systemDockSyncing || self.systemTabController || tabBar!=self.systemTabBar ||
         !item.enabled || ![tabBar.items containsObject:item])return;
+    CFTimeInterval now=CACurrentMediaTime();
+    if(item.tag==self.fastTapForwardedIndex && (now-self.fastTapForwardedTime)<0.48) {
+        self.fastTapForwardedIndex=NSNotFound;
+        return;
+    }
+    [self syncSystemFeedCaptionColors];
     self.systemHostSelection=item.tag;
+    self.pendingSystemTabIndex=item.tag;
+    self.pendingSystemTabDeadline=now+0.42;
+    if([self usesFeedMotion] && ([self isFeedCompact] || _feedSpring.progress>0.01)) {
+        [self cancelActiveFeedObserverIfNeeded];
+        [self setFeedCompact:NO animated:YES];
+    }
     [self activateTabAtIndex:item.tag animation:@"uikit-tabbar"];
 }
 
@@ -1586,6 +1776,10 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         ![controller.tabs containsObject:tab] || ![tab.userInfo isKindOfClass:NSNumber.class])return;
     NSInteger index=[tab.userInfo integerValue];
     self.systemHostSelection=index;
+    if([self usesFeedMotion] && ([self isFeedCompact] || _feedSpring.progress>0.01)) {
+        [self cancelActiveFeedObserverIfNeeded];
+        [self setFeedCompact:NO animated:YES];
+    }
     [self activateTabAtIndex:index animation:@"uikit-controller"];
 }
 - (void)claimHostChrome {
@@ -1653,7 +1847,8 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         [self claimHostChrome];
         self.hidden=HGAWindowHasActionSheet(bar.window);
         HGADockCollapseMode collapseMode=HGACurrentDockCollapseMode();
-        if(collapseMode!=self.appliedCollapseMode) {
+        BOOL modeChanged=(collapseMode!=self.appliedCollapseMode);
+        if(modeChanged) {
             [self resetFeedMotionState];
             self.appliedCollapseMode=collapseMode;
         }
@@ -1665,12 +1860,17 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             NSInteger selected=HGASelectedTab(self.hostController);
             BOOL landscape=bar.window && CGRectGetWidth(bar.window.bounds)>CGRectGetHeight(bar.window.bounds);
             BOOL wasColdStart=(self.feedLastSelectedTab==NSNotFound);
-            BOOL tabChanged=(!wasColdStart && selected!=self.feedLastSelectedTab);
-            if(self.hidden || landscape || tabChanged) {
+            BOOL tabChanged=(!wasColdStart && selected!=NSNotFound && selected!=self.feedLastSelectedTab);
+            DKFeedTabSyncAction syncAction=DKFeedResolveTabSyncAction(0,tabChanged ? 1 : 0,_feedSpring.following ? 1 : 0);
+            if(self.hidden || landscape) {
                 [self cancelActiveFeedObserverIfNeeded];
                 [self setFeedCompact:NO animated:NO];
+            } else if(syncAction!=DKFeedTabSyncKeep) {
+                [self cancelActiveFeedObserverIfNeeded];
+                // Keep spring expansion smooth on tab switches instead of hard-snapping.
+                [self setFeedCompact:NO animated:(syncAction==DKFeedTabSyncResetAnimate)];
             }
-            if(wasColdStart || tabChanged) {
+            if(wasColdStart || tabChanged || modeChanged) {
                 dispatch_async(dispatch_get_main_queue(),^{
                     [HGADockScrollObserver.shared scanWindowsForMountedScrollViews];
                 });
@@ -1685,7 +1885,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
                     });
                 }
             }
-            self.feedLastSelectedTab=selected;
+            if(selected!=NSNotFound)self.feedLastSelectedTab=selected;
         } else {
             self.feedLastSelectedTab=NSNotFound;
         }
@@ -2067,7 +2267,8 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             if(startLink)[self startFeedDisplayLink];
             if(scheduleFade)[self scheduleSiriaiFade];
         } else if(!_feedSpring.following && !self.feedDisplayLink) {
-            _feedSpring.progress=DKFeedSpringRestTarget(&_feedSpring,_feedSpring.compact);
+            _feedSpring.progress=_feedSpring.compact ? 1.0 : 0.0;
+            _feedSpring.siriaiMaterialProgress=1.0;
         }
         if(useSystem)[self prepareSystemFeedItems:visible content:content selected:selected videoClear:videoClear];
         else self.systemFeedItems=nil;
@@ -2731,11 +2932,12 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     }
     if([self usesFeedMotion]) {
         NSInteger selected=HGASelectedTab(self.hostController);
-        if(self.feedLastSelectedTab!=NSNotFound && selected!=self.feedLastSelectedTab) {
+        if((self.feedLastSelectedTab!=NSNotFound && selected!=self.feedLastSelectedTab) ||
+            [self isFeedCompact] || _feedSpring.progress>0.01) {
             [self cancelActiveFeedObserverIfNeeded];
-            [self setFeedCompact:NO animated:NO];
+            [self setFeedCompact:NO animated:YES];
         }
-        self.feedLastSelectedTab=selected;
+        if(selected!=NSNotFound)self.feedLastSelectedTab=selected;
     }
     NSUInteger generation=++self.selectionGeneration;
     self.selectionSettling=YES;
@@ -2958,6 +3160,10 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
 }
 - (void)extraTapped:(UIButton *)sender {
     if(self.dockTouchButton || self.sidebarSuspended)return;
+    if([self usesFeedMotion] && ([self isFeedCompact] || _feedSpring.progress>0.01)) {
+        [self cancelActiveFeedObserverIfNeeded];
+        [self setFeedCompact:NO animated:YES];
+    }
     NSString *action=HGAppearanceString(@"dock.action");
     if([action isEqual:@"settings"]) { HGOpenAppearance(self.hostController ?: HGAOwner(self.hostBar),nil);return; }
     NSUInteger index=[HGATabIDs() indexOfObject:action];
@@ -3021,8 +3227,9 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
 }
 
 - (void)handleApplicationDidBecomeActive:(__unused NSNotification *)note {
-    [HGADockScrollObserver.shared clearStaleFeedPanIfNeeded];
+    [HGADockScrollObserver.shared reconcileStaleFeedPan];
     if([self usesFeedMotion]) {
+        [self reconcileFeedIdle:[HGADockScrollObserver.shared hasActiveFeedPan]];
         [HGADockScrollObserver.shared scanWindowsForMountedScrollViews];
         BOOL running=(self.feedDisplayLink!=nil && !self.feedDisplayLink.paused);
         if(!running && !self.hidden && !CGRectIsEmpty(self.feedCapsuleAtRest))
@@ -3055,8 +3262,12 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     if(HGASelectionColorModeForKey(@"dock.selectionColor")==HGASelectionColorSoftRoseMist) {
         selectedColor=HGASoftRoseMistInkColor();
     }
+    self.systemFeedSelectedColor=selectedColor;
+    self.systemFeedNormalColor=normalColor;
     BOOL rtl=self.systemTabBar.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;
     BOOL showCaption=[content isEqual:@"both"];
+    NSArray<UITabBarItem *> *barItems=self.systemTabBar.items;
+    UITabBarItem *selectedBarItem=self.systemTabBar.selectedItem;
     NSMutableArray<HGAFeedDockItemPart *> *parts=[NSMutableArray array];
     NSInteger column=-1;
     CGFloat lastX=-CGFLOAT_MAX;
@@ -3073,7 +3284,8 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         NSUInteger slot=rtl ? (keys.count-1-(NSUInteger)column) : (NSUInteger)column;
         NSString *key=keys[slot];
         NSUInteger tabIndex=[HGATabIDs() indexOfObject:key];
-        BOOL active=(selected!=NSNotFound && selected==(NSInteger)tabIndex);
+        BOOL active=(slot<barItems.count && selectedBarItem) ? (barItems[slot]==selectedBarItem) :
+            (selected!=NSNotFound && selected==(NSInteger)tabIndex);
         HGAFeedDockItemPart *part=objc_getAssociatedObject(button,&HGAFeedDockItemPartKey);
         if(!part) {
             part=[HGAFeedDockItemPart new];
@@ -3081,6 +3293,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             objc_setAssociatedObject(button,&HGAFeedDockItemPartKey,part,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         if(part.icon!=icon)part.icon=icon;
+        part.itemIndex=slot;
         if(showCaption && !part.caption) {
             UILabel *caption=[[UILabel alloc] initWithFrame:CGRectZero];
             caption.font=[UIFont systemFontOfSize:10.0 weight:UIFontWeightSemibold];
@@ -3099,7 +3312,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             if(![caption.text isEqualToString:labelText])caption.text=labelText;
             UIColor *ink=active ? selectedColor : normalColor;
             if(![caption.textColor isEqual:ink])caption.textColor=ink;
-            CGRect bounds=CGRectMake(0,0,MAX(0.0,MIN(48.0,CGRectGetWidth(button.bounds)-4.0)),ceil(caption.font.lineHeight));
+            CGRect bounds=CGRectMake(0,0,MAX(0.0,MIN(64.0,CGRectGetWidth(button.bounds)-4.0)),ceil(caption.font.lineHeight));
             CGPoint center=CGPointMake(CGRectGetMidX(button.bounds),CGRectGetMidY(button.bounds));
             if(!CGRectEqualToRect(caption.bounds,bounds))caption.bounds=bounds;
             if(!CGPointEqualToPoint(caption.center,center))caption.center=center;
@@ -3110,23 +3323,22 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
 }
 
 - (void)applyFeedItemsScaleX:(CGFloat)sx scaleY:(CGFloat)sy glyphScale:(CGFloat)glyphScale
-    captionAmount:(CGFloat)captionAmount captionScale:(CGFloat)captionScale
-    iconLift:(CGFloat)iconLift contentAlpha:(CGFloat)contentAlpha {
-    CGFloat safeGlyph=MAX(0.001,glyphScale);
-    CGFloat safeCapScale=MAX(0.001,captionScale);
-    CGFloat capAlpha=(captionAmount>0.0 ? pow(captionAmount,1.35) : 0.0)*contentAlpha;
+    itemCollapseProgress:(CGFloat)itemCollapseProgress captionAlpha:(CGFloat)captionAlpha
+    contentAlpha:(CGFloat)contentAlpha {
+    // 原位同步缩放（1:1 对齐 DYe DKGlassApplyFeedItems）：
+    // 标题固定在下方自身槽位就地等比缩放淡出，绝不上移叠压图标；图标待下方净空释放后顺滑居中。
+    CGFloat safeSx=MAX(0.001,isfinite(sx) ? sx : 1.0);
+    CGFloat safeSy=MAX(0.001,isfinite(sy) ? sy : 1.0);
+    CGFloat safeGlyph=MAX(0.001,isfinite(glyphScale) ? glyphScale : safeSy);
+    CGFloat relScale=DKFeedCaptionScaleFactor(itemCollapseProgress);
     if(self.systemDockActive) {
-        CATransform3D iconOnly=CATransform3DMakeScale(safeGlyph/sx,safeGlyph/sy,1.0);
+        CATransform3D iconOnly=CATransform3DMakeScale(safeGlyph/safeSx,safeGlyph/safeSy,1.0);
         CATransform3D withCaption=iconOnly;
-        CGFloat iconRelY=-7.0*iconLift;
-        withCaption.m42=iconRelY/sy;
-        CGAffineTransform text=CGAffineTransformIdentity;
-        if(captionAmount>0.0) {
-            CGFloat captionRelY=MAX(12.2+0.8*captionAmount,iconRelY+10.5*safeGlyph+6.0*safeCapScale+1.2);
-            CGFloat capLocalScale=safeCapScale/safeGlyph;
-            CGFloat capLocalY=(captionRelY-iconRelY)/safeGlyph;
-            text=CGAffineTransformMake(capLocalScale,0,0,capLocalScale,0,capLocalY);
-        }
+        CGFloat iconBaseY=DKFeedIconBaseOffsetY(itemCollapseProgress);
+        CGFloat captionBaseY=DKFeedCaptionBaseOffsetY(itemCollapseProgress);
+        withCaption.m42=(iconBaseY*safeGlyph)/safeSy;
+        CGFloat captionLocalY=captionBaseY-iconBaseY;
+        CGAffineTransform text=CGAffineTransformMake(relScale,0.0,0.0,relScale,0.0,captionLocalY);
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         for(HGAFeedDockItemPart *part in self.systemFeedItems) {
@@ -3137,13 +3349,15 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             if(layer && !CATransform3DEqualToTransform(layer.sublayerTransform,contents))layer.sublayerTransform=contents;
             if(part.icon && part.icon.alpha!=contentAlpha)part.icon.alpha=contentAlpha;
             if(hasCaption) {
-                if(caption.alpha!=capAlpha)caption.alpha=capAlpha;
-                if(captionAmount>0.0 && !CGAffineTransformEqualToTransform(caption.transform,text))caption.transform=text;
+                if(caption.alpha!=captionAlpha)caption.alpha=captionAlpha;
+                if(!CGAffineTransformEqualToTransform(caption.transform,text))caption.transform=text;
             }
         }
         [CATransaction commit];
         return;
     }
+    CGFloat iconLift=DKFeedItemLift(itemCollapseProgress);
+    CGFloat capWorldScale=MAX(0.001,safeGlyph*relScale);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     for(NSString *key in self.buttons) {
@@ -3156,27 +3370,28 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             CGFloat titleHeight=MIN(CGRectGetHeight(b.bounds)-4.0,ceil(b.titleLabel.font.lineHeight));
             CGFloat nativeIconY=-((titleHeight+2.0)*0.5);
             CGFloat iconScreenY=nativeIconY*iconLift;
-            CGFloat iconShiftY=iconScreenY/sy-nativeIconY;
-            CGAffineTransform iconTx=CGAffineTransformMake((safeGlyph*pressBoost)/sx,0.0,0.0,
-                (safeGlyph*pressBoost)/sy,0.0,iconShiftY);
+            CGFloat iconShiftY=iconScreenY/safeSy-nativeIconY;
+            CGAffineTransform iconTx=CGAffineTransformMake((safeGlyph*pressBoost)/safeSx,0.0,0.0,
+                (safeGlyph*pressBoost)/safeSy,0.0,iconShiftY);
             if(!CGAffineTransformEqualToTransform(b.imageView.transform,iconTx))b.imageView.transform=iconTx;
             if(b.imageView.alpha!=contentAlpha)b.imageView.alpha=contentAlpha;
 
             CGFloat glyphH=CGRectGetHeight(b.imageView.bounds);
             CGFloat nativeTitleY=(glyphH+2.0)*0.5;
-            CGFloat targetTitleY=MAX(nativeTitleY*(0.94+0.06*captionAmount),
-                iconScreenY+(glyphH*safeGlyph+titleHeight*safeCapScale)*0.5+1.5);
-            CGFloat titleShiftY=targetTitleY/sy-nativeTitleY;
-            CGAffineTransform titleTx=CGAffineTransformMake(safeCapScale/sx,0.0,0.0,safeCapScale/sy,0.0,titleShiftY);
-            if(b.titleLabel.alpha!=capAlpha)b.titleLabel.alpha=capAlpha;
-            if(capAlpha>0.0 && !CGAffineTransformEqualToTransform(b.titleLabel.transform,titleTx))b.titleLabel.transform=titleTx;
+            CGFloat clampedLift=fmax(0.0,fmin(1.0,iconLift));
+            CGFloat targetTitleY=MAX(nativeTitleY+0.8*(1.0-clampedLift),
+                iconScreenY+(glyphH*safeGlyph+titleHeight*capWorldScale)*0.5+1.8);
+            CGFloat titleShiftY=targetTitleY/safeSy-nativeTitleY;
+            CGAffineTransform titleTx=CGAffineTransformMake(capWorldScale/safeSx,0.0,0.0,capWorldScale/safeSy,0.0,titleShiftY);
+            if(b.titleLabel.alpha!=captionAlpha)b.titleLabel.alpha=captionAlpha;
+            if(!CGAffineTransformEqualToTransform(b.titleLabel.transform,titleTx))b.titleLabel.transform=titleTx;
         } else if(hasImage) {
-            CGAffineTransform iconTx=CGAffineTransformMakeScale((safeGlyph*pressBoost)/sx,(safeGlyph*pressBoost)/sy);
+            CGAffineTransform iconTx=CGAffineTransformMakeScale((safeGlyph*pressBoost)/safeSx,(safeGlyph*pressBoost)/safeSy);
             if(!CGAffineTransformEqualToTransform(b.imageView.transform,iconTx))b.imageView.transform=iconTx;
             if(b.imageView.alpha!=contentAlpha)b.imageView.alpha=contentAlpha;
         } else if(hasTitle) {
             CGFloat textBoost=(self.motionGlyph==b && !UIAccessibilityIsReduceMotionEnabled()) ? 1.06 : 1.0;
-            CGAffineTransform titleTx=CGAffineTransformMakeScale((safeGlyph*textBoost)/sx,(safeGlyph*textBoost)/sy);
+            CGAffineTransform titleTx=CGAffineTransformMakeScale((safeGlyph*textBoost)/safeSx,(safeGlyph*textBoost)/safeSy);
             if(!CGAffineTransformEqualToTransform(b.titleLabel.transform,titleTx))b.titleLabel.transform=titleTx;
             if(b.titleLabel.alpha!=contentAlpha)b.titleLabel.alpha=contentAlpha;
         }
@@ -3219,6 +3434,8 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
 - (void)applyFeedMotion:(CGFloat)progress {
     CGFloat width=CGRectGetWidth(self.feedCapsuleAtRest),height=CGRectGetHeight(self.feedCapsuleAtRest);
     if(width<=0.0 || height<=0.0)return;
+    CGFloat geometry=MIN(1.0,MAX(0.0,isfinite(progress) ? progress : 0.0));
+    _feedSpring.progress=geometry;
     BOOL hasExtra=!self.extra.hidden && !CGRectIsEmpty(self.feedExtraAtRest);
     CGFloat extraDiameter=hasExtra ? CGRectGetWidth(self.feedExtraAtRest) : 0.0;
     CGFloat gap=hasExtra ? HGADockAccessoryGap : 0.0;
@@ -3227,9 +3444,9 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         CGRect group=hasExtra ? CGRectUnion(self.feedCapsuleAtRest,self.feedExtraAtRest) : self.feedCapsuleAtRest;
         CGFloat x=CGRectGetMinX(group),y=CGRectGetMinY(group);
         CGFloat bottomLimit=MAX(height,CGRectGetMaxY(self.bounds)-y);
-        DKSiriaiDockGeometry shape=DKSiriaiDockShape(width,height,extraDiameter,gap,bottomLimit,progress);
+        DKSiriaiDockGeometry shape=DKSiriaiDockShape(width,height,extraDiameter,gap,bottomLimit,geometry);
         DKSiriaiApplyRebound(&shape,_feedSpring.overtravel,CGRectGetWidth(group),extraDiameter,bottomLimit);
-        if(_feedSpring.siriaiOpeningMaterial>1.0)DKSiriaiSetDockMaterial(&shape,_feedSpring.siriaiOpeningMaterial);
+        DKSiriaiSetDockMaterial(&shape,_feedSpring.siriaiMaterialProgress);
         CGPoint target=CGPointMake(x+shape.centerX,y+shape.centerY);
         CGFloat sx=MAX(0.001,shape.width/width),sy=MAX(0.001,shape.height/height);
         HGADockSetViewGeometry(self.capsule,CGAffineTransformMakeScale(sx,sy),target);
@@ -3240,7 +3457,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             HGADockSetViewGeometry(carrier,CGAffineTransformMakeScale(self.feedSystemBaseScale*sx,self.feedSystemBaseScale*sy),carrierCenter);
         }
         [self applySiriaiSurface:shape targetCenter:target];
-        BOOL controlsHidden=shape.contentAlpha<0.10;
+        BOOL controlsHidden=(_feedSpring.compact!=0) && shape.contentAlpha<0.10;
         self.feedControlsHidden=controlsHidden;
         if(self.capsule.accessibilityElementsHidden!=controlsHidden)self.capsule.accessibilityElementsHidden=controlsHidden;
         if(self.systemDockActive) {
@@ -3249,17 +3466,16 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             if(carrier.accessibilityElementsHidden!=hideCarrierA11y)carrier.accessibilityElementsHidden=hideCarrierA11y;
         }
         CGFloat glyphScale=MAX(0.001,shape.glyphScale);
-        CGFloat captionScale=MAX(0.001,shape.captionScale);
-        [self applyFeedItemsScaleX:sx scaleY:sy glyphScale:glyphScale captionAmount:shape.captionAmount
-            captionScale:captionScale iconLift:shape.iconLift contentAlpha:shape.contentAlpha];
+        CGFloat itemProgress=DKSiriaiItemCollapseProgress(geometry,_feedSpring.overtravel);
+        [self applyFeedItemsScaleX:sx scaleY:sy glyphScale:glyphScale itemCollapseProgress:itemProgress
+            captionAlpha:shape.captionAmount*shape.contentAlpha contentAlpha:shape.contentAlpha];
         if(hasExtra) {
             CGFloat cameraScale=MAX(0.001,shape.cameraScale);
             self.feedExtraScale=cameraScale;
             CGPoint extraCenter=CGPointMake(x+shape.cameraX,y+shape.cameraY);
             HGADockSetViewGeometry(self.extra,CGAffineTransformMakeScale(cameraScale,cameraScale),extraCenter);
-            CGAffineTransform extraGlyph=CGAffineTransformMakeScale(glyphScale/cameraScale,glyphScale/cameraScale);
-            if(!CGAffineTransformEqualToTransform(self.extraButton.imageView.transform,extraGlyph))
-                self.extraButton.imageView.transform=extraGlyph;
+            if(!CGAffineTransformIsIdentity(self.extraButton.imageView.transform))
+                self.extraButton.imageView.transform=CGAffineTransformIdentity;
             if(self.extra.alpha!=shape.contentAlpha)self.extra.alpha=shape.contentAlpha;
             if(self.extra.accessibilityElementsHidden!=controlsHidden)self.extra.accessibilityElementsHidden=controlsHidden;
         }
@@ -3282,9 +3498,11 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     if(self.capsule.accessibilityElementsHidden)self.capsule.accessibilityElementsHidden=NO;
     if(self.extra.accessibilityElementsHidden)self.extra.accessibilityElementsHidden=NO;
 
+    CGFloat scaleProgress=DKTikTokScaleProgress(geometry+_feedSpring.overtravel);
     DKSiriaiDockGeometry shape=DKTikTokDockShape(CGRectGetMinX(self.feedCapsuleAtRest),CGRectGetMinY(self.feedCapsuleAtRest),
         width,height,CGRectGetMidY(self.feedExtraAtRest),extraDiameter,gap,
-        (unsigned)MAX(1u,(unsigned)HGADockCapsuleTabs().count),progress+_feedSpring.overtravel);
+        self.systemDockActive ? self.feedSystemBaseScale : 1.0,
+        (unsigned)MAX(1u,(unsigned)HGADockCapsuleTabs().count),geometry+_feedSpring.overtravel);
     CGFloat sx=MAX(0.001,shape.width/width),sy=MAX(0.001,shape.height/height);
     CGPoint target=CGPointMake(shape.centerX,shape.centerY);
     HGADockSetViewGeometry(self.capsule,CGAffineTransformMakeScale(sx,sy),target);
@@ -3294,16 +3512,15 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             target.y+(self.feedSystemCarrierAtRest.y-pivot.y)*sy);
         HGADockSetViewGeometry(carrier,CGAffineTransformMakeScale(self.feedSystemBaseScale*sx,self.feedSystemBaseScale*sy),carrierCenter);
     }
-    [self applyFeedItemsScaleX:sx scaleY:sy glyphScale:shape.glyphScale captionAmount:shape.captionAmount
-        captionScale:shape.captionScale iconLift:shape.iconLift contentAlpha:1.0];
+    [self applyFeedItemsScaleX:sx scaleY:sy glyphScale:shape.glyphScale itemCollapseProgress:scaleProgress
+        captionAlpha:shape.captionAmount contentAlpha:1.0];
     if(hasExtra) {
         CGFloat cameraScale=MAX(0.001,shape.cameraScale);
         self.feedExtraScale=cameraScale;
         CGPoint extraCenter=CGPointMake(shape.cameraX,shape.cameraY);
         HGADockSetViewGeometry(self.extra,CGAffineTransformMakeScale(cameraScale,cameraScale),extraCenter);
-        CGAffineTransform extraGlyph=CGAffineTransformMakeScale(shape.glyphScale/cameraScale,shape.glyphScale/cameraScale);
-        if(!CGAffineTransformEqualToTransform(self.extraButton.imageView.transform,extraGlyph))
-            self.extraButton.imageView.transform=extraGlyph;
+        if(!CGAffineTransformIsIdentity(self.extraButton.imageView.transform))
+            self.extraButton.imageView.transform=CGAffineTransformIdentity;
         if(self.extra.alpha!=1.0)self.extra.alpha=1.0;
     }
 }
@@ -3362,15 +3579,19 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
 
 - (void)startFeedDisplayLink {
     if(self.feedDisplayLink) {
-        if(self.feedDisplayLink.paused)self.feedDisplayLink.paused=NO;
+        if(self.feedDisplayLink.paused) {
+            _feedSpring.lastFrame=0.0;
+            self.feedDisplayLink.paused=NO;
+        }
         return;
     }
+    _feedSpring.lastFrame=0.0;
     HGAFeedSpringTarget *target=[HGAFeedSpringTarget new];
     target.dock=self;
     CADisplayLink *link=[CADisplayLink displayLinkWithTarget:target selector:@selector(advance:)];
     if(@available(iOS 15.0,*)) {
         NSInteger maxFPS=MAX(60,(NSInteger)UIScreen.mainScreen.maximumFramesPerSecond);
-        link.preferredFrameRateRange=CAFrameRateRangeMake(maxFPS>=120 ? 80 : 60,(float)maxFPS,(float)maxFPS);
+        link.preferredFrameRateRange=CAFrameRateRangeMake(60,(float)maxFPS,(float)maxFPS);
     }
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     self.feedDisplayLink=link;
@@ -3407,34 +3628,39 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     }
 }
 
-- (BOOL)beginFeedDrag {
+- (CGFloat)currentFeedShown {
+    return (CGFloat)DKFeedSpringCurrentShown(&_feedSpring);
+}
+
+- (BOOL)beginFeedDrag:(BOOL *)caughtMotion {
+    if(caughtMotion)*caughtMotion=NO;
     if(!self.window || self.hidden || self.sidebarSuspended)return NO;
     if(self.appliedCollapseMode!=HGACurrentDockCollapseMode() || CGRectIsEmpty(self.feedCapsuleAtRest))
         [self refresh];
     if(![self usesFeedMotion] || CGRectIsEmpty(self.feedCapsuleAtRest))return NO;
     [self clearSelectionDrag];
-    BOOL running=self.feedDisplayLink && !self.feedDisplayLink.paused;
-    int direct=DKFeedSpringBeginDrag(&_feedSpring,running ? 1 : 0);
-    if(self.feedDisplayLink)self.feedDisplayLink.paused=YES;
-    return direct!=0;
+    BOOL running=(self.feedDisplayLink!=nil && !self.feedDisplayLink.paused);
+    int active=DKFeedSpringBeginDrag(&_feedSpring,running ? 1 : 0);
+    if(caughtMotion)*caughtMotion=(active!=0);
+    return YES;
 }
 
-- (void)moveFeedDrag:(CGFloat)delta {
+- (void)updateFeedDragTarget:(CGFloat)target {
     if(![self usesFeedMotion])return;
-    double frame=self.feedDisplayLink ? (self.feedDisplayLink.targetTimestamp-self.feedDisplayLink.timestamp) : 0.0;
-    BOOL paused=!self.feedDisplayLink || self.feedDisplayLink.paused;
-    if(DKFeedSpringMoveDrag(&_feedSpring,delta,CACurrentMediaTime(),frame,paused ? 1 : 0))
+    if(DKFeedSpringUpdateDragTarget(&_feedSpring,(double)target))
         [self startFeedDisplayLink];
 }
 
-- (void)endFeedDragCompact:(BOOL)compact velocity:(CGFloat)velocity {
+- (void)endFeedDragCompact:(BOOL)compact velocity:(CGFloat)velocity cancelReturn:(BOOL)cancelReturn {
     if(![self usesFeedMotion])return;
-    double frame=self.feedDisplayLink ? (self.feedDisplayLink.targetTimestamp-self.feedDisplayLink.timestamp) : 0.0;
-    BOOL canAnimate=self.window!=nil && !UIAccessibilityIsReduceMotionEnabled();
+    BOOL running=(self.feedDisplayLink!=nil && !self.feedDisplayLink.paused);
+    BOOL reduceMotion=UIAccessibilityIsReduceMotionEnabled();
+    BOOL canAnimate=(self.window!=nil && !reduceMotion);
     double applyProgress=0.0;
     int finished=0,startLink=0,scheduleFade=0;
-    DKFeedSpringEndDrag(&_feedSpring,compact ? 1 : 0,velocity,CACurrentMediaTime(),frame,
-        self.feedDisplayLink!=nil ? 1 : 0,canAnimate ? 1 : 0,&applyProgress,&finished,&startLink,&scheduleFade);
+    DKFeedSpringEndDrag(&_feedSpring,compact ? 1 : 0,(double)velocity,cancelReturn ? 1 : 0,
+        running ? 1 : 0,canAnimate ? 1 : 0,reduceMotion ? 1 : 0,
+        &applyProgress,&finished,&startLink,&scheduleFade);
     if(finished) {
         [self.feedDisplayLink invalidate];
         self.feedDisplayLink=nil;
@@ -3447,11 +3673,21 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
 
 - (void)setFeedCompact:(BOOL)compact animated:(BOOL)animated {
     if(![self usesFeedMotion] || (compact && (self.hidden || self.sidebarSuspended)))return;
-    BOOL canAnimate=animated && self.window!=nil && !UIAccessibilityIsReduceMotionEnabled();
+    BOOL running=(self.feedDisplayLink!=nil && !self.feedDisplayLink.paused);
+    BOOL canAnimate=(animated && self.window!=nil && !UIAccessibilityIsReduceMotionEnabled());
     double applyProgress=0.0;
     int finished=0,startLink=0,scheduleFade=0;
-    DKFeedSpringSetCompact(&_feedSpring,compact ? 1 : 0,animated ? 1 : 0,CACurrentMediaTime(),
-        self.feedDisplayLink!=nil ? 1 : 0,canAnimate ? 1 : 0,&applyProgress,&finished,&startLink,&scheduleFade);
+    DKFeedSpringSetCompact(&_feedSpring,compact ? 1 : 0,animated ? 1 : 0,
+        running ? 1 : 0,canAnimate ? 1 : 0,&applyProgress,&finished,&startLink,&scheduleFade);
+    if(!compact && self.feedControlsHidden) {
+        self.feedControlsHidden=NO;
+        self.capsule.accessibilityElementsHidden=NO;
+        self.extra.accessibilityElementsHidden=NO;
+        if(self.systemDockActive) {
+            UIView *carrier=[self systemDockCarrier];
+            carrier.accessibilityElementsHidden=self.quietSystemTouches;
+        }
+    }
     if(finished) {
         [self.feedDisplayLink invalidate];
         self.feedDisplayLink=nil;
@@ -3459,6 +3695,17 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         if(scheduleFade)[self scheduleSiriaiFade];
     } else if(startLink) {
         [self startFeedDisplayLink];
+    }
+}
+
+- (void)reconcileFeedIdle:(BOOL)hasActivePan {
+    double applyProgress=0.0;
+    int scheduleFade=0;
+    if(DKFeedSpringReconcileIdle(&_feedSpring,hasActivePan ? 1 : 0,&applyProgress,&scheduleFade)) {
+        [self.feedDisplayLink invalidate];
+        self.feedDisplayLink=nil;
+        [self applyFeedMotion:applyProgress];
+        if(scheduleFade)[self scheduleSiriaiFade];
     }
 }
 @end
@@ -3637,30 +3884,72 @@ static void HGACollectMountedScrollViews(UIView *root,NSMutableArray<UIScrollVie
         HGACollectMountedScrollViews(sub,out,depth+1);
 }
 static char HGAFollowsFeed;
+static char HGAFeedPanAttachedKey;
 @implementation HGADockScrollObserver
 + (instancetype)shared{static HGADockScrollObserver *s;static dispatch_once_t once;dispatch_once(&once,^{s=[self new];});return s;}
 - (BOOL)isObservingScrollView:(UIScrollView *)scroll {
-    return [scroll isKindOfClass:UIScrollView.class] && [objc_getAssociatedObject(scroll,&HGAFollowsFeed) boolValue];
+    if(![scroll isKindOfClass:UIScrollView.class])return NO;
+    UIPanGestureRecognizer *pan=scroll.panGestureRecognizer;
+    return [objc_getAssociatedObject(scroll,&HGAFollowsFeed) boolValue] &&
+        (pan==nil || [objc_getAssociatedObject(pan,&HGAFeedPanAttachedKey) boolValue]);
 }
-- (void)clearStaleFeedPanIfNeeded {
+- (void)resetFeedGesture {
+    self.activeGesture=nil;
+    self.pendingGesture=nil;
+    self.pendingWindow=nil;
+    self.activeDock=nil;
+    self.panOrigin=CGPointZero;
+}
+- (BOOL)hasActiveFeedPan {
+    UIPanGestureRecognizer *pan=self.activeGesture;
+    if(!pan)return NO;
+    UIGestureRecognizerState st=pan.state;
+    return (st==UIGestureRecognizerStateBegan || st==UIGestureRecognizerStateChanged) && pan.view.window!=nil;
+}
+- (void)reconcileStaleFeedPan {
     UIPanGestureRecognizer *active=self.activeGesture;
     if(active) {
         UIGestureRecognizerState st=active.state;
-        BOOL alive=(st==UIGestureRecognizerStateBegan || st==UIGestureRecognizerStateChanged) &&
-                   active.view.window!=nil;
-        if(!alive) {
-            DKFeedPanReset(&_panState);
-            self.activeGesture=nil;
-            self.activeDock=nil;
+        if((st!=UIGestureRecognizerStateBegan && st!=UIGestureRecognizerStateChanged) || active.view.window==nil) {
+            [self cancelFeedPanForGesture:active];
         }
-    } else if(_panState.active) {
-        DKFeedPanReset(&_panState);
-        self.activeDock=nil;
+    }
+    UIPanGestureRecognizer *pending=self.pendingGesture;
+    if(pending) {
+        UIGestureRecognizerState st=pending.state;
+        if((st!=UIGestureRecognizerStateBegan && st!=UIGestureRecognizerStateChanged) || pending.view.window==nil) {
+            self.pendingGesture=nil;
+            self.pendingWindow=nil;
+        }
+    }
+}
+- (void)clearStaleFeedPanIfNeeded {
+    [self reconcileStaleFeedPan];
+}
+- (void)finishFeedPanCompact:(BOOL)compact cancelReturn:(BOOL)cancelReturn velocity:(CGFloat)velocityY {
+    HGAAppearanceDock *dock=self.activeDock;
+    [self resetFeedGesture];
+    [dock endFeedDragCompact:compact velocity:velocityY cancelReturn:cancelReturn];
+}
+- (void)cancelFeedPanForGesture:(UIPanGestureRecognizer *)pan {
+    if(!pan)return;
+    if(self.pendingGesture==pan) {
+        self.pendingGesture=nil;
+        self.pendingWindow=nil;
+    }
+    if(self.activeGesture!=pan)return;
+    [self finishFeedPanCompact:(_panState.startedCompact!=0) cancelReturn:YES velocity:0.0];
+}
+- (void)cancelFeedPan {
+    if(self.activeGesture) {
+        [self cancelFeedPanForGesture:self.activeGesture];
+    } else {
+        [self resetFeedGesture];
     }
 }
 - (void)prepareForTouchOnView:(UIView *)leaf {
     if(!leaf)return;
-    [self clearStaleFeedPanIfNeeded];
+    [self reconcileStaleFeedPan];
     HGADockCollapseMode mode=HGACurrentDockCollapseMode();
     if(!HGAppearanceDockEnabled() || !HGADockUsesFeedMotionMode(mode))return;
     for(UIView *cur=leaf;cur;cur=cur.superview) {
@@ -3682,7 +3971,7 @@ static char HGAFollowsFeed;
     for(UIScrollView *scroll in found)
         HGAObserveFeed(scroll);
 }
-- (HGAAppearanceDock *)eligibleDockForFeed:(UIScrollView *)feed {
+- (HGAAppearanceDock *)eligibleDockForFeed:(UIScrollView *)feed scrollDeltaY:(CGFloat)scrollDeltaY {
     UIWindow *win=feed.window;
     if(!win || ![feed isKindOfClass:UIScrollView.class] || [feed isKindOfClass:UITextView.class] ||
         !feed.isScrollEnabled || feed.hidden || feed.alpha<=0.01)return nil;
@@ -3695,6 +3984,7 @@ static char HGAFollowsFeed;
     if(HGFeedSidebarOwnsLayout(win) || HGAWindowHasActionSheet(win) || HGAWindowHasModalTransitionOverlay(win,feed))return nil;
     Class videoFeedCls=objc_lookUpClass("FQVCollectionView");
     BOOL isVideoFeed=(videoFeedCls && [feed isKindOfClass:videoFeedCls]);
+    BOOL didScrollVertically=(fabs(scrollDeltaY)>=DKFeedScrollLockThreshold);
     UIViewController *nearestVC=nil;
     for(UIResponder *resp=feed.nextResponder;resp;resp=resp.nextResponder) {
         if([resp isKindOfClass:UIViewController.class]) {
@@ -3738,7 +4028,7 @@ static char HGAFollowsFeed;
                                          CGRectGetWidth(feed.bounds),CGRectGetHeight(feed.bounds),
                                          feed.contentSize.width,feed.contentSize.height,
                                          insets.top,insets.bottom,
-                                         (feed.alwaysBounceVertical || isVideoFeed) ? 1 : 0,
+                                         (feed.alwaysBounceVertical || isVideoFeed || didScrollVertically) ? 1 : 0,
                                          CGRectGetMinX(barInWin),CGRectGetWidth(barInWin)))continue;
         if(dock.appliedCollapseMode!=HGACurrentDockCollapseMode() || CGRectIsEmpty(dock.feedCapsuleAtRest)) {
             [dock refresh];
@@ -3747,14 +4037,6 @@ static char HGAFollowsFeed;
         return dock;
     }
     return nil;
-}
-- (void)cancelFeedPan {
-    HGAAppearanceDock *dock=self.activeDock;
-    BOOL wasActive=_panState.active!=0;
-    DKFeedPanReset(&_panState);
-    self.activeGesture=nil;
-    self.activeDock=nil;
-    if(wasActive && dock)[dock setFeedCompact:[dock isFeedCompact] animated:YES];
 }
 - (void)pan:(UIPanGestureRecognizer *)gesture {
     if(!HGAppearanceDockEnabled() || UIAccessibilityIsVoiceOverRunning()) {
@@ -3787,61 +4069,101 @@ static char HGAFollowsFeed;
         [self cancelFeedPan];
         return;
     }
+    UIScrollView *scroll=[gesture.view isKindOfClass:UIScrollView.class] ? (UIScrollView *)gesture.view : nil;
     UIGestureRecognizerState state=gesture.state;
+    // 清理陈旧的跨页/后台挂起残留手势，防止阻塞当前视频流或列表的首次滑动（1:1 对齐 DYe DKTabBarCollapse.xm）。
     if(self.activeGesture && self.activeGesture!=gesture) {
-        [self clearStaleFeedPanIfNeeded];
-        if(self.activeGesture && self.activeGesture!=gesture) {
-            if(state==UIGestureRecognizerStateBegan)[self cancelFeedPan];
-            else return;
+        UIGestureRecognizerState activeState=self.activeGesture.state;
+        if((activeState!=UIGestureRecognizerStateBegan && activeState!=UIGestureRecognizerStateChanged) ||
+            self.activeGesture.view.window==nil) {
+            [self cancelFeedPanForGesture:self.activeGesture];
         }
     }
-    if(_panState.active && (state==UIGestureRecognizerStateBegan || !self.activeGesture || !self.activeDock)) {
-        [self cancelFeedPan];
+    if(state==UIGestureRecognizerStateBegan) {
+        // Never allow an unrelated sibling/nested horizontal pan to kill an active vertical feed pan.
+        if(self.activeGesture && self.activeGesture!=gesture)return;
+        if(self.activeGesture==gesture) {
+            [self finishFeedPanCompact:(_panState.startedCompact!=0) cancelReturn:YES velocity:0.0];
+        }
+        if(!scroll || !scroll.window)return;
+        self.pendingGesture=gesture;
+        self.pendingWindow=scroll.window;
+        self.activeCollapseMode=mode;
+        self.startOffsetY=scroll.contentOffset.y;
+    } else if(state==UIGestureRecognizerStateChanged && !self.activeGesture && !self.pendingGesture && scroll && scroll.window) {
+        // 起手事件被冷启动挂载或瞬态重置打断时，在同一次拖动的 Changed 帧自动接续。
+        self.pendingGesture=gesture;
+        self.pendingWindow=scroll.window;
+        self.activeCollapseMode=mode;
+        self.startOffsetY=scroll.contentOffset.y;
     }
-    if(!_panState.active) {
-        if(state!=UIGestureRecognizerStateBegan && state!=UIGestureRecognizerStateChanged)return;
-        UIScrollView *feed=[gesture.view isKindOfClass:UIScrollView.class] ? (UIScrollView *)gesture.view : nil;
-        HGAAppearanceDock *dock=[self eligibleDockForFeed:feed];
-        if(!dock)return;
-        BOOL caughtMotion=[dock beginFeedDrag];
-        CGPoint initial=[gesture translationInView:feed];
-        CGFloat viewportH=CGRectGetHeight(feed.bounds)>0 ? CGRectGetHeight(feed.bounds) : CGRectGetHeight(feed.window.bounds);
-        DKFeedPanBegin(&_panState,viewportH,mode==HGADockCollapseModeSiriai ? 1 : 0,[dock isFeedCompact] ? 1 : 0,
-            caughtMotion ? 1 : 0,initial.x,initial.y,state==UIGestureRecognizerStateBegan ? 1 : 0);
+
+    if(self.pendingGesture==gesture) {
+        if((state!=UIGestureRecognizerStateBegan && state!=UIGestureRecognizerStateChanged && state!=UIGestureRecognizerStateEnded) ||
+            mode!=self.activeCollapseMode || !scroll || scroll.window!=self.pendingWindow) {
+            self.pendingGesture=nil;
+            self.pendingWindow=nil;
+            return;
+        }
+        CGFloat pendingScrollDelta=scroll.contentOffset.y-self.startOffsetY;
+        HGAAppearanceDock *dock=[self eligibleDockForFeed:scroll scrollDeltaY:pendingScrollDelta];
+        if(!dock) {
+            if(state==UIGestureRecognizerStateEnded) {
+                self.pendingGesture=nil;
+                self.pendingWindow=nil;
+            }
+            return;
+        }
+        BOOL caughtMotion=NO;
+        if(![dock beginFeedDrag:&caughtMotion]) {
+            if(state==UIGestureRecognizerStateEnded) {
+                self.pendingGesture=nil;
+                self.pendingWindow=nil;
+            }
+            return;
+        }
+        self.pendingGesture=nil;
+        self.pendingWindow=nil;
         self.activeGesture=gesture;
         self.activeDock=dock;
-        if(state==UIGestureRecognizerStateBegan)return;
+        BOOL startedCompact=[dock isFeedCompact];
+        DKFeedPanReset(&_panState,startedCompact ? 1 : 0,caughtMotion ? 1 : 0,(double)[dock currentFeedShown]);
+        self.panOrigin=(caughtMotion && state==UIGestureRecognizerStateBegan) ?
+            [gesture translationInView:scroll.window] : CGPointZero;
     }
+
+    if(self.activeGesture!=gesture)return;
     HGAAppearanceDock *dock=self.activeDock;
-    UIView *view=gesture.view;
-    if(!dock || !dock.window || !view.window || dock.hidden || dock.sidebarSuspended ||
-        HGAWindowHasActionSheet(dock.window) || HGAWindowHasModalTransitionOverlay(dock.window,view)) {
-        [self cancelFeedPan];
+    UIWindow *window=scroll.window;
+    if(state==UIGestureRecognizerStateCancelled || state==UIGestureRecognizerStateFailed ||
+        mode!=self.activeCollapseMode || !dock || !window || window!=dock.window || !scroll.isScrollEnabled ||
+        dock.hidden || dock.sidebarSuspended ||
+        HGAWindowHasActionSheet(window) || HGAWindowHasModalTransitionOverlay(window,scroll)) {
+        [self cancelFeedPanForGesture:gesture];
         return;
     }
-    if(state==UIGestureRecognizerStateCancelled || state==UIGestureRecognizerStateFailed) {
-        [self cancelFeedPan];
-        return;
-    }
+
     BOOL ended=(state==UIGestureRecognizerStateEnded);
-    CGPoint trans=[gesture translationInView:view];
-    CGFloat velY=ended ? [gesture velocityInView:view].y : 0.0;
-    double deltaProgress=0.0,endVelocity=0.0;
-    int endCompact=0,locked=0;
-    DKFeedPanResult res=DKFeedPanUpdate(&_panState,trans.x,trans.y,velY,ended ? 1 : 0,
-        &deltaProgress,&endCompact,&endVelocity,&locked);
-    if(res==DKFeedPanIgnored)return;
-    if(res==DKFeedPanFinishedUnlocked) {
-        self.activeGesture=nil;
-        self.activeDock=nil;
-        [dock endFeedDragCompact:[dock isFeedCompact] velocity:0.0];
-        return;
-    }
-    if(deltaProgress!=0.0)[dock moveFeedDrag:deltaProgress];
-    if(res==DKFeedPanEnded) {
-        self.activeGesture=nil;
-        self.activeDock=nil;
-        [dock endFeedDragCompact:(endCompact!=0) velocity:endVelocity];
+    CGPoint translation=[gesture translationInView:window];
+    translation.x-=self.panOrigin.x;
+    translation.y-=self.panOrigin.y;
+    CGFloat rawVelY=[gesture velocityInView:window].y;
+    CGFloat scrollDeltaY=scroll.contentOffset.y-self.startOffsetY;
+    DKFeedPanDecision decision=DKFeedPanStep(&_panState,
+        (double)translation.x,(double)translation.y,(double)rawVelY,(double)scrollDeltaY,
+        (double)[dock currentFeedShown],ended ? 1 : 0);
+    switch(decision.action) {
+        case DKFeedPanActionNone:
+            break;
+        case DKFeedPanActionUpdate:
+            [dock updateFeedDragTarget:(CGFloat)decision.dragTarget];
+            break;
+        case DKFeedPanActionCancel:
+            [self finishFeedPanCompact:(decision.targetCompact!=0) cancelReturn:YES velocity:0.0];
+            break;
+        case DKFeedPanActionCommit:
+            [self finishFeedPanCompact:(decision.targetCompact!=0) cancelReturn:NO velocity:(CGFloat)decision.releaseVelocityY];
+            break;
     }
 }
 @end
@@ -3852,16 +4174,22 @@ static void HGAObserveFeed(UIScrollView *feed) {
     HGADockCollapseMode mode=HGACurrentDockCollapseMode();
     BOOL enabled=HGAppearanceDockEnabled() && feed.window &&
         (HGADockUsesFeedMotionMode(mode) || (mode==HGADockCollapseModeLegacy && HGAppearanceFlag(@"dock.autoCollapse")));
-    BOOL registered=[objc_getAssociatedObject(feed,&HGAFollowsFeed) boolValue];
+    BOOL panAttached=[objc_getAssociatedObject(pan,&HGAFeedPanAttachedKey) boolValue];
     if(enabled) {
+        // Attach once per pan recognizer instead of mutating _targets on every
+        // scrollViewDidScroll frame (which can drop active gesture deliveries).
+        if(!panAttached) {
+            [pan removeTarget:HGADockScrollObserver.shared action:@selector(pan:)];
+            [pan addTarget:HGADockScrollObserver.shared action:@selector(pan:)];
+            objc_setAssociatedObject(pan,&HGAFeedPanAttachedKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        objc_setAssociatedObject(feed,&HGAFollowsFeed,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if(panAttached || [objc_getAssociatedObject(feed,&HGAFollowsFeed) boolValue]) {
         [pan removeTarget:HGADockScrollObserver.shared action:@selector(pan:)];
-        [pan addTarget:HGADockScrollObserver.shared action:@selector(pan:)];
-    } else if(registered) {
-        [pan removeTarget:HGADockScrollObserver.shared action:@selector(pan:)];
-        if(HGADockScrollObserver.shared.activeGesture==pan)
-            [HGADockScrollObserver.shared cancelFeedPan];
+        objc_setAssociatedObject(pan,&HGAFeedPanAttachedKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(feed,&HGAFollowsFeed,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [HGADockScrollObserver.shared cancelFeedPanForGesture:pan];
     }
-    objc_setAssociatedObject(feed,&HGAFollowsFeed,@(enabled),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 static void HGAEnsureFeedObserved(UIScrollView *feed, BOOL forwardActiveGesture) {
     if(![feed isKindOfClass:UIScrollView.class] || [feed isKindOfClass:UITextView.class])return;
@@ -3873,7 +4201,8 @@ static void HGAEnsureFeedObserved(UIScrollView *feed, BOOL forwardActiveGesture)
     if(!pan)return;
     UIGestureRecognizerState st=pan.state;
     if((st==UIGestureRecognizerStateBegan || st==UIGestureRecognizerStateChanged) &&
-        HGADockScrollObserver.shared.activeGesture!=pan) {
+        HGADockScrollObserver.shared.activeGesture!=pan &&
+        HGADockScrollObserver.shared.pendingGesture!=pan) {
         [HGADockScrollObserver.shared pan:pan];
     }
 }
