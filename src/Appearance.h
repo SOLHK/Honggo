@@ -22,6 +22,7 @@ static inline BOOL HGIsAlbumDetailControl(UIView *view) {
 }
 void HGVideoBackdropPrepareRendererTransfer(UIView *view);
 void HGAppearanceReclaimDockChrome(UIView *bar);
+void HGAppearanceNotifyTabBarGlassChanged(UIWindow *window);
 NSDictionary *HGAppearanceDockDiagnosticState(UIWindow *window);
 BOOL HGAppearancePlayerIsTransferring(UIView *view);
 void HGOpenAppearance(UIViewController *presenter, NSString *group);

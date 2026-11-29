@@ -17,6 +17,29 @@ static BOOL HGGlassEnabled;
 static NSHashTable<UIView *> *HGMountedTabBars;
 static char HGStateKey, HGObservedOwnerKey, HGObservedBaseKey;
 
+@interface HGTabBarGlassRectEntry : NSObject
+@property(nonatomic) CGRect rect;
+@property(nonatomic) CGSize windowSize;
+@end
+@implementation HGTabBarGlassRectEntry @end
+static NSMapTable<UIWindow *, HGTabBarGlassRectEntry *> *HGTabBarLastGlassRects;
+
+static void HGRecordTabBarGlassRect(UIWindow *window, CGRect rect) {
+    if (!window || CGRectIsEmpty(rect) || !isfinite(rect.size.width) || rect.size.width < 64) return;
+    if (!HGTabBarLastGlassRects) HGTabBarLastGlassRects = [NSMapTable weakToStrongObjectsMapTable];
+    HGTabBarGlassRectEntry *entry = [HGTabBarLastGlassRects objectForKey:window];
+    BOOL changed = !entry || !CGSizeEqualToSize(entry.windowSize, window.bounds.size) ||
+        fabs(CGRectGetMinX(entry.rect) - CGRectGetMinX(rect)) > 0.5 ||
+        fabs(CGRectGetWidth(entry.rect) - CGRectGetWidth(rect)) > 0.5;
+    if (!entry) {
+        entry = [HGTabBarGlassRectEntry new];
+        [HGTabBarLastGlassRects setObject:entry forKey:window];
+    }
+    entry.rect = rect;
+    entry.windowSize = window.bounds.size;
+    if (changed) HGAppearanceNotifyTabBarGlassChanged(window);
+}
+
 static BOOL HGTabBarGlassActive(void) {
     HGGlassEnabled = HGIsEnabled(HGGlass);
     return HGGlassEnabled;
@@ -688,6 +711,9 @@ static BOOL HGContainsVisibleVerticalPager(UIView *branch, UIView *root) {
         [glass layoutIfNeeded];
     }
     self.nativeGlass = glass.nativeGlass;
+    if (self.bar.window && !CGRectIsEmpty(glass.frame)) {
+        HGRecordTabBarGlassRect(self.bar.window, [self.bar convertRect:glass.frame toView:self.bar.window]);
+    }
     NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:content];
     for (NSUInteger i = 0; i < queue.count && i < 64; i++) {
         UIView *item = queue[i];
@@ -1193,6 +1219,25 @@ static HGTabState *HGState(UIView *bar) {
         state.controller = (UIViewController *)responder;
     }
     return state;
+}
+CGRect HGTabBarGlassRectInWindow(UIWindow *window) {
+    if (!window || !HGTabBarGlassActive()) return CGRectNull;
+    for (UIView *bar in HGMountedTabBars.allObjects) {
+        if (bar.window != window) continue;
+        HGTabState *state = objc_getAssociatedObject(bar, &HGStateKey);
+        HGGlassBackdrop *glass = state.glass;
+        if (glass && glass.window == window && !glass.hidden && !CGRectIsEmpty(glass.bounds) &&
+            CGRectGetWidth(glass.bounds) >= 64) {
+            return [glass convertRect:glass.bounds toView:window];
+        }
+    }
+    HGTabBarGlassRectEntry *cached = [HGTabBarLastGlassRects objectForKey:window];
+    if (cached && !CGRectIsEmpty(cached.rect) &&
+        fabs(cached.windowSize.width - window.bounds.size.width) < 0.5 &&
+        fabs(cached.windowSize.height - window.bounds.size.height) < 0.5) {
+        return cached.rect;
+    }
+    return CGRectNull;
 }
 static void HGRefreshTabBar(UIViewController *controller) {
     if (HGFeedSidebarOwnsLayout(controller.viewIfLoaded.window)) return;

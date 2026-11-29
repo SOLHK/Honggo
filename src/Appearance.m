@@ -277,6 +277,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             BOOL cleanScrub=scrubbing && NSThread.isMainThread && HGAProgressInManualClean(progress);
             if(NSThread.isMainThread)HGAProgressScrubStateChanged(progress,scrubbing);
             ((void(*)(id,SEL,NSUInteger))original)(progress,selector,state);
+            if(NSThread.isMainThread)HGAReconcileProgressScrubTargets(progress,scrubbing);
             if(!HGAApplying && NSThread.isMainThread && progress.window && !HGFeedSidebarOwnsLayout(progress.window)) {
                 HGAApplying=YES;
                 @try {
@@ -484,6 +485,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                     HGATracePlayerTransfer(object,selector,argument,invocation,@"prepared");
                 }
                 if(guarded && (episodeMove || (episodeRender && !wasApplying))) {
+                    HGAEpisodeResetLayoutBurst(object);
                     HGAApplyEpisodeCorners(object,NO,0);
                     HGARestoreEpisodeLabels(object);
                 }
@@ -1149,7 +1151,7 @@ void HGInstallAppearance(void) {
         dispatch_once(&scrollDockHooksOnce, ^{
             __block IMP origSendEvent = NULL;
             IMP sendEventHook = imp_implementationWithBlock(^(UIWindow *win, UIEvent *event) {
-                if (event.type == UIEventTypeTouches && HGAppearanceDockEnabled() &&
+                if (NSThread.isMainThread && event.type == UIEventTypeTouches && HGAppearanceDockEnabled() &&
                     HGADockUsesFeedMotionMode(HGACurrentDockCollapseMode())) {
                     for (UITouch *touch in [event touchesForWindow:win]) {
                         if (touch.phase == UITouchPhaseBegan)
@@ -1166,7 +1168,8 @@ void HGInstallAppearance(void) {
                 __block IMP origDidMove = NULL;
                 IMP didMoveHook = imp_implementationWithBlock(^(UIScrollView *scroll) {
                     if (origDidMove) ((void (*)(id, SEL))origDidMove)(scroll, @selector(didMoveToWindow));
-                    if ([scroll isKindOfClass:UIScrollView.class] && ![scroll isKindOfClass:UITextView.class]) {
+                    if (NSThread.isMainThread && [scroll isKindOfClass:UIScrollView.class] &&
+                        ![scroll isKindOfClass:UITextView.class]) {
                         if (!scroll.window || (HGAppearanceDockEnabled() &&
                             HGADockUsesFeedMotionMode(HGACurrentDockCollapseMode()))) {
                             HGAObserveFeed(scroll);

@@ -1015,6 +1015,18 @@ void HGAppearanceProcessView(UIView *view) {
                 if([HGARole(parent) isEqual:@"episodes"] && !HGAHasRoleAncestor(parent,@"episodes")) {
                     BOOL epStyled=HGAppearanceEnabled() && parent.window && HGAppearanceFlag(@"player.episodeGlass") &&
                         (!parent.hidden || (!CGRectIsEmpty(parent.bounds) && !HGAppearanceFlag(@"layout.episodes.hidden")));
+                    if(epStyled) {
+                        CGFloat prevW=CGRectGetWidth(parent.bounds);
+                        HGAApplyEpisodeInset(parent,YES);
+                        if(fabs(CGRectGetWidth(parent.bounds)-prevW)>0.01 ||
+                           fabs(CGRectGetWidth(view.frame)-CGRectGetWidth(parent.bounds))>0.5) {
+                            CGRect epFrame=HGAEpisodeGlassFrame(parent);
+                            CGFloat epRadius=MIN(parent.bounds.size.width,parent.bounds.size.height)/2;
+                            HGAApplyEpisodeCorners(parent,YES,epRadius);
+                            HGAAppearanceMaterial *g=HGAState(parent,NO).glass;
+                            if(g && !CGRectEqualToRect(g.frame,epFrame))g.frame=epFrame;
+                        }
+                    }
                     HGAApplyEpisodeLabels(parent,HGAEpisodeGlassFrame(parent),epStyled);
                     break;
                 }

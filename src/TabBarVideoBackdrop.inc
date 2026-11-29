@@ -162,7 +162,8 @@ static BOOL HGVideoBackdropFeedGeometry(UICollectionView *feed, UIViewController
     UIWindow *window = root.window;
     UIView *ownerView = owner.viewIfLoaded;
     if (!window || !parent || !ownerView || (parent != ownerView && ![parent isDescendantOfView:ownerView]) ||
-        window.bounds.size.height <= window.bounds.size.width || feed.layer.mask ||
+        (window.bounds.size.height <= window.bounds.size.width &&
+         MIN(window.bounds.size.width, window.bounds.size.height) < 600) || feed.layer.mask ||
         !HGVideoBackdropVisible(feed, window) || bar.window!=window ||
         !HGVideoBackdropHorizontalWindowSlice(root, window) ||
         HGVideoBackdropHasTransition(owner)) return NO;

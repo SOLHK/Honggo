@@ -83,6 +83,8 @@ static BOOL HGAGestureChromeCovered(UIView *view) {
 @implementation FQCShortVideoDanmakuContainerView @end
 @interface FQVShortVideoLoadingView : UIView @end
 @implementation FQVShortVideoLoadingView @end
+@interface FQVShortVideoProgressFloatView : UIView @end
+@implementation FQVShortVideoProgressFloatView @end
 
 static void RunAutomaticCleanChecks(UIView *root) {
     HGAppearanceApply(@{@"enabled":@NO,@"gestures.cleanWhilePlaying":@YES,@"gestures.pinchClean":@YES,
@@ -279,8 +281,20 @@ static void RunPlayerGestureChecks(UIView *root) {
     Check(HGAGestureChromeCovered(danmaku) && HGAGestureChromeCovered(comment),
         @"disabling pinchCleanKeepDanmaku live hides danmaku again during active pinch clean");
     [progress.layer removeAllAnimations];[titleColumn.layer removeAllAnimations];
-    Check(titleColumn.layer.mask && progress.layer.mask && progress.layer.mask!=nativeMask && !info.layer.mask,
-        @"a host fade reset cannot reveal the real progress rail or title column, and their full-screen owner stays interactive");
+    Check(titleColumn.layer.mask && progress.layer.mask && progress.layer.mask!=nativeMask && !info.layer.mask &&
+        progress.userInteractionEnabled,
+        @"a host fade reset cannot reveal the real progress rail or title column, while the progress bar stays interactive during manual pinch clean-screen");
+    FQVShortVideoProgressFloatView *floatView=[[FQVShortVideoProgressFloatView alloc] initWithFrame:CGRectMake(20,260,220,30)];
+    [player addSubview:floatView];HGAppearanceProcessView(floatView);
+    [progress updateProgressViewWithActivatedState:1];
+    BOOL revealedScrub=(progress.layer.mask==nativeMask && progress.userInteractionEnabled &&
+        !HGAGestureChromeCovered(floatView));
+    [progress updateProgressViewWithActivatedState:2];
+    BOOL rehidScrub=(progress.layer.mask && progress.layer.mask!=nativeMask && progress.userInteractionEnabled &&
+        HGAGestureChromeCovered(floatView));
+    Check(revealedScrub && rehidScrub,
+        @"scrubbing in manual pinch clean-screen reveals progress and time float cleanly and re-hides without breaking interactivity");
+    [floatView removeFromSuperview];
     [player removeFromSuperview];
     HGAGesturePlayerFixture *nextPlayer=[[HGAGesturePlayerFixture alloc] initWithFrame:player.frame];
     nextPlayer.isSeriesType=YES;[list.view addSubview:nextPlayer];HGAppearanceProcessView(nextPlayer);

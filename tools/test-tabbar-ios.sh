@@ -33,6 +33,7 @@ build_variant() {
         cat >> "$historical_compat" <<'OBJC'
 BOOL HGFeedSidebarOwnsLayout(UIWindow *window) { (void)window; return NO; }
 BOOL HGTabBarKeepsFallbackFill(UIView *bar, UIColor *color) { (void)bar; (void)color; return NO; }
+CGRect HGTabBarGlassRectInWindow(UIWindow *window) { (void)window; return CGRectNull; }
 UIColor *HGOriginalTabTitleColor(UILabel *label) { return label.textColor; }
 void HGRefreshVideoBackdropForFeed(UIScrollView *feed) { (void)feed; }
 void HGRefreshVideoBackdropForCategoryPager(UIView *pager) { (void)pager; }

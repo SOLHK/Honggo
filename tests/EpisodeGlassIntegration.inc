@@ -340,10 +340,12 @@ static void RunEpisodeGlassChecks(UIView *root) {
             @"split-gap 观看完整短剧 episode pill compacts the huge icon-to-text gap and centers content symmetrically");
         [splitEntry removeFromSuperview];
 
-        // Transiently hiding the Dock (comment/longpress sheet open or detail exit) must not
-        // stretch the episode capsule back to full native width.
+        // Transiently hiding or restoring the Dock (comment/longpress sheet open,
+        // hold-to-speed fade, or detail transition) must not stretch the episode capsule
+        // back to full native width.
         UIView *dockView=Find(root.window,@"honggo.appearance.dock");
         if(dockView && !dockView.hidden) {
+            UIView *hostBar=dockView.superview;
             FQVShortVideoBaseInsertView *holdWrapper=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(0,170,screenWidth,44)];
             SSShortVideoBottomDistributionView *holdEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:holdWrapper.bounds];
             SSShortVideoDistributionContentView *holdContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:holdEntry.bounds];
@@ -355,11 +357,102 @@ static void RunEpisodeGlassChecks(UIView *root) {
             Layout(holdEntry);
             CGFloat hiddenDockWidth=CGRectGetWidth(holdEntry.bounds);
             dockView.hidden=NO;
+            HGAppearanceRestoreDock(hostBar);
+            Layout(holdEntry);
+            CGFloat restoredDockWidth=CGRectGetWidth(holdEntry.bounds);
+            HGAppearanceLayoutDock(hostBar,nil);
             [holdWrapper removeFromSuperview];
             HGAppearanceApply(@{@"player.episodeDockWidth":@NO,@"dock.width":savedWidth},nil);
-            Check(matchedWidth<screenWidth*0.85 && fabs(hiddenDockWidth-matchedWidth)<0.5,
-                @"hiding the Dock for a comment/longpress sheet or detail transition does not stretch the episode capsule back to full width");
+            Check(matchedWidth<screenWidth*0.85 && fabs(hiddenDockWidth-matchedWidth)<0.5 &&
+                fabs(restoredDockWidth-matchedWidth)<0.5,
+                @"hiding or transiently restoring the Dock does not stretch the episode capsule back to full width");
         }
+
+        // AutoLayout-managed split-gap UIStackView inside a narrow 276pt capsule must
+        // never collapse stack width to 0, blank out text, or fight AutoLayout frames.
+        SSShortVideoBottomDistributionView *alEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(63,0,276,44)];
+        SSShortVideoDistributionContentView *alContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:alEntry.bounds];
+        UIStackView *alLeadStack=[[UIStackView alloc] initWithFrame:CGRectZero];
+        alLeadStack.translatesAutoresizingMaskIntoConstraints=NO;
+        UIImageView *alPlayIcon=[[UIImageView alloc] initWithFrame:CGRectMake(0,0,16,16)];
+        [alLeadStack addArrangedSubview:alPlayIcon];
+        UIStackView *alTextStack=[[UIStackView alloc] initWithFrame:CGRectZero];
+        alTextStack.translatesAutoresizingMaskIntoConstraints=NO;
+        UILabel *alTitle=[[UILabel alloc] initWithFrame:CGRectZero];
+        alTitle.font=[UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        alTitle.text=@"观看完整短剧 · 全96集";
+        [alTextStack addArrangedSubview:alTitle];
+        [alContent addSubview:alLeadStack];[alContent addSubview:alTextStack];
+        [alEntry addSubview:alContent];[root addSubview:alEntry];
+        [NSLayoutConstraint activateConstraints:@[
+            [alLeadStack.leadingAnchor constraintEqualToAnchor:alContent.leadingAnchor constant:16],
+            [alLeadStack.centerYAnchor constraintEqualToAnchor:alContent.centerYAnchor],
+            [alPlayIcon.widthAnchor constraintEqualToConstant:16],
+            [alPlayIcon.heightAnchor constraintEqualToConstant:16],
+            [alTextStack.leadingAnchor constraintEqualToAnchor:alContent.leadingAnchor constant:220],
+            [alTextStack.centerYAnchor constraintEqualToAnchor:alContent.centerYAnchor],
+            [alTextStack.widthAnchor constraintEqualToConstant:154],
+            [alTextStack.heightAnchor constraintEqualToConstant:20],
+        ]];
+        for(NSUInteger pass=0;pass<10;pass++){Layout(alContent);Layout(alEntry);}
+        CGRect alPlayVisual=[alPlayIcon convertRect:alPlayIcon.bounds toView:alEntry];
+        CGRect alTitleVisual=[alTitle convertRect:[alTitle textRectForBounds:alTitle.bounds limitedToNumberOfLines:1] toView:alEntry];
+        CGFloat alGap=CGRectGetMinX(alTitleVisual)-CGRectGetMaxX(alPlayVisual);
+        Check(!alTextStack.hidden && !alTitle.hidden &&
+            [alTitle.text isEqualToString:@"观看完整短剧 · 全96集"] &&
+            fabs(CGRectGetWidth(alTextStack.bounds)-154.0)<0.5 &&
+            alTextStack.layer.mask!=nil &&
+            alGap>=0.0 && alGap<=10.0 &&
+            CGRectGetMinX(alPlayVisual)>=10.0 && CGRectGetMaxX(alTitleVisual)<=CGRectGetWidth(alEntry.bounds)-10.0,
+            @"AutoLayout split-gap episode stack stays stable without frame-fighting, keeps full text visible, and compacts cleanly inside 276pt");
+        [alEntry removeFromSuperview];
+
+        // iPad portrait (820x1180) and landscape (1180x820) with floating TabBar.m glass
+        // align the episode capsule to the floating glass bar instead of stretching full width.
+        id savedDockEnabled=HGAppearanceValue(@"dock.enabled");
+        HGAppearanceApply(@{@"dock.enabled":@NO,@"player.episodeDockWidth":@NO,@"player.episodeGlass":@YES},nil);
+        UIWindow *ipadWindow=[[UIWindow alloc] initWithWindowScene:root.window.windowScene];
+        ipadWindow.frame=CGRectMake(0,0,820,1180);
+        UIViewController *ipadVC=[UIViewController new];
+        ipadWindow.rootViewController=ipadVC;ipadWindow.hidden=NO;
+        [ipadVC loadViewIfNeeded];ipadVC.view.frame=ipadWindow.bounds;
+        SSTabBar *ipadBar=[[SSTabBar alloc] initWithFrame:CGRectMake(0,1126,820,54)];
+        ipadBar.contentView.frame=CGRectMake(150,0,520,54);
+        [ipadVC.view addSubview:ipadBar];
+        Layout(ipadBar);
+        FQVShortVideoBaseInsertView *ipadWrapper=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(0,1060,820,44)];
+        SSShortVideoBottomDistributionView *ipadEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:ipadWrapper.bounds];
+        SSShortVideoDistributionContentView *ipadContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:ipadEntry.bounds];
+        [ipadEntry addSubview:ipadContent];[ipadWrapper addSubview:ipadEntry];[ipadVC.view addSubview:ipadWrapper];
+        Layout(ipadEntry);
+        CGFloat ipadPortraitWidth=CGRectGetWidth(ipadEntry.bounds);
+        [ipadWrapper removeFromSuperview];[ipadBar removeFromSuperview];
+        ipadWindow.hidden=YES;ipadWindow.rootViewController=nil;ipadWindow.windowScene=nil;
+
+        UIWindow *ipadLandWindow=[[UIWindow alloc] initWithWindowScene:root.window.windowScene];
+        ipadLandWindow.frame=CGRectMake(0,0,1180,820);
+        UIViewController *ipadLandVC=[UIViewController new];
+        ipadLandWindow.rootViewController=ipadLandVC;ipadLandWindow.hidden=NO;
+        [ipadLandVC loadViewIfNeeded];ipadLandVC.view.frame=ipadLandWindow.bounds;
+        SSTabBar *ipadLandBar=[[SSTabBar alloc] initWithFrame:CGRectMake(0,766,1180,54)];
+        ipadLandBar.contentView.frame=CGRectMake(150,0,880,54);
+        [ipadLandVC.view addSubview:ipadLandBar];
+        Layout(ipadLandBar);
+        FQVShortVideoBaseInsertView *ipadLandWrapper=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(0,700,1180,44)];
+        SSShortVideoBottomDistributionView *ipadLandEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:ipadLandWrapper.bounds];
+        SSShortVideoDistributionContentView *ipadLandContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:ipadLandEntry.bounds];
+        [ipadLandEntry addSubview:ipadLandContent];[ipadLandWrapper addSubview:ipadLandEntry];[ipadLandVC.view addSubview:ipadLandWrapper];
+        Layout(ipadLandEntry);
+        CGFloat ipadLandscapeWidth=CGRectGetWidth(ipadLandEntry.bounds);
+        [ipadLandWrapper removeFromSuperview];[ipadLandBar removeFromSuperview];
+        ipadLandWindow.hidden=YES;ipadLandWindow.rootViewController=nil;ipadLandWindow.windowScene=nil;
+        HGAppearanceApply(@{@"dock.enabled":savedDockEnabled ?: @YES,@"player.episodeDockWidth":@NO},nil);
+        if([root.nextResponder isKindOfClass:SSTabBarController.class]) {
+            SSTabBarController *tabHost=(SSTabBarController *)root.nextResponder;
+            HGAppearanceLayoutDock(tabHost.customTabBar,tabHost);
+        }
+        Check(fabs(ipadPortraitWidth-520.0)<1.0 && fabs(ipadLandscapeWidth-880.0)<1.0,
+            @"iPad portrait and landscape episode capsules match the floating TabBar glass width instead of stretching to 738pt or 1180pt");
 
         // Primary text in an episode capsule must never be blanked out on a narrow transient frame.
         SSShortVideoBottomDistributionView *blankGuard=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(20,0,60,40)];

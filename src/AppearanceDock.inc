@@ -337,30 +337,16 @@ static CGRect HGADockRectInView(UIView *coordinateView) {
     }
     return result;
 }
-static CGRect HGAExpandedCapsuleInWindow(UIWindow *window) {
-    if(!window || !HGAppearanceDockEnabled())return CGRectNull;
-    CGRect cached=CGRectNull;
-    for(UIView *bar in HGABars.allObjects) {
-        HGAAppearanceDock *dock=objc_getAssociatedObject(bar,&HGADockKey);
-        if(dock.window==window && !dock.collapsed) {
-            if(HGAVisible(dock.capsule)) {
-                if([dock usesFeedMotion] && !CGRectIsEmpty(dock.feedCapsuleAtRest))
-                    return [dock convertRect:dock.feedCapsuleAtRest toView:window];
-                return [dock.capsule convertRect:dock.capsule.bounds toView:window];
-            }
-            if(CGRectIsNull(cached) && !CGRectIsEmpty(dock.lastExpandedCapsuleInWindow))
-                cached=dock.lastExpandedCapsuleInWindow;
-        }
-    }
-    return cached;
-}
-static void HGAInvalidateDockDependentLayout(UIWindow *window) {
-    BOOL sync=HGAppearanceFlag(@"player.episodeDockWidth");
-    for(UIView *view in HGAManaged.allObjects) {
-        if(view.window==window && (HGAIsBottomControl(view) || (sync && [HGARole(view) isEqual:@"episodes"])))
-            [view setNeedsLayout];
-    }
-}
+@interface HGADockCapsuleCacheEntry : NSObject
+@property(nonatomic) CGRect rect;
+@property(nonatomic) CGSize windowSize;
+@property(nonatomic) CGFloat dockWidth;
+@property(nonatomic) NSUInteger visibleCount;
+@property(nonatomic) BOOL extra;
+@end
+@implementation HGADockCapsuleCacheEntry @end
+static NSMapTable<UIWindow *, HGADockCapsuleCacheEntry *> *HGALastDockCapsules;
+
 static NSArray *HGATabIDs(void){return @[@"home",@"theater",@"store",@"mine"];}
 static NSString *HGADockDetachedTabKey(NSArray<NSString *> *visible) {
     if(!HGAppearanceFlag(@"dock.extra") || visible.count<2)return nil;
@@ -381,6 +367,63 @@ static CGFloat HGAExpandedDockWidth(CGFloat width,CGFloat controlHeight,NSUInteg
     CGFloat ratio=HGAppearanceNumber(@"dock.width");
     return HGADockRowWidth(width,ratio,reserve,(unsigned)visibleCount,(unsigned)HGATabIDs().count,
         fabs(ratio-HGADockDefaultWidth)<0.00001);
+}
+static void HGARecordDockCapsuleRect(UIWindow *window,CGRect rect) {
+    if(!window || CGRectIsEmpty(rect) || !isfinite(rect.size.width) || rect.size.width<64)return;
+    if(!HGALastDockCapsules)HGALastDockCapsules=[NSMapTable weakToStrongObjectsMapTable];
+    HGADockCapsuleCacheEntry *entry=[HGALastDockCapsules objectForKey:window];
+    if(!entry){entry=[HGADockCapsuleCacheEntry new];[HGALastDockCapsules setObject:entry forKey:window];}
+    entry.rect=rect;
+    entry.windowSize=window.bounds.size;
+    entry.dockWidth=HGAppearanceNumber(@"dock.width");
+    entry.visibleCount=HGADockCapsuleTabs().count;
+    entry.extra=HGAppearanceFlag(@"dock.extra");
+}
+static CGRect HGAExpandedCapsuleInWindow(UIWindow *window) {
+    if(!window)return CGRectNull;
+    if(!HGAppearanceDockEnabled())return HGTabBarGlassRectInWindow(window);
+    for(UIView *bar in HGABars.allObjects) {
+        HGAAppearanceDock *dock=objc_getAssociatedObject(bar,&HGADockKey);
+        if(!dock || dock.window!=window || dock.collapsed)continue;
+        if(HGAVisible(dock.capsule)) {
+            if([dock usesFeedMotion] && !CGRectIsEmpty(dock.feedCapsuleAtRest))
+                return [dock convertRect:dock.feedCapsuleAtRest toView:window];
+            return [dock.capsule convertRect:dock.capsule.bounds toView:window];
+        }
+    }
+    HGADockCapsuleCacheEntry *entry=[HGALastDockCapsules objectForKey:window];
+    NSUInteger visibleCount=HGADockCapsuleTabs().count;
+    CGFloat configuredWidth=HGAppearanceNumber(@"dock.width");
+    BOOL extra=HGAppearanceFlag(@"dock.extra");
+    if(entry && !CGRectIsEmpty(entry.rect) &&
+       fabs(entry.windowSize.width-window.bounds.size.width)<0.5 &&
+       fabs(entry.windowSize.height-window.bounds.size.height)<0.5 &&
+       fabs(entry.dockWidth-configuredWidth)<0.0001 &&
+       entry.visibleCount==visibleCount && entry.extra==extra) {
+        return entry.rect;
+    }
+    CGFloat width=CGRectGetWidth(window.bounds);
+    if(width>=180 && visibleCount>0) {
+        CGFloat controlHeight=52.0;
+        CGFloat total=HGAExpandedDockWidth(width,controlHeight,visibleCount);
+        CGFloat reserve=extra ? MIN(HGAppearanceNumber(@"dock.extraSize"),controlHeight)+HGADockAccessoryGap : 0;
+        CGFloat capsuleW=MAX(64.0,total-reserve);
+        CGFloat x=(width-total)/2.0;
+        return CGRectMake(x,MAX(0,CGRectGetHeight(window.bounds)-controlHeight),capsuleW,controlHeight);
+    }
+    return CGRectNull;
+}
+static void HGAInvalidateDockDependentLayout(UIWindow *window) {
+    BOOL sync=HGAppearanceFlag(@"player.episodeDockWidth") ||
+        (window && CGRectGetWidth(window.bounds)>=600);
+    for(UIView *view in HGAManaged.allObjects) {
+        if(view.window==window && (HGAIsBottomControl(view) || (sync && [HGARole(view) isEqual:@"episodes"])))
+            [view setNeedsLayout];
+    }
+}
+void HGAppearanceNotifyTabBarGlassChanged(UIWindow *window) {
+    if(!NSThread.isMainThread || !window)return;
+    HGAInvalidateDockDependentLayout(window);
 }
 static NSArray *HGATabTitles(void){return @[@"首页",@"剧场",@"商城",@"我的"];}
 typedef void (^HGADockTextTabAction)(UIControl *);
@@ -886,6 +929,7 @@ static void HGADockSetViewGeometry(UIView *view,CGAffineTransform transform,CGPo
         [self acceptsSelectionTouchAtPoint:[touch locationInView:self.capsule] inView:touch.view];
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+    if([self.hostBar.layer animationForKey:HGACleanOpacity])return NO;
     if((gesture!=self.selectionPan && gesture!=self.dockTouch) || !gesture.enabled || other.view.window!=self.window ||
         ![other.view isDescendantOfView:gesture.view] || ![other isKindOfClass:UIPanGestureRecognizer.class])return NO;
     id player=other.delegate;
@@ -2023,6 +2067,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         self.capsule.center=targetCapsuleCenter;
     if(!self.collapsed && self.window && !CGRectIsEmpty(actual)) {
         self.lastExpandedCapsuleInWindow=[self convertRect:actual toView:self.window];
+        HGARecordDockCapsuleRect(self.window,self.lastExpandedCapsuleInWindow);
     }
     CGRect extraFrame=CGRectMake(CGRectGetMaxX(actual)+HGADockAccessoryGap,rowTop+(rowHeight-circle)/2,circle,circle);
     if(CGAffineTransformIsIdentity(self.extra.transform)) {
@@ -2307,7 +2352,10 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         BOOL backgroundOwned=self.backgroundOwned,opaque=self.hostOpaque;
         UIColor *background=self.hostBackground;
         self.backgroundOwned=NO;self.collapsed=NO;
-        self.lastExpandedCapsuleInWindow=CGRectZero;
+        if(!HGAppearanceDockEnabled()) {
+            self.lastExpandedCapsuleInWindow=CGRectZero;
+            if(previousWindow)[HGALastDockCapsules removeObjectForKey:previousWindow];
+        }
         [self cancelActiveFeedObserverIfNeeded];
         [self resetFeedMotionState];
         self.appliedCollapseMode=HGADockCollapseModeOff;
@@ -3734,11 +3782,13 @@ BOOL HGAppearanceDockIsMutating(UIView *bar) {
 static void HGARefreshSheetDockVisibility(UIWindow *window) {
     if(!window)return;
     BOOL covered=HGAWindowHasActionSheet(window);
+    BOOL anyUnhidden=NO;
     for(UIView *bar in HGABars.allObjects) {
         if(bar.window!=window)continue;
         HGAAppearanceDock *dock=objc_getAssociatedObject(bar,&HGADockKey);
         if(dock.sidebarSuspended || dock.superview!=bar || dock.hidden==covered)continue;
         dock.hidden=covered;
+        if(!covered)anyUnhidden=YES;
         if(covered && [dock usesFeedMotion]) {
             [dock cancelActiveFeedObserverIfNeeded];
             [dock setFeedCompact:NO animated:NO];
@@ -3754,6 +3804,7 @@ static void HGARefreshSheetDockVisibility(UIWindow *window) {
             [dock refresh];
         }
     }
+    if(anyUnhidden)HGAInvalidateDockDependentLayout(window);
 }
 void HGAppearanceLayoutDock(UIView *bar,UIViewController *controller) {
     if(!NSThread.isMainThread || !bar || HGFeedSidebarOwnsLayout(bar.window))return;

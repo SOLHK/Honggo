@@ -880,6 +880,18 @@ static void HGAKeepCompactHeaderSideTools(UIView *header,HGAHeaderInsetState *st
 @interface HGAFixedChannelPan : UIPanGestureRecognizer
 @property(nonatomic,weak) UIPanGestureRecognizer *nativePan;
 @end
+static BOOL HGAIsPlayerProgressPan(UIGestureRecognizer *other) {
+    if (![other isKindOfClass:UIPanGestureRecognizer.class]) return NO;
+    if (other.view && [other.view isKindOfClass:objc_lookUpClass("FQVShortVideoProgressView")]) return YES;
+    id delegate = other.delegate;
+    Class controls = objc_lookUpClass("FQVShortVideoVPlayerControlView");
+    if (controls && [delegate isKindOfClass:controls]) {
+        Ivar ivar = class_getInstanceVariable(controls, "_progressPanGesture");
+        const char *type = ivar ? ivar_getTypeEncoding(ivar) : NULL;
+        if (type && type[0] == '@' && object_getIvar(delegate, ivar) == other) return YES;
+    }
+    return NO;
+}
 static BOOL HGAIsHorizontalHostPushPan(UIGestureRecognizer *other,UIScrollView *pagerScroll) {
     if (![other isKindOfClass:UIPanGestureRecognizer.class] ||
         [other isKindOfClass:UIScreenEdgePanGestureRecognizer.class] ||
@@ -887,7 +899,7 @@ static BOOL HGAIsHorizontalHostPushPan(UIGestureRecognizer *other,UIScrollView *
     if ([other.view isKindOfClass:UIScrollView.class] &&
         ((UIScrollView *)other.view).panGestureRecognizer==other) return NO;
     if ([other.view.accessibilityIdentifier hasPrefix:@"honggo.appearance."]) return NO;
-    if (other.view && [other.view isKindOfClass:objc_lookUpClass("FQVShortVideoProgressView")]) return NO;
+    if (HGAIsPlayerProgressPan(other)) return NO;
     return other.view && other.view.window && other.view.window==pagerScroll.window &&
         ([other.view isDescendantOfView:pagerScroll] || [pagerScroll isDescendantOfView:other.view]);
 }
@@ -941,6 +953,7 @@ static NSHashTable *HGAAllFixedChannelPagers;
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
+    if (HGAWindowInManualClean(gesture.view.window)) return NO;
     Class progress = objc_lookUpClass("FQVShortVideoProgressView");
     BOOL control=NO, episode=NO;
     for (UIView *view=touch.view; view && view!=gesture.view; view=view.superview) {
@@ -974,7 +987,8 @@ static NSHashTable *HGAAllFixedChannelPagers;
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIPanGestureRecognizer *)gesture {
-    if (![self isFiltering] || ((UIScrollView *)self.pan.view).isDecelerating) return NO;
+    if (![self isFiltering] || ((UIScrollView *)self.pan.view).isDecelerating ||
+        HGAWindowInManualClean(self.pan.view.window)) return NO;
     CGPoint velocity=[gesture velocityInView:self.pan.view];
     CGPoint travel=[gesture translationInView:self.pan.view];
     CGFloat dx=fabs(velocity.x)>1.0 ? velocity.x : travel.x;

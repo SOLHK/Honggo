@@ -861,6 +861,13 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         [channelPaging gestureRecognizer:filterPan shouldBeRequiredToFailByGestureRecognizer:pageScroll.panGestureRecognizer] &&
         ![channelPaging gestureRecognizer:filterPan shouldBeRequiredToFailByGestureRecognizer:sample],
         @"filtering prioritizes the horizontal channel gesture over the native pager only");
+    FQVShortVideoVPlayerControlView *scrubCtrl=[[FQVShortVideoVPlayerControlView alloc] initWithFrame:pageScroll.bounds];
+    [pageScroll addSubview:scrubCtrl];
+    UIPanGestureRecognizer *scrubPan=scrubCtrl.progressPanGesture;
+    Check(![filterPan canPreventGestureRecognizer:scrubPan] &&
+        ![channelPaging gestureRecognizer:filterPan shouldBeRequiredToFailByGestureRecognizer:scrubPan],
+        @"filtered channel pager never prevents or requires failure of the player's _progressPanGesture");
+    [scrubCtrl removeFromSuperview];
     UIViewController *swipeOwner=[UIViewController new];
     swipeOwner.view.frame=pageScroll.bounds;
     [pageScroll addSubview:swipeOwner.view];
