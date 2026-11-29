@@ -46,11 +46,6 @@ static BOOL HGAWindowHasActionSheet(UIWindow *window) {
 @end
 @implementation HGAActionSheetPlate @end
 
-@protocol HGASheetPortal <NSObject>
-@property(nonatomic,weak) UIView *sourceView;
-@property(nonatomic) BOOL hidesSourceView, matchesPosition, matchesTransform, matchesAlpha;
-@end
-
 // A single material behind the sheet's native controls and content.
 @interface HGAActionSheetState : NSObject
 @property(nonatomic,weak) UIView *surface;
@@ -64,13 +59,11 @@ static BOOL HGAWindowHasActionSheet(UIWindow *window) {
 @property(nonatomic,strong) NSMapTable<UILabel *,HGAActionSheetPlate *> *labels;
 @property(nonatomic,weak) UIView *dimmer;
 @property(nonatomic,weak) UIView *episodePreview;
-@property(nonatomic,strong) UIView *videoBackdrop;
-@property(nonatomic,strong) UIView<HGASheetPortal> *videoPortal;
-@property(nonatomic,weak) UIView *videoSource;
 @property(nonatomic) CGFloat previewOffset;
 @property(nonatomic,strong) UIColor *dimmerPaint;
 @property(nonatomic,strong) UIColor *overlay;
 @property(nonatomic) CGFloat overlayOpacity;
+@property(nonatomic,copy) NSString *overlayKey;
 @property(nonatomic) BOOL nativeClear;
 @property(nonatomic) BOOL unclipped;
 @property(nonatomic) UIUserInterfaceStyle originalStyle;
@@ -82,6 +75,9 @@ static BOOL HGAWindowHasActionSheet(UIWindow *window) {
 @property(nonatomic) CACornerMask sourceCorners;
 @property(nonatomic) CACornerMask appliedCorners;
 @property(nonatomic) BOOL sourceClips;
+@property(nonatomic) BOOL borderOwned;
+@property(nonatomic) CGFloat sourceBorderWidth;
+@property(nonatomic,strong) UIColor *sourceBorderColor;
 @end
 @implementation HGAActionSheetState @end
 static char HGAActionSheetKey;
@@ -91,128 +87,6 @@ static UIView *HGASheetTransition(UIView *surface) {
     for(UIView *ancestor=surface.superview;ancestor;ancestor=ancestor.superview)
         if([ancestor isKindOfClass:type])return ancestor;
     return nil;
-}
-
-static void HGARemoveSheetVideo(HGAActionSheetState *state) {
-    state.videoPortal.sourceView=nil;
-    [state.videoBackdrop removeFromSuperview];
-    state.videoBackdrop=nil;state.videoPortal=nil;state.videoSource=nil;
-}
-
-static void HGASetSheetVideoSoftBlur(CALayer *layer,BOOL enabled) {
-    if(!layer)return;
-    if(!enabled) {
-        if(layer.filters.count)layer.filters=nil;
-        return;
-    }
-    if(layer.filters.count)return;
-    Class filterType=objc_lookUpClass("CAFilter");
-    SEL factory=sel_registerName("filterWithType:");
-    Method method=class_getClassMethod(filterType,factory);
-    if(!method || strcmp(method_getTypeEncoding(method),"@24@0:8@16"))return;
-    id gaussian=((id (*)(id,SEL,id))objc_msgSend)(filterType,factory,@"gaussianBlur");
-    if(!gaussian)return;
-    @try {
-        [gaussian setValue:@14 forKey:@"inputRadius"];
-        [gaussian setValue:@YES forKey:@"inputNormalizeEdges"];
-    } @catch (__unused NSException *ex) {}
-    layer.filters=@[gaussian];
-}
-
-static void HGAUpdateSheetVideo(HGAActionSheetState *state,HGAAppearanceMaterial *glass,CGFloat radius,CGFloat opacity,BOOL soften) {
-    UIView *surface=state.surface;
-    UIView *transition=HGASheetTransition(surface);
-    UIView *top=HGAViewGetter(transition,"topContentView",transition);
-    if(!top && transition) {
-        Class topCls=objc_lookUpClass("FQVTransitionPlayerTopContentView");
-        Class limitTopCls=objc_lookUpClass("FQVTransitionPlayerLimitScaleTopContentView");
-        for(UIView *sub in transition.subviews) {
-            if((topCls && [sub isKindOfClass:topCls]) || (limitTopCls && [sub isKindOfClass:limitTopCls])) {
-                top=sub;break;
-            }
-        }
-    }
-    UIView *container=HGAViewGetter(top,"playerContainerView",top);
-    if(!container && top) {
-        Class contCls=objc_lookUpClass("FQVTransitionPlayerContainerView");
-        Class limitContCls=objc_lookUpClass("FQVTransitionPlayerLimitScaleContainerView");
-        for(UIView *sub in top.subviews) {
-            if((contCls && [sub isKindOfClass:contCls]) || (limitContCls && [sub isKindOfClass:limitContCls])) {
-                container=sub;break;
-            }
-        }
-    }
-    // The child of this container is an invisible geometry placeholder. The
-    // transition moves the real renderer in its original player hierarchy.
-    UIView *real=HGReadObjectGetter(container,"realPlayerView");
-    UIView *source=nil;
-    if([real isKindOfClass:UIView.class] && real.window==surface.window && HGAVisible(real)) {
-        if([real isKindOfClass:objc_lookUpClass("TTMetalView")])source=real;
-        for(UIView *view in HGADescendants(real,32)) {
-            if([view isKindOfClass:objc_lookUpClass("TTPlayerView")] && HGAVisible(view)) {
-                source=view;
-                for(UIView *picture in view.subviews)
-                    if([picture isKindOfClass:objc_lookUpClass("TTMetalView")] && HGAVisible(picture)){source=picture;break;}
-                break;
-            }
-        }
-    }
-    if(!source || !glass) {HGARemoveSheetVideo(state);return;}
-    if(!state.videoBackdrop || state.videoSource!=source) {
-        HGARemoveSheetVideo(state);
-        Class portalType=objc_lookUpClass("_UIPortalView");
-        BOOL available=[portalType isSubclassOfClass:UIView.class];
-        for(NSString *name in @[@"setSourceView:",@"setHidesSourceView:",@"setMatchesPosition:",
-                                 @"setMatchesTransform:",@"setMatchesAlpha:"]) {
-            Method method=class_getInstanceMethod(portalType,NSSelectorFromString(name));
-            const char *encoding=[name isEqual:@"setSourceView:"] ? "v24@0:8@16" : "v20@0:8B16";
-            if(!method || strcmp(method_getTypeEncoding(method),encoding)){available=NO;break;}
-        }
-        UIView *picture=nil;
-        if(available) {
-            UIView<HGASheetPortal> *portal=[[portalType alloc] initWithFrame:source.bounds];
-            portal.hidesSourceView=NO;portal.matchesPosition=NO;portal.matchesTransform=NO;portal.matchesAlpha=NO;
-            portal.sourceView=source;state.videoPortal=portal;picture=portal;
-        }
-        if(!picture) {
-            // Use the mounted player's own artwork if UIKit lacks its live mirror.
-            UIView *player=source;
-            while(player && ![player isKindOfClass:objc_lookUpClass("FQVPlayer")])player=player.superview;
-            UIImageView *cover=(id)HGAViewGetter(player,"coverImageView",player);
-            if(![cover isKindOfClass:UIImageView.class] || !cover.image)return;
-            picture=[[UIImageView alloc] initWithImage:cover.image];
-        }
-        UIView *backdrop=[[UIView alloc] initWithFrame:surface.bounds];
-        backdrop.accessibilityIdentifier=@"honggo.appearance.sheet.video";
-        backdrop.accessibilityElementsHidden=YES;backdrop.userInteractionEnabled=NO;
-        backdrop.clipsToBounds=YES;backdrop.layer.cornerCurve=kCACornerCurveContinuous;
-        backdrop.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-        [backdrop addSubview:picture];[surface insertSubview:backdrop belowSubview:glass];
-        state.videoSource=source;state.videoBackdrop=backdrop;
-    }
-    UIView *backdrop=state.videoBackdrop;
-    UIView *picture=backdrop.subviews.firstObject;
-    if(!CGRectEqualToRect(backdrop.frame,surface.bounds))backdrop.frame=surface.bounds;
-    if(fabs(backdrop.layer.cornerRadius-radius)>0.01)backdrop.layer.cornerRadius=radius;
-    BOOL dark=surface.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
-    UIColor *matte=dark ? UIColor.blackColor : UIColor.whiteColor;
-    if(![backdrop.backgroundColor isEqual:matte])backdrop.backgroundColor=matte;
-    // Tint the sampled picture, keeping the glass effect itself untinted.
-    // Soften regular Liquid Glass portals so sharp unblurred video never bleeds
-    // directly behind white menu glyphs.
-    CGFloat alpha=1.0-MAX(soften ? 0.34 : 0.22,opacity);
-    if(fabs(picture.alpha-alpha)>0.001)picture.alpha=alpha;
-    HGASetSheetVideoSoftBlur(picture.layer,soften);
-    CGSize size=state.videoPortal ? source.bounds.size : [(UIImageView *)picture image].size;
-    if(size.width>0 && size.height>0) {
-        CGFloat scale=MAX(backdrop.bounds.size.width/size.width,backdrop.bounds.size.height/size.height);
-        CGRect bounds=(CGRect){CGPointZero,size};
-        CGPoint center=CGPointMake(CGRectGetMidX(backdrop.bounds),CGRectGetMidY(backdrop.bounds));
-        CGAffineTransform transform=CGAffineTransformMakeScale(scale,scale);
-        if(!CGRectEqualToRect(picture.bounds,bounds))picture.bounds=bounds;
-        if(!CGPointEqualToPoint(picture.center,center))picture.center=center;
-        if(!CGAffineTransformEqualToTransform(picture.transform,transform))picture.transform=transform;
-    }
 }
 
 static void HGARestoreSheetDimmer(HGAActionSheetState *state) {
@@ -252,7 +126,6 @@ static void HGAAlignEpisodePreview(HGAActionSheetState *state,UIView *top) {
 static void HGARestoreSheetPresentation(UIView *root) {
     HGAActionSheetState *state=objc_getAssociatedObject(root,&HGAActionSheetKey);
     HGARestoreSheetDimmer(state);
-    HGARemoveSheetVideo(state);
     HGAAlignEpisodePreview(state,nil);
 }
 
@@ -323,9 +196,21 @@ static void HGARestoreSheetLabel(HGAActionSheetState *state,UILabel *label) {
 }
 
 static BOOL HGASheetUsesConvertedInk(HGAActionSheetState *state) {
-    return state && (state.nativeClear || state.videoBackdrop ||
+    return state && (state.nativeClear ||
         state.surface.overrideUserInterfaceStyle==UIUserInterfaceStyleDark ||
         state.surface.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark);
+}
+
+static CGFloat HGASheetDirectAlpha(UIView *view) {
+    if(!view || view.hidden || view.alpha<0.01)return 0;
+    CGColorRef paint=view.layer.backgroundColor;
+    CGFloat a=paint ? CGColorGetAlpha(paint) : 0;
+    if(a<=0.82 && view.backgroundColor) {
+        CGFloat pr=0,pg=0,pb=0,pa=0;
+        if([[view.backgroundColor resolvedColorWithTraitCollection:view.traitCollection] getRed:&pr green:&pg blue:&pb alpha:&pa])
+            a=pa;
+    }
+    return a*view.alpha;
 }
 
 static void HGAApplySheetLabel(HGAActionSheetState *state,UILabel *label) {
@@ -344,16 +229,16 @@ static void HGAApplySheetLabel(HGAActionSheetState *state,UILabel *label) {
     BOOL dark=(settingsRow || state.surface.overrideUserInterfaceStyle==UIUserInterfaceStyleDark ?
         state.surface : label).traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
     if(state.surface.overrideUserInterfaceStyle==UIUserInterfaceStyleDark)dark=YES;
-    // Keep the text polarity supplied by the host for opaque selection chips.
+    // Keep the text polarity supplied by the host for opaque selection chips
+    // (including sibling background plates inside compact option cells).
     for(UIView *parent=label.superview;parent && parent!=state.surface;parent=parent.superview) {
-        CGColorRef paint=parent.layer.backgroundColor;
-        CGFloat parentAlpha=paint ? CGColorGetAlpha(paint) : 0;
-        if(parentAlpha<=0.82 && parent.backgroundColor) {
-            CGFloat pr=0,pg=0,pb=0,pa=0;
-            if([[parent.backgroundColor resolvedColorWithTraitCollection:parent.traitCollection] getRed:&pr green:&pg blue:&pb alpha:&pa])
-                parentAlpha=pa;
+        if(HGASheetDirectAlpha(parent)>0.82){HGARestoreSheetLabel(state,label);return;}
+        if(CGRectGetWidth(parent.bounds)<=96 && CGRectGetHeight(parent.bounds)<=48) {
+            for(UIView *sib in parent.subviews) {
+                if(sib==label || [sib isKindOfClass:UILabel.class] || [sib isKindOfClass:UIImageView.class])continue;
+                if(HGASheetDirectAlpha(sib)>0.82){HGARestoreSheetLabel(state,label);return;}
+            }
         }
-        if(parentAlpha>0.82){HGARestoreSheetLabel(state,label);return;}
     }
     if(text.length) {
         __block NSMutableAttributedString *rewritten=nil;
@@ -549,8 +434,13 @@ static void HGAApplyShareInk(HGAActionSheetState *state,UIView *cell) {
 }
 
 static void HGARestoreSheetRounding(HGAActionSheetState *state) {
-    if(!state.rounding)return;
     UIView *surface=state.surface;
+    if(state.borderOwned) {
+        surface.layer.borderWidth=state.sourceBorderWidth;
+        surface.layer.borderColor=state.sourceBorderColor.CGColor;
+        state.borderOwned=NO;state.sourceBorderColor=nil;
+    }
+    if(!state.rounding)return;
     if(fabs(surface.layer.cornerRadius-state.appliedRadius)<0.01)surface.layer.cornerRadius=state.sourceRadius;
     if([surface.layer.cornerCurve isEqual:kCACornerCurveContinuous])surface.layer.cornerCurve=state.sourceCurve;
     if(surface.layer.maskedCorners==state.appliedCorners)surface.layer.maskedCorners=state.sourceCorners;
@@ -641,7 +531,6 @@ static void HGARestoreActionSheet(UIView *root) {
     if(!state)return;
     UIView *surface=state.surface;
     [state.dockMount removeFromSuperview];
-    HGARemoveSheetVideo(state);
     HGAAlignEpisodePreview(state,nil);
     HGARemoveGlass(surface);
     HGARestoreSheetOptics(state);
@@ -693,7 +582,8 @@ static NSArray<NSString *> *HGAActionPanelSurfaces(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{classes=[@[@"SSShortVideoMorePanelShareHeaderView",@"SSVideoSharePanelView",@"SSVideoSharePanelControlView",
         @"FQVShortVideoSettingsOptionView",@"FQVShortVideoSettingsSwitchOptionView",
-        @"FQVShortVideoSettingsSwitchOptionCell",@"FQVShortVideoSettingsBottomItemsView"]
+        @"FQVShortVideoSettingsSwitchOptionCell",@"FQVShortVideoSettingsOptionCell",
+        @"FQVShortVideoSettingsSwitchOptionContainerView",@"FQVShortVideoSettingsBottomItemsView"]
         arrayByAddingObjectsFromArray:HGAShareCells()];});
     return classes;
 }
@@ -940,11 +830,17 @@ static HGAAppearanceMaterial *HGAConfigureComposerMaterial(HGAAppearanceMaterial
     BOOL dark=(appearance==UIUserInterfaceStyleDark);
     glass.overlayColor=(UIAccessibilityIsReduceTransparencyEnabled() || [style isEqual:@"solid"]) ?
         UIColor.secondarySystemBackgroundColor :
-        (liquid ? UIColor.clearColor : [UIColor colorWithWhite:(dark ? 0.12 : 0.96) alpha:(dark ? 0.28 : 0.32)]);
+        (liquid ? UIColor.clearColor : [UIColor colorWithWhite:(dark ? 0.12 : 0.98) alpha:(dark ? 0.24 : 0.26)]);
     if(!CGRectEqualToRect(glass.frame,frame))glass.frame=frame;
     CGFloat corner=MIN(radius,MIN(frame.size.width,frame.size.height)*0.5);
     glass.materialCornerRadius=corner;
     if(fabs(glass.layer.cornerRadius-corner)>0.001)glass.layer.cornerRadius=corner;
+    if(!UIAccessibilityIsReduceTransparencyEnabled()) {
+        glass.layer.shadowColor=UIColor.blackColor.CGColor;
+        glass.layer.shadowOpacity=liquid ? 0.0f : (dark ? 0.28f : 0.11f);
+        glass.layer.shadowRadius=9.0;
+        glass.layer.shadowOffset=CGSizeMake(0,3.5);
+    }
     glass.materialSignature=nil;
     [glass requestMaterialRefresh];
     if(glass.window && !CGRectIsEmpty(glass.bounds))[glass layoutIfNeeded];
@@ -953,17 +849,26 @@ static HGAAppearanceMaterial *HGAConfigureComposerMaterial(HGAAppearanceMaterial
 
 static void HGAUpdateCommentBottomBar(UIView *toolbar) {
     BOOL enabled=toolbar.window && !CGRectIsEmpty(toolbar.bounds) &&
-        HGAppearanceEnabled() && HGAppearanceFlag(@"panels.commentFloatingBar");
+        HGAppearanceEnabled() && HGAppearanceFlag(@"panels.comment") &&
+        HGAppearanceFlag(@"panels.commentFloatingBar");
     UIView *innerBox=nil;
     CGFloat barW=CGRectGetWidth(toolbar.bounds),barH=CGRectGetHeight(toolbar.bounds);
     if(enabled && barW>=180 && barH>=44) {
-        for(UIView *sub in toolbar.subviews) {
-            if(HGAOwnView(sub) || sub.hidden || [sub isKindOfClass:UIControl.class] ||
-               [sub isKindOfClass:UIVisualEffectView.class])continue;
-            CGRect r=sub.frame;
-            if(CGRectGetHeight(r)>=26 && CGRectGetHeight(r)<=48 &&
-               CGRectGetWidth(r)>=barW*0.42 && CGRectGetWidth(r)<=barW-20 && sub.subviews.count>0) {
-                innerBox=sub;
+        // 7.4.7+ can wrap the tappable input pill in a UIControl, widen it across
+        // the toolbar (up to barW - 8), or nest it inside a full-width container /
+        // UIVisualEffectView.contentView. Exclude bare UITextField direct fixtures.
+        for(UIView *cand in HGADescendants(toolbar,24)) {
+            if(cand==toolbar || HGAOwnView(cand) || cand.hidden || cand.alpha<0.01 ||
+               [cand isKindOfClass:UIVisualEffectView.class] ||
+               [cand isKindOfClass:UITextField.class] ||
+               [cand isKindOfClass:UITextView.class] ||
+               [cand isKindOfClass:UILabel.class] ||
+               [cand isKindOfClass:UIImageView.class] ||
+               cand.subviews.count==0)continue;
+            CGRect r=[cand convertRect:cand.bounds toView:toolbar];
+            if(CGRectGetHeight(r)>=26 && CGRectGetHeight(r)<=50 &&
+               CGRectGetWidth(r)>=barW*0.42 && CGRectGetWidth(r)<=barW-6) {
+                innerBox=cand;
                 break;
             }
         }
@@ -978,8 +883,31 @@ static void HGAUpdateCommentBottomBar(UIView *toolbar) {
         objc_setAssociatedObject(toolbar,&HGACommentComposerKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     HGAComposerClearBackground(state,toolbar,UIColor.clearColor);
+    HGAComposerClearLayerPaint(state,toolbar.layer);
+    for(UIView *wrap=innerBox.superview;wrap && wrap!=toolbar;wrap=wrap.superview) {
+        if([wrap isKindOfClass:UIVisualEffectView.class]) {
+            UIVisualEffectView *ev=(UIVisualEffectView *)wrap;
+            if(ev.effect) {
+                if(![state.effects objectForKey:ev])[state.effects setObject:ev.effect forKey:ev];
+                ev.effect=nil;
+            }
+            HGAComposerClearBackground(state,ev,UIColor.clearColor);
+            HGAComposerClearBackground(state,ev.contentView,UIColor.clearColor);
+        } else {
+            HGAComposerClearBackground(state,wrap,UIColor.clearColor);
+            HGAComposerClearLayerPaint(state,wrap.layer);
+        }
+    }
     HGAComposerClearBackground(state,innerBox,UIColor.clearColor);
     HGAComposerClearLayerPaint(state,innerBox.layer);
+    for(UIView *sub in innerBox.subviews) {
+        if(sub.class==UIView.class && !sub.hidden &&
+           CGRectGetWidth(sub.bounds)>=CGRectGetWidth(innerBox.bounds)*0.85 &&
+           CGRectGetHeight(sub.bounds)>=CGRectGetHeight(innerBox.bounds)*0.75) {
+            HGAComposerClearBackground(state,sub,UIColor.clearColor);
+            HGAComposerClearLayerPaint(state,sub.layer);
+        }
+    }
 
     NSMutableArray<UIView *> *icons=[NSMutableArray array];
     NSMutableSet<UIView *> *currentShifted=[NSMutableSet set];
@@ -996,12 +924,12 @@ static void HGAUpdateCommentBottomBar(UIView *toolbar) {
             }
             HGAComposerClearBackground(state,ev,UIColor.clearColor);
             HGAComposerClearBackground(state,ev.contentView,UIColor.clearColor);
-            insertIdx=idx+1;
-        } else if(sub.class==UIView.class && sub.subviews.count==0 && CGRectGetWidth(r)>=barW*0.85) {
-            if(CGRectGetHeight(r)<=1.5) {
+            if(![innerBox isDescendantOfView:sub])insertIdx=idx+1;
+        } else if(sub.class==UIView.class && CGRectGetWidth(r)>=barW*0.85) {
+            if(sub.subviews.count==0 && CGRectGetHeight(r)<=1.5) {
                 if(![state.hiddenViews objectForKey:sub])[state.hiddenViews setObject:@(sub.hidden) forKey:sub];
                 if(!sub.hidden)sub.hidden=YES;
-            } else {
+            } else if(![innerBox isDescendantOfView:sub] && sub!=innerBox) {
                 HGAComposerClearBackground(state,sub,UIColor.clearColor);
                 HGAComposerClearLayerPaint(state,sub.layer);
                 insertIdx=idx+1;
@@ -1020,6 +948,9 @@ static void HGAUpdateCommentBottomBar(UIView *toolbar) {
             if(btn.imageView)[icons addObject:btn.imageView];
         }
     }
+    for(UIView *desc in HGADescendants(innerBox,16)) {
+        if([desc isKindOfClass:UIImageView.class] && CGRectGetWidth(desc.bounds)<=32)[icons addObject:desc];
+    }
     for(UIView *oldBtn in state.shiftedViews.allObjects) {
         if(![currentShifted containsObject:oldBtn]) {
             HGARestoreGeometry(oldBtn);
@@ -1028,8 +959,9 @@ static void HGAUpdateCommentBottomBar(UIView *toolbar) {
     }
 
     UIUserInterfaceStyle appearance=HGACommentComposerAppearance(toolbar);
+    CGRect innerInBar=[innerBox convertRect:innerBox.bounds toView:toolbar];
     CGFloat capsuleH=44.0;
-    CGFloat capsuleY=MAX(4.0,CGRectGetMidY(innerBox.frame)-capsuleH*0.5);
+    CGFloat capsuleY=MAX(4.0,CGRectGetMidY(innerInBar)-capsuleH*0.5);
     CGRect capsuleFrame=CGRectMake(12.0,capsuleY,barW-24.0,capsuleH);
     state.primaryGlass=HGAConfigureComposerMaterial(state.primaryGlass,@"honggo.appearance.comment.bar",
         capsuleFrame,capsuleH*0.5,appearance,YES,innerBox);
@@ -1041,13 +973,14 @@ static void HGAUpdateCommentBottomBar(UIView *toolbar) {
 
 static void HGAUpdateCommentDetachedEditor(UIView *editor) {
     BOOL enabled=editor.window && !CGRectIsEmpty(editor.bounds) &&
-        HGAppearanceEnabled() && HGAppearanceFlag(@"panels.commentDetachedInput");
+        HGAppearanceEnabled() && HGAppearanceFlag(@"panels.comment") &&
+        HGAppearanceFlag(@"panels.commentDetachedInput");
     CGFloat edW=CGRectGetWidth(editor.bounds),edH=CGRectGetHeight(editor.bounds);
     UIView *scrim=nil,*sliding=nil,*inputCard=nil,*emoticonBoard=nil;
     UITextView *anchorText=nil;
-    if(enabled && edW>=240 && edH>=240) {
+    if(enabled && edW>=240 && edH>=44) {
         // Anchor on the live UITextView when present so 7.4.7+ layout changes
-        // (direct inputCard without sliding wrapper, shorter single-line card,
+        // (direct inputCard without sliding wrapper, compact docked bar <240pt,
         // or keyboard-offset origin.y > 12) still detach cleanly.
         for(UIView *desc in HGADescendants(editor,96)) {
             if([desc isKindOfClass:UITextView.class] && !desc.hidden && desc.alpha>0.01) {
@@ -1058,31 +991,35 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
         if(anchorText) {
             for(UIView *node=anchorText.superview;node && node!=editor;node=node.superview) {
                 CGRect nr=node.bounds;
-                if(CGRectGetWidth(nr)>=edW*0.85 && CGRectGetHeight(nr)>=44 && CGRectGetHeight(nr)<=380) {
+                if(CGRectGetWidth(nr)>=edW*0.85 && CGRectGetHeight(nr)>=40 && CGRectGetHeight(nr)<=380) {
                     inputCard=node;
                 }
             }
+            if(!inputCard && edH<=380)inputCard=editor;
             if(inputCard) {
-                sliding=(inputCard.superview && inputCard.superview!=editor) ? inputCard.superview : editor;
-                for(UIView *sub in sliding.subviews) {
-                    if(sub==inputCard || HGAOwnView(sub))continue;
-                    CGRect r=sub.frame;
-                    if(CGRectGetMinY(r)>=CGRectGetMaxY(inputCard.frame)-8 && CGRectGetHeight(r)>=140) {
-                        emoticonBoard=sub;
-                        break;
+                sliding=(inputCard!=editor && inputCard.superview && inputCard.superview!=editor) ?
+                    inputCard.superview : editor;
+                if(inputCard!=editor) {
+                    for(UIView *sub in sliding.subviews) {
+                        if(sub==inputCard || HGAOwnView(sub))continue;
+                        CGRect r=sub.frame;
+                        if(CGRectGetMinY(r)>=CGRectGetMaxY(inputCard.frame)-8 && CGRectGetHeight(r)>=140) {
+                            emoticonBoard=sub;
+                            break;
+                        }
                     }
-                }
-                for(UIView *sub in editor.subviews) {
-                    if(sub==sliding || sub==inputCard || HGAOwnView(sub))continue;
-                    if(![inputCard isDescendantOfView:sub] &&
-                       CGRectGetHeight(sub.frame)>=edH*0.85 && CGRectGetWidth(sub.frame)>=edW*0.85) {
-                        scrim=sub;
-                        break;
+                    for(UIView *sub in editor.subviews) {
+                        if(sub==sliding || sub==inputCard || HGAOwnView(sub))continue;
+                        if(![inputCard isDescendantOfView:sub] &&
+                           CGRectGetHeight(sub.frame)>=edH*0.85 && CGRectGetWidth(sub.frame)>=edW*0.85) {
+                            scrim=sub;
+                            break;
+                        }
                     }
                 }
             }
         }
-        if(!inputCard) {
+        if(!inputCard && edH>=240) {
             for(UIView *sub in editor.subviews) {
                 if(HGAOwnView(sub))continue;
                 if(sub.subviews.count==0 && CGRectGetHeight(sub.frame)>=edH*0.88 && CGRectGetWidth(sub.frame)>=edW*0.88)
@@ -1254,31 +1191,68 @@ static void HGAUpdateCommentSurface(UIView *surfaceView) {
         return;
     }
 }
+static BOOL HGASheetReadBoolIvar(id object,Class stopBefore,const char *name,BOOL *outValue) {
+    if(!object)return NO;
+    for(Class cls=object_getClass(object);cls && cls!=stopBefore && cls!=UIView.class;cls=class_getSuperclass(cls)) {
+        Ivar ivar=class_getInstanceVariable(cls,name);
+        const char *type=ivar ? ivar_getTypeEncoding(ivar) : NULL;
+        if(!type)continue;
+        ptrdiff_t offset=ivar_getOffset(ivar);
+        const uint8_t *raw=(const uint8_t *)(__bridge const void *)object;
+        if(type[0]=='B') {
+            *outValue=(*(const bool *)(raw+offset)) ? YES : NO;
+            return YES;
+        }
+        if(type[0]=='c') {
+            *outValue=(*(const signed char *)(raw+offset)!=0) ? YES : NO;
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static BOOL HGASheetLayerHasBrightNeutralFill(HGAActionSheetState *state,CALayer *layer,UITraitCollection *traits) {
+    if(!layer)return NO;
+    HGAActionSheetPlate *plate=[state.plates objectForKey:layer];
+    CGColorRef cg=layer.backgroundColor;
+    if(plate && cg && CGColorEqualToColor(cg,plate.applied.CGColor))return YES;
+    if(!cg || CGColorGetAlpha(cg)<=0.55)return NO;
+    CGFloat w=0,a=0;
+    return HGASheetNeutralColor([UIColor colorWithCGColor:cg],traits,&w,&a) && a>0.55 && w>0.72;
+}
+
+static BOOL HGASheetViewHasBrightNeutralFill(HGAActionSheetState *state,UIView *view) {
+    if(!view || view.hidden || view.alpha<0.05)return NO;
+    if(HGASheetLayerHasBrightNeutralFill(state,view.layer,view.traitCollection))return YES;
+    CGFloat w=0,a=0;
+    return view.backgroundColor &&
+        HGASheetNeutralColor(view.backgroundColor,view.traitCollection,&w,&a) && a>0.55 && w>0.72;
+}
+
 static BOOL HGAApplySettingsPanelPart(HGAActionSheetState *state, UIView *view) {
     if([view isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsOptionView")]) {
+        BOOL isCell=[view isKindOfClass:UICollectionViewCell.class];
         BOOL selected=NO;
-        BOOL hasSelected=HGABoolGetter(view,@"isSelected",&selected) ||
-            HGABoolGetter(view,@"optionSelected",&selected) ||
-            HGABoolGetter(view,@"selected",&selected);
-        if(!hasSelected) {
-            for(UIView *child in view.subviews) {
-                if([child isKindOfClass:UILabel.class] || [child isKindOfClass:UIImageView.class] || HGAOwnView(child))continue;
-                CGFloat w=0,a=0;
-                if(HGASheetNeutralColor(child.backgroundColor,child.traitCollection,&w,&a) && a>0.80){selected=YES;hasSelected=YES;break;}
-            }
+        BOOL hasSelected=NO;
+        if(isCell) {
+            // On 7.4.7.32 FQVShortVideoSettingsOptionView subclasses UICollectionViewCell;
+            // UICollectionView resets super.isSelected to NO right after cellForItemAtIndexPath:
+            // calls setIsSelected:YES. Read the subclass ivar first and also inspect real fills.
+            hasSelected=HGASheetReadBoolIvar(view,UICollectionViewCell.class,"_isSelected",&selected) ||
+                HGASheetReadBoolIvar(view,UICollectionViewCell.class,"_optionSelected",&selected) ||
+                HGABoolGetter(view,@"optionSelected",&selected);
+        } else {
+            hasSelected=HGABoolGetter(view,@"isSelected",&selected) ||
+                HGABoolGetter(view,@"optionSelected",&selected) ||
+                HGABoolGetter(view,@"selected",&selected);
         }
-        if(hasSelected) {
+        Ivar field=class_getInstanceVariable(view.class,"_shadowLayer");
+        const char *type=field ? ivar_getTypeEncoding(field) : NULL;
+        CALayer *shadow=type && !strcmp(type,"@\"CALayer\"") ? object_getIvar(view,field) : nil;
+        CGFloat vw=CGRectGetWidth(view.bounds),vh=CGRectGetHeight(view.bounds);
+        if(!isCell && hasSelected) {
             HGAApplySheetPlate(state,view,selected);
-            // The quality chip also mounts a white shadow plate underneath
-            // its title. Do not invoke shadowLayer, which creates it lazily.
-            Ivar field=class_getInstanceVariable(view.class,"_shadowLayer");
-            const char *type=field ? ivar_getTypeEncoding(field) : NULL;
-            CALayer *shadow=type && !strcmp(type,"@\"CALayer\"") ? object_getIvar(view,field) : nil;
             if(shadow.superlayer)HGAApplySheetLayer(state,view,shadow,selected);
-            // 7.4.7+ paints the selected solid-white pill on an inner wrapper UIView
-            // spanning the option bounds around the UILabel. Convert that wrapper too
-            // so white selected labels never sit on a solid white block.
-            CGFloat vw=CGRectGetWidth(view.bounds),vh=CGRectGetHeight(view.bounds);
             for(UIView *child in view.subviews) {
                 if([child isKindOfClass:UILabel.class] || [child isKindOfClass:UIImageView.class] || HGAOwnView(child))continue;
                 if(CGRectGetWidth(child.bounds)<vw-8.0 || CGRectGetHeight(child.bounds)<vh-8.0)continue;
@@ -1289,14 +1263,59 @@ static BOOL HGAApplySettingsPanelPart(HGAActionSheetState *state, UIView *view) 
                         HGAApplySheetLayer(state,child,sublayer,selected);
                 }
             }
+            return YES;
+        }
+        BOOL anyBright=(hasSelected && selected) || HGASheetViewHasBrightNeutralFill(state,view) ||
+            (shadow.superlayer && HGASheetLayerHasBrightNeutralFill(state,shadow,view.traitCollection));
+        if(!anyBright) {
+            for(UIView *desc in HGADescendants(view,12)) {
+                if(desc==view || [desc isKindOfClass:UILabel.class] || [desc isKindOfClass:UIImageView.class] || HGAOwnView(desc))continue;
+                if(HGASheetViewHasBrightNeutralFill(state,desc)){anyBright=YES;break;}
+            }
+        }
+        HGAApplySheetPlate(state,view,anyBright && HGASheetViewHasBrightNeutralFill(state,view));
+        if(shadow.superlayer)
+            HGAApplySheetLayer(state,view,shadow,anyBright && HGASheetLayerHasBrightNeutralFill(state,shadow,view.traitCollection));
+        for(UIView *desc in HGADescendants(view,12)) {
+            if(desc==view || [desc isKindOfClass:UILabel.class] || [desc isKindOfClass:UIImageView.class] || HGAOwnView(desc))continue;
+            if(CGRectGetWidth(desc.bounds)<vw*0.55 || CGRectGetHeight(desc.bounds)<vh*0.55)continue;
+            BOOL activePlate=anyBright && (selected || HGASheetViewHasBrightNeutralFill(state,desc));
+            HGAApplySheetPlate(state,desc,activePlate);
+            for(CALayer *sublayer in desc.layer.sublayers) {
+                if([sublayer.delegate isKindOfClass:UIView.class])continue;
+                BOOL activeSub=anyBright && (selected || HGASheetLayerHasBrightNeutralFill(state,sublayer,desc.traitCollection));
+                if(activeSub || [state.plates objectForKey:sublayer])
+                    HGAApplySheetLayer(state,desc,sublayer,activeSub);
+            }
         }
         return YES;
     }
     if([view isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsSwitchOptionView")]) {
         BOOL selected=NO;
-        if(HGABoolGetter(view,@"optionSelected",&selected) && selected) {
-            UIView *plate=HGAViewGetter(view,"selectionBackgroundView",view);
-            if(!plate.hidden)HGAApplySheetPlate(state,plate,YES);
+        BOOL hasOpt=HGABoolGetter(view,@"optionSelected",&selected) ||
+            HGASheetReadBoolIvar(view,UICollectionViewCell.class,"_optionSelected",&selected);
+        UIView *plate=HGAViewGetter(view,"selectionBackgroundView",view);
+        if(plate) {
+            BOOL active=(hasOpt && selected) || (!hasOpt && HGASheetViewHasBrightNeutralFill(state,plate));
+            HGAApplySheetPlate(state,plate,active && !plate.hidden);
+        }
+        for(UIView *desc in HGADescendants(view,10)) {
+            if(desc==view || desc==plate || [desc isKindOfClass:UILabel.class] || [desc isKindOfClass:UIImageView.class] || HGAOwnView(desc))continue;
+            if(HGASheetViewHasBrightNeutralFill(state,desc))HGAApplySheetPlate(state,desc,YES);
+            else if([state.plates objectForKey:desc.layer])HGAApplySheetPlate(state,desc,NO);
+        }
+        return YES;
+    }
+    if([view isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsSwitchOptionContainerView")]) {
+        for(UIView *sub in view.subviews) {
+            if([sub isKindOfClass:UIScrollView.class] || [sub isKindOfClass:UILabel.class] ||
+               [sub isKindOfClass:UIImageView.class] || [sub isKindOfClass:UIControl.class] || HGAOwnView(sub))continue;
+            if(CGRectGetWidth(sub.bounds)<=100 && CGRectGetHeight(sub.bounds)<=42 &&
+               HGASheetViewHasBrightNeutralFill(state,sub)) {
+                HGAApplySheetPlate(state,sub,YES);
+            } else if([state.plates objectForKey:sub.layer]) {
+                HGAApplySheetPlate(state,sub,NO);
+            }
         }
         return YES;
     }
@@ -1313,14 +1332,33 @@ static BOOL HGAApplySettingsPanelPart(HGAActionSheetState *state, UIView *view) 
             HGAClearSheetCover(state,cell.contentView);
             HGAClearSheetCover(state,cell.backgroundView);
         }
-        if([view isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsSwitchOptionCell")]) {
-            // Its getter lazily creates the native drag view. Paint only the
-            // slider the host has already mounted.
-            Ivar field=class_getInstanceVariable(view.class,"_dragView");
-            const char *type=field ? ivar_getTypeEncoding(field) : NULL;
-            UIView *slider=type && !strcmp(type,"@\"UIView\"") ? object_getIvar(view,field) : nil;
-            if([slider isKindOfClass:UIView.class] && [slider isDescendantOfView:view] && !slider.hidden)
-                HGAApplySheetPlate(state,slider,YES);
+        if([view isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsSwitchOptionCell")] ||
+           [view isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsOptionCell")]) {
+            // Inspect mounted _dragView across the option-cell hierarchy without invoking lazy getters.
+            for(Class cls=object_getClass(view);cls && cls!=UITableViewCell.class;cls=class_getSuperclass(cls)) {
+                Ivar field=class_getInstanceVariable(cls,"_dragView");
+                const char *type=field ? ivar_getTypeEncoding(field) : NULL;
+                UIView *slider=type && !strcmp(type,"@\"UIView\"") ? object_getIvar(view,field) : nil;
+                if([slider isKindOfClass:UIView.class] && [slider isDescendantOfView:view] && !slider.hidden) {
+                    HGAApplySheetPlate(state,slider,YES);
+                    break;
+                }
+            }
+            for(Class cls=object_getClass(view);cls && cls!=UITableViewCell.class;cls=class_getSuperclass(cls)) {
+                Ivar cField=class_getInstanceVariable(cls,"_containerView");
+                const char *cType=cField ? ivar_getTypeEncoding(cField) : NULL;
+                UIView *cont=cType && cType[0]=='@' ? object_getIvar(view,cField) : nil;
+                if([cont isKindOfClass:UIView.class] && [cont isDescendantOfView:view]) {
+                    for(UIView *sub in cont.subviews) {
+                        if([sub isKindOfClass:UIScrollView.class] || [sub isKindOfClass:UILabel.class] ||
+                           [sub isKindOfClass:UIImageView.class] || [sub isKindOfClass:UIControl.class] || HGAOwnView(sub))continue;
+                        if(CGRectGetWidth(sub.bounds)<=100 && CGRectGetHeight(sub.bounds)<=42 &&
+                           HGASheetViewHasBrightNeutralFill(state,sub))
+                            HGAApplySheetPlate(state,sub,YES);
+                    }
+                    break;
+                }
+            }
         }
         return YES;
     }
@@ -1388,9 +1426,9 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
     HGAInstallGlass(surface,renderStyle,clear?0:radius,opacity);
     HGAAppearanceMaterial *glass=HGAState(surface,NO).glass;
     UIView *sheetTransition=HGASheetTransition(surface);
-    if(comment && sheetTransition) {
+    if((share || comment || episodes) && sheetTransition) {
         // Clear opaque modal navigation wrappers (e.g. FQVModalNavigationController)
-        // between the comment view and FQVTransitionView so backdrop glass stays live.
+        // between the bounded sheet and FQVTransitionView so real underlying views show through.
         for(UIView *anc=surface.superview;anc && anc!=sheetTransition;anc=anc.superview) {
             UIColor *src=anc.backgroundColor;
             CGFloat r=0,g=0,b=0,a=0;
@@ -1402,12 +1440,6 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
             }
         }
     }
-    BOOL commentMovesVideoBackdrop=comment && !reduceTransparency && sheetTransition &&
-        HGAViewGetter(sheetTransition,"topContentView",sheetTransition)!=nil;
-    BOOL softenVideo=clear && ![renderStyle isEqual:@"clear"];
-    if((share && !reduceTransparency) || commentMovesVideoBackdrop)
-        HGAUpdateSheetVideo(state,glass,radius,opacity,softenVideo);
-    else if(state.videoBackdrop)HGARemoveSheetVideo(state);
     BOOL convertsInk=HGASheetUsesConvertedInk(state);
     if(!convertsInk) {
         for(UILabel *label in state.labels.keyEnumerator.allObjects)HGARestoreSheetLabel(state,label);
@@ -1416,16 +1448,33 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
             HGARestoreShareInk(entry);[state.shareCells removeObject:entry];
         }
     }
-    if(!state.overlay || state.overlayOpacity!=opacity) {
+    BOOL frostedTranslucent=!reduceTransparency && HGNativeGlassConfigured() &&
+        ([renderStyle isEqual:@"blur"] || [renderStyle isEqual:@"gaussian"]);
+    NSString *nextOverlayKey=[NSString stringWithFormat:@"%d/%d/%.3f",comment||episodes,frostedTranslucent,opacity];
+    if(!state.overlay || state.overlayOpacity!=opacity || ![state.overlayKey isEqualToString:nextOverlayKey]) {
         state.overlayOpacity=opacity;
-        state.overlay=(comment || episodes) ? [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
-            return [UIColor colorWithWhite:(traits.userInterfaceStyle==UIUserInterfaceStyleDark ? 0.08 : 1.0) alpha:opacity];
-        }] : HGAActionSheetColor(opacity);
+        state.overlayKey=nextOverlayKey;
+        if(frostedTranslucent) {
+            state.overlay=[UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+                BOOL dark=(traits.userInterfaceStyle==UIUserInterfaceStyleDark);
+                CGFloat frostedAlpha=dark ? MIN(0.32,0.14+opacity*0.22) : MIN(0.36,0.16+opacity*0.24);
+                return [UIColor colorWithWhite:(dark ? 0.10 : 0.96) alpha:frostedAlpha];
+            }];
+        } else {
+            state.overlay=(comment || episodes) ? [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+                return [UIColor colorWithWhite:(traits.userInterfaceStyle==UIUserInterfaceStyleDark ? 0.08 : 1.0) alpha:opacity];
+            }] : HGAActionSheetColor(opacity);
+        }
     }
-    glass.overlayColor=clear || (share && state.videoBackdrop) ? UIColor.clearColor : state.overlay;
+    glass.overlayColor=clear ? UIColor.clearColor : state.overlay;
     glass.clipsToBounds=!clear;
     [glass requestMaterialRefresh];
     if(clear) {
+        if(state.borderOwned) {
+            surface.layer.borderWidth=state.sourceBorderWidth;
+            surface.layer.borderColor=state.sourceBorderColor.CGColor;
+            state.borderOwned=NO;state.sourceBorderColor=nil;
+        }
         glass.opaque=NO;
         HGAApplySheetOptics(state);
         if(@available(iOS 26.0,*)) {
@@ -1444,6 +1493,21 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
         if(![surface.layer.cornerCurve isEqual:kCACornerCurveContinuous])surface.layer.cornerCurve=kCACornerCurveContinuous;
         if(surface.layer.maskedCorners!=corners)surface.layer.maskedCorners=corners;
         if(!surface.clipsToBounds)surface.clipsToBounds=YES;
+        if(frostedTranslucent) {
+            if(!state.borderOwned) {
+                state.sourceBorderWidth=surface.layer.borderWidth;
+                state.sourceBorderColor=surface.layer.borderColor ? [UIColor colorWithCGColor:surface.layer.borderColor] : nil;
+                state.borderOwned=YES;
+            }
+            BOOL darkSheet=surface.overrideUserInterfaceStyle==UIUserInterfaceStyleDark ||
+                surface.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
+            surface.layer.borderWidth=0.5;
+            surface.layer.borderColor=[UIColor colorWithWhite:(darkSheet ? 1.0 : 0.0) alpha:(darkSheet ? 0.16 : 0.10)].CGColor;
+        } else if(state.borderOwned) {
+            surface.layer.borderWidth=state.sourceBorderWidth;
+            surface.layer.borderColor=state.sourceBorderColor.CGColor;
+            state.borderOwned=NO;state.sourceBorderColor=nil;
+        }
     }
     for(UIView *cover in state.covers.keyEnumerator.allObjects) {
         if(![cover isDescendantOfView:surface]) {
@@ -1529,7 +1593,10 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
             [view isKindOfClass:objc_lookUpClass("FQRJXCategoryListContainerView")] ||
             [view isKindOfClass:objc_lookUpClass("SSShortVideoEpisodesViewHeaderView")] ||
             [view isKindOfClass:objc_lookUpClass("SSShortVideoEpisodePanelCollectView")]);
-        BOOL backing=episodeBacking || view.class==UIView.class || view.class==UITableView.class ||
+        BOOL commentContainer=comment && ([view isKindOfClass:UIScrollView.class] ||
+            [NSStringFromClass(view.class) containsString:@"CategoryListContainerView"] ||
+            [NSStringFromClass(view.class) containsString:@"CommentPanel"]);
+        BOOL backing=episodeBacking || commentContainer || view.class==UIView.class || view.class==UITableView.class ||
             view.class==UICollectionView.class || HGAIsActionPanelSurface(view) ||
             (share && view.class==UITableViewCell.class) ||
             (comment && (HGAIsCommentSurface(view) ||
@@ -1567,6 +1634,16 @@ static void HGAUpdateActionPanelSurface(UIView *view) {
     BOOL inActionSheet=([kind isEqual:@"share"] || [kind isEqual:@"longpress"]) &&
         HGAPanelWantsGlass(kind) && view.window && [view isDescendantOfView:state.surface];
     BOOL settingsPart=inActionSheet && HGAApplySettingsPanelPart(state,view);
+    if(settingsPart && ([view isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsSwitchOptionCell")] ||
+       [view isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsOptionCell")])) {
+        for(UIView *child in HGADescendants(view,40)) {
+            if(child==view || child.hidden)continue;
+            if([child isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsOptionView")] ||
+               [child isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsSwitchOptionView")] ||
+               [child isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsSwitchOptionContainerView")])
+                HGAApplySettingsPanelPart(state,child);
+        }
+    }
     if(inActionSheet && HGASheetUsesConvertedInk(state) && (settingsPart || HGAIsShareCell(view)))
         for(UIView *child in HGADescendants(view,32))
             if([child isKindOfClass:UILabel.class] && HGAVisible(child))HGAApplySheetLabel(state,(UILabel *)child);

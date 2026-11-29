@@ -102,6 +102,7 @@ static char HGAFeedDockItemPartKey;
 @property(nonatomic,strong) NSMapTable<UIView *,UIView *> *quietSelectionSources;
 @property(nonatomic,weak) UIView *quietProvider;
 @property(nonatomic,strong) UISelectionFeedbackGenerator *selectionFeedback;
+@property(nonatomic,strong) NSMapTable<id,NSDictionary<NSString *,id> *> *suppressedSystemFeedback;
 @property(nonatomic,weak) UIButton *dragHoveredTab;
 @property(nonatomic) CGFloat dragLastX;
 @property(nonatomic) CFTimeInterval dragLastTimestamp;
@@ -856,7 +857,57 @@ static void HGADockSetViewGeometry(UIView *view,CGAffineTransform transform,CGPo
     return self.systemTabController ? self.systemTabController.view : self.systemTabBar;
 }
 
+- (void)syncSystemFeedbackSuppression:(BOOL)suppress {
+    if(!self.systemTabBar)return;
+    NSMutableArray *owners=[NSMutableArray arrayWithObject:self.systemTabBar];
+    for(Class cls=object_getClass(self.systemTabBar);cls && cls!=UIView.class;cls=class_getSuperclass(cls)) {
+        Ivar vpIvar=class_getInstanceVariable(cls,"_visualProvider");
+        const char *vpType=vpIvar ? ivar_getTypeEncoding(vpIvar) : NULL;
+        id vp=(vpType && vpType[0]=='@') ? object_getIvar(self.systemTabBar,vpIvar) : nil;
+        if(vp && ![owners containsObject:vp])[owners addObject:vp];
+    }
+    if(suppress) {
+        if(!self.suppressedSystemFeedback)self.suppressedSystemFeedback=[NSMapTable weakToStrongObjectsMapTable];
+        for(id owner in owners) {
+            NSMutableDictionary<NSString *,id> *saved=[[self.suppressedSystemFeedback objectForKey:owner] mutableCopy] ?:
+                [NSMutableDictionary dictionary];
+            for(Class cls=object_getClass(owner);cls && cls!=NSObject.class && cls!=UIResponder.class && cls!=UIView.class;
+                cls=class_getSuperclass(cls)) {
+                unsigned int count=0;
+                Ivar *ivars=class_copyIvarList(cls,&count);
+                for(unsigned int i=0;i<count;i++) {
+                    const char *type=ivar_getTypeEncoding(ivars[i]);
+                    const char *ivarName=ivar_getName(ivars[i]);
+                    if(!type || type[0]!='@' || !ivarName)continue;
+                    if(!strstr(type,"Feedback") && !strstr(ivarName,"Feedback") && !strstr(ivarName,"feedback"))continue;
+                    id val=object_getIvar(owner,ivars[i]);
+                    if([val isKindOfClass:UIFeedbackGenerator.class]) {
+                        NSString *k=@(ivarName);
+                        @try {
+                            [owner setValue:nil forKey:k];
+                            if(!object_getIvar(owner,ivars[i]))saved[k]=val;
+                        } @catch (__unused NSException *ex) {}
+                    }
+                }
+                free(ivars);
+            }
+            if(saved.count)[self.suppressedSystemFeedback setObject:saved forKey:owner];
+        }
+    } else if(self.suppressedSystemFeedback.count) {
+        for(id owner in self.suppressedSystemFeedback.keyEnumerator.allObjects) {
+            NSDictionary<NSString *,id> *saved=[self.suppressedSystemFeedback objectForKey:owner];
+            for(NSString *name in saved) {
+                @try {
+                    if(![owner valueForKey:name])[owner setValue:saved[name] forKey:name];
+                } @catch (__unused NSException *ex) {}
+            }
+        }
+        [self.suppressedSystemFeedback removeAllObjects];
+    }
+}
+
 - (void)removeSystemDock {
+    [self syncSystemFeedbackSuppression:NO];
     [self endQuietLens];
     if(self.systemSelectionView) {
         HGASyncSelectedPillLayerInView(self.systemSelectionView,HGASelectionColorDefault,NO);
@@ -1629,7 +1680,11 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             [self recordDockRenderer:flat?@"flat":@"compatibility" reason:reason material:flat?@"flat":style];
         }
     }
-    self.quietSystemTouches=useSystem && !haptics;
+    // Keep UIKit's real UITabBar & _UILiquidLensView receiving touches directly
+    // regardless of dock.haptics so native Liquid Glass swell/refraction/stretch
+    // animations always run (matching FanqieX), while suppressing haptics cleanly.
+    self.quietSystemTouches=NO;
+    if(useSystem)[self syncSystemFeedbackSuppression:!haptics];
     if(!self.quietSystemTouches && self.quietDragLens)[self endQuietLens];
     else if(self.quietSystemTouches && self.quietLensActive && self.quietDragLens) {
         if(self.quietProvider!=self.systemPlatter)[self endQuietLens];
@@ -2286,12 +2341,13 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         return;
     }
     BOOL customSel=(selColor!=HGASelectionColorDefault);
-    BOOL lensLightTint=(selColor==HGASelectionColorSoftRoseMist) ? YES : self.feedLightSurface;
-    CGFloat lensPillAlpha=(selColor==HGASelectionColorSoftRoseMist) ? 0.78 : 1.0;
+    BOOL lensLightTint=self.feedLightSurface;
+    CGFloat lensPillAlpha=0.22;
     HGASelectionColorMode lensPillMode=customSel ? HGASelectionColorRoseMistGlass : HGASelectionColorDefault;
+    BOOL interactiveEffect=!UIAccessibilityIsReduceMotionEnabled();
     if(@available(iOS 26.0,*)) {
         if([self.dragLens.effect isKindOfClass:UIGlassEffect.class] &&
-            ((UIGlassEffect *)self.dragLens.effect).interactive!=HGAppearanceFlag(@"dock.haptics")) {
+            ((UIGlassEffect *)self.dragLens.effect).interactive!=interactiveEffect) {
             [self.dragLens removeFromSuperview];self.dragLens=nil;
         }
     }
@@ -2307,7 +2363,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     if(CGRectIsEmpty(self.selection.bounds))return;
     if(@available(iOS 26.0,*)) {
         UIGlassEffect *effect=[UIGlassEffect effectWithStyle:UIGlassEffectStyleClear];
-        effect.interactive=HGAppearanceFlag(@"dock.haptics");
+        effect.interactive=interactiveEffect;
         UIVisualEffectView *lens=HGADockMakeInteractiveLens(self.capsule);
         lens.accessibilityIdentifier=@"honggo.appearance.dock.drag-lens";
         lens.overrideUserInterfaceStyle=self.capsule.overrideUserInterfaceStyle;

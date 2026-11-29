@@ -859,6 +859,14 @@ void HGInstallAppearance(void) {
                 HGAHook(cls,sel_registerName("refreshGradientLayerColor"),"v16@0:8",NO);
             if([name isEqual:@"FQVShortVideoEpisodesNumberCell"])
                 HGAHook(cls,@selector(setSelected:),"v20@0:8B16",NO);
+            if([name isEqual:@"FQVShortVideoSettingsSwitchOptionCell"] || [name isEqual:@"FQVShortVideoSettingsOptionCell"]) {
+                if(class_getInstanceMethod(cls,sel_registerName("updateHighlightForIndexPath:")))
+                    HGAHook(cls,sel_registerName("updateHighlightForIndexPath:"),"v24@0:8@16",NO);
+                if(class_getInstanceMethod(cls,sel_registerName("updateHighlightForCurrentDragPosition")))
+                    HGAHook(cls,sel_registerName("updateHighlightForCurrentDragPosition"),"v16@0:8",NO);
+                if(class_getInstanceMethod(cls,sel_registerName("layoutOptionSlider")))
+                    HGAHook(cls,sel_registerName("layoutOptionSlider"),"v16@0:8",NO);
+            }
             if([name isEqual:@"FQVShortVideoLandscapeNavBar"])
                 HGAHook(cls,sel_registerName("refreshLayout"),"v16@0:8",NO);
             if([name isEqual:@"FQVShortVideoPlayerLandscapeBaseInfoView"])

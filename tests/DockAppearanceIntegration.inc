@@ -1065,10 +1065,11 @@ static void HGRunDockSystemAdapterChecks(SSTabBarController *host) {
     if(quietBar) {
         CGPoint center=CGPointMake(CGRectGetMidX(theater.bounds),CGRectGetMidY(theater.bounds));
         UIView *hit=[dock hitTest:[theater convertPoint:center toView:dock] withEvent:nil];
-        Check([[dock valueForKey:@"quietSystemTouches"] boolValue] && hit==theater &&
+        Check(![[dock valueForKey:@"quietSystemTouches"] boolValue] &&
+            [hit isDescendantOfView:quietBar] &&
             !Find(capsule,@"honggo.appearance.material"),
-            @"the silent slot owns the UIKit platter hit while retaining the native material");
-        [(UIControl *)hit sendActionsForControlEvents:UIControlEventTouchUpInside];
+            @"turning haptics off keeps native UITabBar receiving real touches directly so _UILiquidLensView animation stays intact");
+        [quietBar.delegate tabBar:quietBar didSelectItem:quietBar.items[1]];
         Check(host.selectedIndex==1 && host.nativeTaps==taps+1 && HGFixtureDockImpacts==impacts+1,
             @"native UIKit selection with haptics off forwards one tab action while suppressing host impact");
     }else {

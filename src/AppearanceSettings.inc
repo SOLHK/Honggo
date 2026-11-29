@@ -643,6 +643,8 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         area=@"dock.enabled";
     if([key isEqual:@"player.headerSelectionColor"] && ![value isEqual:@"default"] && !HGAppearanceFlag(@"player.headerGlass"))
         area=@"player.headerGlass";
+    if([key isEqual:@"gestures.pinchCleanKeepDanmaku"] && [value boolValue] && !HGAppearanceFlag(@"gestures.pinchClean"))
+        area=@"gestures.pinchClean";
     NSMutableDictionary *change=[@{key:value} mutableCopy];
     if(autoEnableMaster)change[@"enabled"]=@YES;
     if(area) {
@@ -655,7 +657,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     else HGAppearanceSet(key,value,&error);
     if(!error) {
         if(HGAppearanceEnabled())HGPrepareNativeGlass();
-        if(autoEnableMaster)[self reloadRows];
+        if(autoEnableMaster || area)[self reloadRows];
     } else [self message:@"设置未更改" detail:error.localizedDescription];
 }
 - (void)toggle:(UISwitch *)toggle {

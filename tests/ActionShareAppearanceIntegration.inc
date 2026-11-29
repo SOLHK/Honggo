@@ -419,6 +419,34 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     HGAppearanceSet(@"panels.commentDetachedInput",@YES,nil);
     [directEditor removeFromSuperview];
 
+    // 7.4.7.32 wide UIControl comment bottom bar (width == barW - 16) and compact 84pt docked editor.
+    FQCShortVideoBottomToolBar *wideBar=[[FQCShortVideoBottomToolBar alloc] initWithFrame:CGRectMake(0,root.bounds.size.height-76,width,76)];
+    wideBar.backgroundColor=UIColor.whiteColor;
+    UIControl *wideTapBox=[[UIControl alloc] initWithFrame:CGRectMake(8,8,width-16,40)];
+    wideTapBox.backgroundColor=UIColor.secondarySystemBackgroundColor;
+    UILabel *widePrompt=[[UILabel alloc] initWithFrame:CGRectMake(12,10,240,20)];
+    widePrompt.text=@"有趣评论千千万，不如你也来一条？";
+    [wideTapBox addSubview:widePrompt];[wideBar addSubview:wideTapBox];
+    [root addSubview:wideBar];Layout(wideBar);
+    Check(Find(wideBar,@"honggo.appearance.comment.bar")!=nil &&
+        [wideBar.backgroundColor isEqual:UIColor.clearColor] &&
+        [wideTapBox.backgroundColor isEqual:UIColor.clearColor],
+        @"7.4.7.32 full-width UIControl comment bottom bar floats as an inset glass capsule");
+    [wideBar removeFromSuperview];
+
+    FQCShortVideoNewEditorView *compactEditor=[[FQCShortVideoNewEditorView alloc] initWithFrame:CGRectMake(0,480,width,84)];
+    compactEditor.backgroundColor=UIColor.whiteColor;
+    UITextView *compactText=[[UITextView alloc] initWithFrame:CGRectMake(16,12,width-88,44)];
+    compactText.backgroundColor=UIColor.systemGray6Color;
+    [compactEditor addSubview:compactText];
+    [root addSubview:compactEditor];Layout(compactEditor);
+    UIVisualEffectView *compactEditorGlass=(id)Find(compactEditor,@"honggo.appearance.comment.editor");
+    Check(compactEditorGlass && fabs(CGRectGetMinX(compactEditorGlass.frame)-12)<0.01 &&
+        fabs(compactEditor.transform.ty+8)<0.01 && [compactEditor.backgroundColor isEqual:UIColor.clearColor] &&
+        [compactText.backgroundColor isEqual:UIColor.clearColor],
+        @"7.4.7.32 compact docked comment editor (<240pt height) detaches into a floating glass island");
+    [compactEditor removeFromSuperview];
+
     // 7.4.7 comment sheet presented after offscreen layout: viewDidAppear and child surface layout
     // still mount sheet glass and clear FQCShortVideoCommentCell and opaque modal nav wrapper.
     FQVTransitionView *lateTransition=[[FQVTransitionView alloc] initWithFrame:root.bounds];
@@ -815,6 +843,22 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
             CGColorGetAlpha(speed.selectionBackgroundView.layer.backgroundColor)<0.01,
             @"moving the selection restores child wrapper plate and leaves previous positions clear");
         [resolution setIsSelected:YES];[speedChip setIsSelected:YES];speed.optionSelected=YES;
+        Class containerCls=objc_allocateClassPair(UIView.class,"FQVShortVideoSettingsSwitchOptionContainerView",0);
+        if(containerCls)objc_registerClassPair(containerCls);
+        else containerCls=objc_lookUpClass("FQVShortVideoSettingsSwitchOptionContainerView");
+        UIView *optContainer=[[containerCls alloc] initWithFrame:CGRectMake(20,342,360,34)];
+        UIView *sliderPill=[[UIView alloc] initWithFrame:CGRectMake(127,3,60,28)];
+        sliderPill.backgroundColor=UIColor.whiteColor;
+        UIView *sliderShadow=[[UIView alloc] initWithFrame:CGRectMake(127,3,60,28)];
+        sliderShadow.backgroundColor=UIColor.whiteColor;
+        [optContainer addSubview:sliderShadow];[optContainer addSubview:sliderPill];
+        [panel.view addSubview:optContainer];
+        [panel viewDidLayoutSubviews];
+        Check(CGColorGetAlpha(sliderPill.layer.backgroundColor)<0.4 &&
+            CGColorGetAlpha(sliderPill.layer.backgroundColor)>0.05 &&
+            CGColorGetAlpha(sliderShadow.layer.backgroundColor)<0.4,
+            @"7.4.7.32 option container converts both primary and backing solid-white slider pills to translucent glass");
+        [optContainer removeFromSuperview];
         Check([table.backgroundColor isEqual:UIColor.clearColor] && [header.backgroundColor isEqual:UIColor.clearColor] &&
             [destination.backgroundColor isEqual:UIColor.systemGreenColor] && [drawing.backgroundColor isEqual:UIColor.whiteColor],
             @"share sheet clears neutral backings and preserves unknown drawing surfaces");
@@ -852,9 +896,10 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         Check(HGAWriteModulePreview(panel.view,@"share-preview.png"),@"controlled UIKit longpress sheet preview renders to PNG for visual review");
         [previewBackdrop removeFromSuperview];drawing.hidden=NO;
         table.dataSource=nil;[table reloadData];
-        // Match the device's split hierarchy. The container's child is empty
-        // and the visible TT renderer stays mounted in its original hierarchy.
-        TTPlayerView *renderer=[[TTPlayerView alloc] initWithFrame:CGRectMake(24,60,386,225)];
+        // Match the device's split hierarchy where topContentView shrinks the real
+        // video at the top with black sidebars. Glass must sample the real backdrop
+        // behind the sheet and NEVER inject a fake full-screen video portal clone.
+        TTPlayerView *renderer=[[TTPlayerView alloc] initWithFrame:CGRectMake(162,61,115,226)];
         [transition insertSubview:renderer atIndex:0];
         HGASheetTopPreviewFixture *topPreview=[[HGASheetTopPreviewFixture alloc] initWithFrame:CGRectMake(0,0,440,287)];
         HGASheetPlayerContainerFixture *container=[[HGASheetPlayerContainerFixture alloc] initWithFrame:renderer.frame];
@@ -862,28 +907,21 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         container.realPlayerView=renderer;topPreview.playerContainerView=container;[topPreview addSubview:container];
         transition.topContentView=topPreview;[transition insertSubview:topPreview belowSubview:outsideTap];
         [panel viewDidLayoutSubviews];
-        UIView *video=Find(panel.view,@"honggo.appearance.sheet.video");
+        Check(!Find(panel.view,@"honggo.appearance.sheet.video") && panel.view.subviews.firstObject==base &&
+            !renderer.hidden && [transition hitTest:CGPointMake(100,80) withEvent:nil]==outsideTap,
+            @"longpress glass samples the actual underlying backdrop without injecting a fake full-screen video clone");
         if(!reduced) {
-            UIView *mirror=video.subviews.firstObject;
-            Check(video==panel.view.subviews.firstObject && video && panel.view.subviews[1]==base &&
-                [mirror valueForKey:@"sourceView"]==renderer.subviews.firstObject &&
-                CGRectContainsRect(CGRectInset(mirror.frame,-0.5,-0.5),video.bounds) &&
-                !video.userInteractionEnabled && !renderer.hidden && [transition hitTest:CGPointMake(100,80) withEvent:nil]==outsideTap,
-                @"the longpress glass samples an aspect-filled live renderer beneath the controls and leaves preview and dismissal intact");
-            HGAppearanceSet(@"panels.longpressMaterial",@"regular",nil);[panel viewDidLayoutSubviews];Layout(base);
-            if(nativeGlass) {
-                Check(!objc_lookUpClass("CAFilter") || mirror.layer.filters.count==1,
-                    @"regular Liquid Glass longpress sheet softens its live video portal so sharp unblurred video never bleeds through");
-            }
             HGAppearanceSet(@"panels.longpressMaterial",@"blur",nil);[panel viewDidLayoutSubviews];Layout(base);
-            Check([base.effect isKindOfClass:UIBlurEffect.class] && Find(panel.view,@"honggo.appearance.sheet.video")==video &&
-                [base.contentView.backgroundColor isEqual:UIColor.clearColor] && mirror.layer.filters.count==0,
-                @"choosing blur for longpress retains the same current video without double-filtering or a solid fill");
+            CGFloat blurAlpha=0;
+            [[base.contentView.backgroundColor resolvedColorWithTraitCollection:dark] getWhite:NULL alpha:&blurAlpha];
+            Check([base.effect isKindOfClass:UIBlurEffect.class] && !Find(panel.view,@"honggo.appearance.sheet.video") &&
+                (!nativeGlass || blurAlpha<0.45),
+                @"choosing blur for longpress renders genuine translucent frosted glass over the real backdrop without a fake video clone");
             HGAppearanceSet(@"panels.longpressMaterial",@"inherit",nil);
         }
         HGAppearanceSet(@"panels.longpress",@NO,nil);
-        Check(!Find(panel.view,@"honggo.appearance.sheet.video") && !video.superview && !renderer.hidden,
-            @"disabling longpress unmounts its video mirror without changing the host renderer");
+        Check(!Find(panel.view,@"honggo.appearance.sheet.video") && !renderer.hidden,
+            @"disabling longpress leaves the host renderer untouched");
         Check(!dock.hidden,@"disabling longpress glass restores Dock visibility");
         Check([lateRow.backgroundColor isEqual:nativeRowColor] && [lateRow.contentView.backgroundColor isEqual:nativeRowColor],
             @"disabling longpress glass restores native function row colors");
@@ -934,11 +972,10 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         if(nativeGlass)Check([nativeSharePanel.contentView.backgroundColor isEqual:UIColor.clearColor] &&
             [transition.bgView.backgroundColor isEqual:UIColor.clearColor],@"share also uses the untinted backdrop");
         if(!reduced) {
-            UIView *shareVideo=Find(shareSheet,@"honggo.appearance.sheet.video");
             HGAppearanceSet(@"panels.shareMaterial",@"blur",nil);Layout(nativeSharePanel);
-            Check(shareVideo && shareVideo.superview==shareSheet && shareSheet.subviews.firstObject==shareVideo &&
+            Check(!Find(shareSheet,@"honggo.appearance.sheet.video") && shareSheet.subviews.firstObject==nativeSharePanel &&
                 [nativeSharePanel.effect isKindOfClass:UIBlurEffect.class] && [HGAppearanceString(@"panels.longpressMaterial") isEqual:@"inherit"],
-                @"the short share sheet can choose its own blur with a real picture below its material");
+                @"the short share sheet switches to its own translucent blur without injecting a duplicate video portal");
             HGAppearanceSet(@"panels.shareMaterial",@"inherit",nil);
         }
         HGAppearanceSet(@"panels.share",@NO,nil);

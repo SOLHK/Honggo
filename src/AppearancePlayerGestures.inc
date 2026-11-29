@@ -266,6 +266,13 @@ static void HGARefreshCleanPlayback(void) {
         }
         for(UIView *target in state.targets.keyEnumerator.allObjects)HGAApplyCleanView(target);
         for(UIView *view in HGAManaged.allObjects)if(view.window==window)HGAApplyCleanView(view);
+        if(state.page) {
+            Class danmakuCls=objc_lookUpClass("FQCShortVideoDanmakuContainerView");
+            if(danmakuCls) {
+                for(UIView *desc in HGADescendants(state.page,240))
+                    if([desc isKindOfClass:danmakuCls])HGAApplyCleanView(desc);
+            }
+        }
     }
     if(automatic)for(UIView *view in HGAManaged.allObjects)HGAStartAutomaticCleanForCell(view,YES);
     else HGACleanPausedModels=nil;

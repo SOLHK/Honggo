@@ -305,14 +305,15 @@ static void RunEpisodeGlassChecks(UIView *root) {
         CGRect leadInEntry=[leadStack convertRect:leadStack.bounds toView:stackedEntry];
         CGFloat leftMargin=CGRectGetMinX(leadInEntry);
         CGFloat rightMargin=CGRectGetWidth(stackedEntry.bounds)-CGRectGetMaxX(cappedTextInEntry);
-        Check(offscreenTrail.hidden && textStack.clipsToBounds &&
+        Check(offscreenTrail.hidden && textStack.clipsToBounds && textStack.layer.mask!=nil &&
             longDrama.text.length<[@"漫剧 · 灵葫仙缘：葫中藏尽世间粮 · 全20集" length] &&
             ![longDrama.text hasSuffix:@"·"] && ![longDrama.text hasSuffix:@" " ] &&
             leftMargin>=14.0 && rightMargin>=14.0,
-            @"7.4.7 stacked episode pill hides offscreen chevron, truncates whole characters cleanly without edge hugging, and keeps symmetric >=14pt margins");
+            @"7.4.7 stacked episode pill hides offscreen chevron, truncates whole characters cleanly with CA mask protection, and keeps symmetric >=14pt margins");
         HGAppearanceSet(@"player.episodeGlass",@NO,nil);Layout(stackedEntry);
-        Check(!offscreenTrail.hidden && [longDrama.text isEqualToString:@"漫剧 · 灵葫仙缘：葫中藏尽世间粮 · 全20集"],
-            @"disabling episode glass restores stacked episode pill full text and trailing stack");
+        Check(!offscreenTrail.hidden && !textStack.layer.mask &&
+            [longDrama.text isEqualToString:@"漫剧 · 灵葫仙缘：葫中藏尽世间粮 · 全20集"],
+            @"disabling episode glass restores stacked episode pill full text, mask and trailing stack");
         [stackedEntry removeFromSuperview];
     }@finally {
         [entry removeFromSuperview];[wrapper removeFromSuperview];

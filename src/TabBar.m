@@ -652,7 +652,7 @@ static BOOL HGContainsVisibleVerticalPager(UIView *branch, UIView *root) {
     }
     HGGlassBackdrop *glass = self.glass;
     BOOL clearGlass = [HGAppearanceString(@"dock.material") isEqual:@"clear"];
-    BOOL interactiveGlass = !self.customDock || HGAppearanceFlag(@"dock.haptics");
+    BOOL interactiveGlass = !UIAccessibilityIsReduceMotionEnabled();
     if (glass.clearGlass != clearGlass || glass.interactiveGlass != interactiveGlass) {
         glass.clearGlass = clearGlass;
         glass.interactiveGlass = interactiveGlass;

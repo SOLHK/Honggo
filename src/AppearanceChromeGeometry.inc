@@ -410,10 +410,10 @@ static UIViewController *HGAHeaderToolOwner(UIView *source,SEL selector) {
     self.channelRefraction.materialCornerRadius=radius;
     BOOL customColor=self.headerSelectionColor!=HGASelectionColorDefault;
     BOOL liftedGlass=lifted && self.channelRefraction!=nil;
-    HGASelectionColorMode activePillMode=(liftedGlass && self.headerSelectionColor==HGASelectionColorSoftRoseMist) ?
-        HGASelectionColorRoseMistGlass : self.headerSelectionColor;
-    BOOL pillLight=(self.headerSelectionColor==HGASelectionColorSoftRoseMist);
-    CGFloat pillAlpha=(liftedGlass && self.headerSelectionColor==HGASelectionColorSoftRoseMist) ? 0.78 : 1.0;
+    HGASelectionColorMode activePillMode=liftedGlass ? HGASelectionColorRoseMistGlass : self.headerSelectionColor;
+    if (!customColor) activePillMode=HGASelectionColorDefault;
+    BOOL pillLight=(!liftedGlass && self.headerSelectionColor==HGASelectionColorSoftRoseMist);
+    CGFloat pillAlpha=liftedGlass ? 0.22 : 1.0;
     HGASelectedPillView *pill=HGASyncSelectedPillViewInHost(lens,activePillMode,
         pillLight,0,pillAlpha,@"honggo.appearance.header.selectionPill");
     if (pill && self.channelRefraction) [lens bringSubviewToFront:pill];
