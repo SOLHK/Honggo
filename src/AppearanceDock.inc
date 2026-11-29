@@ -225,7 +225,7 @@ static void HGADockSetBarColor(UIView *bar,SEL selector,UIColor *color) {
         // keep this same paint ownership without touching its layout.
         dock.hostBackground=color;
         color=UIColor.clearColor;
-    }else if(!dock && HGAppearanceDockEnabled() && [NSStringFromClass(bar.class) isEqual:@"SSTabBar"]) {
+    }else if(!dock && bar.window && HGAppearanceDockEnabled() && [NSStringFromClass(bar.class) isEqual:@"SSTabBar"]) {
         // Prevent SSTabBar from flashing its native opaque host fill during cold
         // start before the first HGAppearanceLayoutDock pass attaches the Dock.
         objc_setAssociatedObject(bar,&HGADockPreBackgroundKey,color,OBJC_ASSOCIATION_RETAIN_NONATOMIC);

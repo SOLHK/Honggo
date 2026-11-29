@@ -1273,6 +1273,8 @@ static BOOL HGASheetLayerHasBrightNeutralFill(HGAActionSheetState *state,CALayer
 static BOOL HGASheetViewHasBrightNeutralFill(HGAActionSheetState *state,UIView *view) {
     if(!view || view.hidden || view.alpha<0.05)return NO;
     if(HGASheetLayerHasBrightNeutralFill(state,view.layer,view.traitCollection))return YES;
+    HGAActionSheetPlate *plate=[state.plates objectForKey:view.layer];
+    if(plate && view.backgroundColor && [view.backgroundColor isEqual:plate.applied])return YES;
     CGFloat w=0,a=0;
     return view.backgroundColor &&
         HGASheetNeutralColor(view.backgroundColor,view.traitCollection,&w,&a) && a>0.55 && w>0.72;
@@ -1302,8 +1304,8 @@ static BOOL HGAApplySettingsPanelPart(HGAActionSheetState *state, UIView *view) 
         if(!isCell && hasSelected) {
             HGAApplySheetPlate(state,view,selected);
             if(shadow.superlayer)HGAApplySheetLayer(state,view,shadow,selected);
-            for(UIView *child in view.subviews) {
-                if([child isKindOfClass:UIImageView.class] || HGAOwnView(child))continue;
+            for(UIView *child in HGADescendants(view,16)) {
+                if(child==view || [child isKindOfClass:UIImageView.class] || HGAOwnView(child))continue;
                 if([child isKindOfClass:UILabel.class]) {
                     BOOL brightLabel=HGASheetViewHasBrightNeutralFill(state,child);
                     if(brightLabel || [state.plates objectForKey:child.layer])

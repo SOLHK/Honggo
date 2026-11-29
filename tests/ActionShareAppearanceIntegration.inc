@@ -882,6 +882,8 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         resLabel.text=@"1080P";resLabel.backgroundColor=UIColor.whiteColor;resLabel.layer.backgroundColor=NULL;
         [resContent addSubview:resLabel];[resChip addSubview:resContent];
         [panel.view addSubview:resChip];
+        [resChip setIsSelected:YES];
+        [panel viewDidLayoutSubviews];
         [panel viewDidLayoutSubviews];
         CGFloat resLabelAlpha=resLabel.backgroundColor ? CGColorGetAlpha(resLabel.backgroundColor.CGColor) : 0;
         Check(resLabelAlpha>0.05 && resLabelAlpha<0.4,
