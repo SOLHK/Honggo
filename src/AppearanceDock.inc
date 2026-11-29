@@ -2629,7 +2629,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     [self showSelectionMotionMaterial];
     [self animateMotionGlyph:button];
     BOOL liquidSwell=HGADockLiquidSelection();
-    [UIView animateWithDuration:0.40 delay:0 usingSpringWithDamping:0.62 initialSpringVelocity:0.9
+    [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.58 initialSpringVelocity:0.9
         options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{
             self.dragLens.transform=liquidSwell ? CGAffineTransformMakeScale(1.06,1.10) : CGAffineTransformIdentity;
             self.selection.transform=(liquidSwell && (!self.dragLens || self.dragLens.hidden)) ?
@@ -2781,7 +2781,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
                 if(self.restingSelectionColor)self.selection.backgroundColor=self.restingSelectionColor;
             } completion:nil];
     }
-    [UIView animateWithDuration:0.48 delay:0 usingSpringWithDamping:0.60 initialSpringVelocity:springVelocity
+    [UIView animateWithDuration:0.36 delay:0 usingSpringWithDamping:0.56 initialSpringVelocity:springVelocity
         options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
         animations:^{
             if(!CGRectIsNull(resting))[self placeSelection:resting];
