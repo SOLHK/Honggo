@@ -875,6 +875,17 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
             CGColorGetAlpha(sliderShadow.layer.backgroundColor)<0.4,
             @"7.4.7.32 option container converts both primary and backing solid-white slider pills to translucent glass");
         [optContainer removeFromSuperview];
+        // 7.4.7.32 resolution chip (1080P): UILabel paints backgroundColor directly while layer.backgroundColor is NULL.
+        FQVShortVideoSettingsOptionView *resChip=[[FQVShortVideoSettingsOptionView alloc] initWithFrame:CGRectMake(250,12,45,30)];
+        UIView *resContent=[[UIView alloc] initWithFrame:resChip.bounds];
+        UILabel *resLabel=[[UILabel alloc] initWithFrame:CGRectMake(0,0,45,30)];
+        resLabel.text=@"1080P";resLabel.backgroundColor=UIColor.whiteColor;resLabel.layer.backgroundColor=NULL;
+        [resContent addSubview:resLabel];[resChip addSubview:resContent];
+        [panel.view addSubview:resChip];
+        [panel viewDidLayoutSubviews];
+        CGFloat resLabelAlpha=resLabel.backgroundColor ? CGColorGetAlpha(resLabel.backgroundColor.CGColor) : 0;
+        Check(resLabelAlpha>0.05 && resLabelAlpha<0.4,
+            @"7.4.7.32 resolution UILabel white backgroundColor is converted to translucent glass instead of staying a solid white block");
         Check([table.backgroundColor isEqual:UIColor.clearColor] && [header.backgroundColor isEqual:UIColor.clearColor] &&
             [destination.backgroundColor isEqual:UIColor.systemGreenColor] && [drawing.backgroundColor isEqual:UIColor.whiteColor],
             @"share sheet clears neutral backings and preserves unknown drawing surfaces");
@@ -930,8 +941,11 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
             HGAppearanceSet(@"panels.longpressMaterial",@"blur",nil);[panel viewDidLayoutSubviews];Layout(base);
             BOOL frostedLongpress=NO;
             if(@available(iOS 26.0,*)) {
+                UIColor *tint=((UIGlassEffect *)base.effect).tintColor;
+                CGFloat r=0,g=0,b=0,a=0;
+                BOOL hasTint=tint && [tint getRed:&r green:&g blue:&b alpha:&a];
                 frostedLongpress=nativeGlass && [base.effect isKindOfClass:UIGlassEffect.class] &&
-                    ((UIGlassEffect *)base.effect).tintColor!=nil && [[base valueForKey:@"style"] isEqual:@"frosted"];
+                    hasTint && r>0.5 && g>0.5 && b>0.5 && a>0.10 && [[base valueForKey:@"style"] isEqual:@"frosted"];
             }
             BOOL fallbackLongpress=!nativeGlass && [base.effect isKindOfClass:UIBlurEffect.class];
             Check((frostedLongpress || fallbackLongpress) && !Find(panel.view,@"honggo.appearance.sheet.video"),
@@ -945,8 +959,10 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         Check([lateRow.backgroundColor isEqual:nativeRowColor] && [lateRow.contentView.backgroundColor isEqual:nativeRowColor],
             @"disabling longpress glass restores native function row colors");
         Check(CGColorGetAlpha(resolution.layer.backgroundColor)>0.99 &&
-            CGColorGetAlpha(speed.selectionBackgroundView.layer.backgroundColor)>0.99,
-            @"disabling longpress glass restores both native selected plates");
+            CGColorGetAlpha(speed.selectionBackgroundView.layer.backgroundColor)>0.99 &&
+            [resLabel.backgroundColor isEqual:UIColor.whiteColor],
+            @"disabling longpress glass restores both native selected plates and resolution UILabel fill");
+        [resChip removeFromSuperview];
         Check(!Find(panel.view,@"honggo.appearance.material") &&
             [table.backgroundColor isEqual:UIColor.grayColor] && [header.backgroundColor isEqual:UIColor.whiteColor] &&
             [panel.view.backgroundColor isEqual:UIColor.grayColor] && panel.view.clipsToBounds &&

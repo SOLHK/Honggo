@@ -1130,6 +1130,7 @@ void HGInstallAppearance(void) {
         }
         if ([dockController isSubclassOfClass:UIViewController.class])
             HGAHook(dockController,@selector(viewDidLayoutSubviews),"v16@0:8",YES);
+        if (HGAppearanceDockEnabled()) HGADockInstallBarColorHook();
         static dispatch_once_t scrollDockHooksOnce;
         dispatch_once(&scrollDockHooksOnce, ^{
             __block IMP origSendEvent = NULL;

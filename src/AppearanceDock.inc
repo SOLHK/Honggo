@@ -214,6 +214,7 @@ static void HGADockHostImpact(id controller,SEL cmd) {
     }
     HGADockOriginalImpact(controller,cmd);
 }
+static char HGADockPreBackgroundKey;
 static void (*HGADockOriginalBarColor)(UIView *,SEL,UIColor *);
 static void HGADockSetBarColor(UIView *bar,SEL selector,UIColor *color) {
     HGAAppearanceDock *dock=objc_getAssociatedObject(bar,&HGADockKey);
@@ -224,8 +225,18 @@ static void HGADockSetBarColor(UIView *bar,SEL selector,UIColor *color) {
         // keep this same paint ownership without touching its layout.
         dock.hostBackground=color;
         color=UIColor.clearColor;
+    }else if(!dock && HGAppearanceDockEnabled() && [NSStringFromClass(bar.class) isEqual:@"SSTabBar"]) {
+        // Prevent SSTabBar from flashing its native opaque host fill during cold
+        // start before the first HGAppearanceLayoutDock pass attaches the Dock.
+        objc_setAssociatedObject(bar,&HGADockPreBackgroundKey,color,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        color=UIColor.clearColor;
     }else if(HGTabBarKeepsFallbackFill(bar,color))color=UIColor.clearColor;
     HGADockOriginalBarColor(bar,selector,color);
+}
+static void HGADockInstallBarColorHook(void) {
+    if(!HGADockOriginalBarColor)HGADockOriginalBarColor=(void (*)(UIView *,SEL,UIColor *))
+        HGInstallVerifiedHook(objc_lookUpClass("SSTabBar"),@selector(setBackgroundColor:),"v24@0:8@16",
+            (IMP)HGADockSetBarColor,@"appearance");
 }
 static BOOL HGADockInstallHostHitRoute(void);
 static const CGFloat HGADockAccessoryGap=12;
@@ -1102,6 +1113,19 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
                     (void)HGADockSystemImage(sym,warmIcons[i],cap,size,selInk,YES,nil);
                 }
             }
+            // Also warm the Clear-on-video dark palette (with shadow edge) used on 首页
+            // so switching back to/from the video feed never rasterizes on the tap frame.
+            UIColor *videoEdge=[UIColor colorWithWhite:0 alpha:0.78];
+            UIColor *videoNorm=[UIColor.whiteColor colorWithAlphaComponent:normalAlpha];
+            UIColor *videoSelInk=(selColor==HGASelectionColorSoftRoseMist) ? HGASoftRoseMistInkColor() : UIColor.whiteColor;
+            for(NSUInteger i=0;i<warmKeys.count;i++) {
+                NSUInteger idx=[HGATabIDs() indexOfObject:warmKeys[i]];
+                if(idx==NSNotFound)continue;
+                NSString *sym=[content isEqual:@"text"] ? nil : HGATabSymbols()[idx];
+                NSString *cap=([content isEqual:@"icon"] || separateFeedCaptions) ? nil : HGATabTitles()[idx];
+                (void)HGADockSystemImage(sym,warmIcons[i],cap,size,videoNorm,NO,videoEdge);
+                (void)HGADockSystemImage(sym,warmIcons[i],cap,size,videoSelInk,YES,videoEdge);
+            }
         });
     }
     return metricsChanged;
@@ -1514,7 +1538,9 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         material=style;
     }
     BOOL transientTransition=self.hostController.transitionCoordinator!=nil ||
-        self.hostController.presentedViewController!=nil;
+        self.hostController.presentedViewController!=nil ||
+        fabs(self.hostBar.frame.origin.x)>2.0 ||
+        HGAWindowHasActionSheet(self.window);
     if(!active && !transientTransition)self.failedSystemProbe=probe;
     if(!active && transientTransition) {
         id<UIViewControllerTransitionCoordinator> transition=self.hostController.transitionCoordinator;
@@ -1526,6 +1552,14 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
                     if(dock && dock.window && !dock.systemDockActive){dock.failedSystemProbe=nil;[dock refresh];}
                 });
             }];
+        } else {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,220*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                HGAAppearanceDock *dock=weakSelf;
+                if(dock && dock.window && !dock.systemDockActive && fabs(dock.hostBar.frame.origin.x)<=2.0) {
+                    dock.failedSystemProbe=nil;
+                    [dock refresh];
+                }
+            });
         }
     }
     NSString *mode=active ? (self.systemTabController?@"uikit-controller":@"uikit-tabbar") : @"compatibility";
@@ -1550,7 +1584,13 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
 }
 - (void)claimHostChrome {
     UIView *bar=self.hostBar;
-    if(!self.backgroundOwned || ![bar.backgroundColor isEqual:UIColor.clearColor])self.hostBackground=bar.backgroundColor;
+    UIColor *preColor=objc_getAssociatedObject(bar,&HGADockPreBackgroundKey);
+    if(preColor) {
+        if(!self.backgroundOwned)self.hostBackground=preColor;
+        objc_setAssociatedObject(bar,&HGADockPreBackgroundKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if(!self.backgroundOwned || ![bar.backgroundColor isEqual:UIColor.clearColor]) {
+        self.hostBackground=bar.backgroundColor;
+    }
     if(!self.backgroundOwned || bar.opaque)self.hostOpaque=bar.opaque;
     self.backgroundOwned=YES;
     if(![bar.backgroundColor isEqual:UIColor.clearColor]) {
@@ -1783,9 +1823,10 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         if(!CGRectEqualToRect(self.extra.bounds,extraBounds))self.extra.bounds=extraBounds;
         if(![self usesFeedMotion])self.extra.center=CGPointMake(CGRectGetMidX(extraFrame),CGRectGetMidY(extraFrame));
     }
+    BOOL warmingSystem=!useSystem && self.systemWarmupPending;
     if(nativeGlass)fill=UIColor.clearColor;
     if(![self.capsule.backgroundColor isEqual:UIColor.clearColor])self.capsule.backgroundColor=UIColor.clearColor;
-    if(flat || useSystem)HGARemoveGlass(self.capsule);
+    if(flat || useSystem || warmingSystem)HGARemoveGlass(self.capsule);
     else HGADockMaterialContent(self.capsule,style,self.collapsed?22:radius,fill,NO);
     self.flatSegments=HGADockFlatBacking(self.capsule,flat ? visible.count : 0);
     UIView *background=HGAState(self.capsule,NO).glass;
@@ -1814,9 +1855,10 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     }
     self.extraButton.frame=self.extra.bounds;
     self.expandButton.frame=self.expand.bounds;
+    self.extra.hidden=!extra || self.collapsed || warmingSystem;
     self.extraButton.hidden=self.extra.hidden;
     self.expandButton.hidden=self.expand.hidden;
-    self.capsule.hidden=self.collapsed;
+    self.capsule.hidden=self.collapsed || warmingSystem;
     self.selectionPan.enabled=(!useSystem || self.quietSystemTouches) && !self.hidden && !self.collapsed && !UIAccessibilityIsVoiceOverRunning();
     self.dockTouch.enabled=(!useSystem || self.quietSystemTouches || self.collapsed) && !self.hidden && !UIAccessibilityIsVoiceOverRunning();
     self.capsule.layer.cornerRadius=radius;
@@ -1865,7 +1907,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         HGADockTabButton *b=(id)self.buttons[key];NSUInteger index=[HGATabIDs() indexOfObject:key];
         if(b.superview!=self.capsule)[self.capsule addSubview:b];
         NSUInteger position=[visible indexOfObject:key];
-        b.hidden=(useSystem && !self.quietSystemTouches) || position==NSNotFound;
+        b.hidden=(useSystem && !self.quietSystemTouches) || warmingSystem || position==NSNotFound;
         if(b.hidden)continue;
         UIControl *source=[self.targets objectForKey:key];
         BOOL active=selected!=NSNotFound ? selected==(NSInteger)index : source.selected;
@@ -1936,12 +1978,12 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     if((self.selectionDragging || self.pressedTab) && !self.collapsed)
         [self positionDragSelection:self.selectionDragX];
     else if(!self.selectionSettling) {
-        self.selection.hidden=useFlatThumb || CGRectIsNull(selectedFrame);
+        self.selection.hidden=useFlatThumb || warmingSystem || CGRectIsNull(selectedFrame);
         NSInteger targetFlatIndex=useFlatThumb ? flatIndex : UISegmentedControlNoSegment;
         if(flat && self.flatSegments.selectedSegmentIndex!=targetFlatIndex)self.flatSegments.selectedSegmentIndex=targetFlatIndex;
         if(!CGRectIsNull(selectedFrame))[self placeSelection:selectedFrame];
     }
-    if(useSystem) {
+    if(useSystem || warmingSystem) {
         [self.dragLens removeFromSuperview];self.dragLens=nil;
     }else [self prepareSelectionLens];
     NSString *action=HGAppearanceString(@"dock.action");
@@ -3448,9 +3490,7 @@ void HGAppearanceLayoutDock(UIView *bar,UIViewController *controller) {
         HGADockOriginalImpact=(void (*)(id,SEL))HGInstallVerifiedHook(objc_lookUpClass("SSTabBarController"),
             sel_registerName("impactFeedback"),"v16@0:8",(IMP)HGADockHostImpact,@"appearance");
     });
-    if(!HGADockOriginalBarColor)HGADockOriginalBarColor=(void (*)(UIView *,SEL,UIColor *))
-        HGInstallVerifiedHook(objc_lookUpClass("SSTabBar"),@selector(setBackgroundColor:),"v24@0:8@16",
-            (IMP)HGADockSetBarColor,@"appearance");
+    HGADockInstallBarColorHook();
     if(!dock){dock=[[HGAAppearanceDock alloc] initWithFrame:bar.bounds];dock.hostBar=bar;
         objc_setAssociatedObject(bar,&HGADockKey,dock,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
     if(controller)dock.hostController=controller;

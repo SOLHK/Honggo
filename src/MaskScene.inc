@@ -120,11 +120,15 @@ static void HGCaptureMask(UIViewController *page, NSString *reason, BOOL cancell
         @"window": HGSceneID(window), @"windowBounds": HGSceneRect(window.bounds),
         @"nodeLimit": @(nodeLimit), @"truncated": @(timeLimited || queue.count >= nodeLimit), @"timeLimited": @(timeLimited)});
 }
-static void HGSceneSettled(UIViewController *page, NSString *reason) {
+static void HGScheduleMaskCapture(UIViewController *page, NSString *reason, BOOL cancelled, NSTimeInterval delay) {
+    if (!HGEnhancedDiagnostics() || !page) return;
     __weak UIViewController *weak = page;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        HGCaptureMask(weak, reason, NO);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        HGCaptureMask(weak, reason, cancelled);
     });
+}
+static void HGSceneSettled(UIViewController *page, NSString *reason) {
+    HGScheduleMaskCapture(page, reason, NO, 0.5);
 }
 @interface HGMaskSceneObserver : NSObject
 @end
@@ -142,19 +146,21 @@ static void HGInstallMaskScenes(void) {
         IMP hook = imp_implementationWithBlock(^(UIViewController *page, BOOL animated) {
             HGScenePage = page;
             HGLog(@"page.lifecycle", @{@"class": NSStringFromClass(page.class), @"selector": name, @"phase": @"enter"});
-            if ([name isEqual:@"viewWillDisappear:"]) HGCaptureMask(page, @"before.leave", NO);
+            // Defer automatic scene tree dumps off synchronous tab-switch/transition frames
+            // to avoid main-thread hitches during Dock animations.
+            if ([name isEqual:@"viewWillDisappear:"]) HGScheduleMaskCapture(page, @"before.leave", NO, 0.12);
             original(page, sel, animated);
             HGLog(@"page.lifecycle", @{@"class": NSStringFromClass(page.class), @"selector": name, @"phase": @"return"});
             if ([name isEqual:@"viewWillAppear:"]) {
-                HGCaptureMask(page, @"will.appear", NO);
+                HGScheduleMaskCapture(page, @"will.appear", NO, 0.28);
                 id<UIViewControllerTransitionCoordinator> transition = page.transitionCoordinator;
                 BOOL registered = [transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-                    HGCaptureMask(page, @"transition.complete", context.isCancelled);
+                    HGScheduleMaskCapture(page, @"transition.complete", context.isCancelled, 0.20);
                     HGSceneSettled(page, @"transition.settled");
                 }];
                 HGLog(@"mask.transition", @{@"completionRegistered": @(registered)});
             } else if ([name isEqual:@"viewDidAppear:"]) {
-                HGCaptureMask(page, @"did.appear", NO);
+                HGScheduleMaskCapture(page, @"did.appear", NO, 0.35);
                 HGSceneSettled(page, @"appear.settled");
             }
         });

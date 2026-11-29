@@ -296,8 +296,14 @@ static void HGAClearSheetBackground(HGAActionSheetState *state,UIView *view) {
 
 static void HGARestoreSheetPlate(HGAActionSheetState *state, CALayer *layer) {
     HGAActionSheetPlate *plate=[state.plates objectForKey:layer];
-    if(plate && layer.backgroundColor && CGColorEqualToColor(layer.backgroundColor,plate.applied.CGColor))
-        layer.backgroundColor=plate.source.CGColor;
+    if(plate) {
+        if([plate.view isKindOfClass:UILabel.class]) {
+            if(plate.view.backgroundColor && [plate.view.backgroundColor isEqual:plate.applied])
+                plate.view.backgroundColor=plate.source;
+        }
+        if(layer.backgroundColor && CGColorEqualToColor(layer.backgroundColor,plate.applied.CGColor))
+            layer.backgroundColor=plate.source.CGColor;
+    }
     [state.plates removeObjectForKey:layer];
 }
 
@@ -320,6 +326,29 @@ static void HGAApplySheetLayer(HGAActionSheetState *state, UIView *view,CALayer 
     if(!CGColorEqualToColor(current,plate.applied.CGColor))layer.backgroundColor=plate.applied.CGColor;
 }
 static void HGAApplySheetPlate(HGAActionSheetState *state,UIView *view,BOOL selected) {
+    if([view isKindOfClass:UILabel.class]) {
+        CALayer *layer=view.layer;
+        if(!layer)return;
+        if(!selected){HGARestoreSheetPlate(state,layer);return;}
+        HGAActionSheetPlate *plate=[state.plates objectForKey:layer];
+        UIColor *current=view.backgroundColor;
+        BOOL owned=plate && current && [current isEqual:plate.applied];
+        if(!owned && (!current || CGColorGetAlpha(current.CGColor)<0.01)) {
+            HGAApplySheetLayer(state,view,layer,selected);
+            return;
+        }
+        if(!plate) {
+            plate=[HGAActionSheetPlate new];plate.view=view;
+            [state.plates setObject:plate forKey:layer];
+        }
+        if(!owned)plate.source=current;
+        BOOL dark=state.surface.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
+        plate.applied=[UIColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.22 : 0.13];
+        if(![current isEqual:plate.applied])view.backgroundColor=plate.applied;
+        if(layer.backgroundColor && !CGColorEqualToColor(layer.backgroundColor,plate.applied.CGColor))
+            layer.backgroundColor=plate.applied.CGColor;
+        return;
+    }
     HGAApplySheetLayer(state,view,view.layer,selected);
 }
 
@@ -1274,7 +1303,13 @@ static BOOL HGAApplySettingsPanelPart(HGAActionSheetState *state, UIView *view) 
             HGAApplySheetPlate(state,view,selected);
             if(shadow.superlayer)HGAApplySheetLayer(state,view,shadow,selected);
             for(UIView *child in view.subviews) {
-                if([child isKindOfClass:UILabel.class] || [child isKindOfClass:UIImageView.class] || HGAOwnView(child))continue;
+                if([child isKindOfClass:UIImageView.class] || HGAOwnView(child))continue;
+                if([child isKindOfClass:UILabel.class]) {
+                    BOOL brightLabel=HGASheetViewHasBrightNeutralFill(state,child);
+                    if(brightLabel || [state.plates objectForKey:child.layer])
+                        HGAApplySheetPlate(state,child,selected && brightLabel);
+                    continue;
+                }
                 if(CGRectGetWidth(child.bounds)<vw-8.0 || CGRectGetHeight(child.bounds)<vh-8.0)continue;
                 HGAApplySheetPlate(state,child,selected);
                 for(CALayer *sublayer in child.layer.sublayers) {
@@ -1288,19 +1323,26 @@ static BOOL HGAApplySettingsPanelPart(HGAActionSheetState *state, UIView *view) 
         BOOL anyBright=(hasSelected && selected) || HGASheetViewHasBrightNeutralFill(state,view) ||
             (shadow.superlayer && HGASheetLayerHasBrightNeutralFill(state,shadow,view.traitCollection));
         if(!anyBright) {
-            for(UIView *desc in HGADescendants(view,12)) {
-                if(desc==view || [desc isKindOfClass:UILabel.class] || [desc isKindOfClass:UIImageView.class] || HGAOwnView(desc))continue;
+            for(UIView *desc in HGADescendants(view,16)) {
+                if(desc==view || [desc isKindOfClass:UIImageView.class] || HGAOwnView(desc))continue;
                 if(HGASheetViewHasBrightNeutralFill(state,desc)){anyBright=YES;break;}
+                for(CALayer *sublayer in desc.layer.sublayers) {
+                    if([sublayer.delegate isKindOfClass:UIView.class])continue;
+                    if(HGASheetLayerHasBrightNeutralFill(state,sublayer,desc.traitCollection)){anyBright=YES;break;}
+                }
+                if(anyBright)break;
             }
         }
         HGAApplySheetPlate(state,view,anyBright && HGASheetViewHasBrightNeutralFill(state,view));
         if(shadow.superlayer)
             HGAApplySheetLayer(state,view,shadow,anyBright && HGASheetLayerHasBrightNeutralFill(state,shadow,view.traitCollection));
-        for(UIView *desc in HGADescendants(view,12)) {
-            if(desc==view || [desc isKindOfClass:UILabel.class] || [desc isKindOfClass:UIImageView.class] || HGAOwnView(desc))continue;
+        for(UIView *desc in HGADescendants(view,16)) {
+            if(desc==view || [desc isKindOfClass:UIImageView.class] || HGAOwnView(desc))continue;
             if(CGRectGetWidth(desc.bounds)<vw*0.55 || CGRectGetHeight(desc.bounds)<vh*0.55)continue;
-            BOOL activePlate=anyBright && (selected || HGASheetViewHasBrightNeutralFill(state,desc));
-            HGAApplySheetPlate(state,desc,activePlate);
+            BOOL hasBrightFill=HGASheetViewHasBrightNeutralFill(state,desc);
+            BOOL activePlate=anyBright && ([desc isKindOfClass:UILabel.class] ? hasBrightFill : (selected || hasBrightFill));
+            if(activePlate || [state.plates objectForKey:desc.layer] || ![desc isKindOfClass:UILabel.class])
+                HGAApplySheetPlate(state,desc,activePlate);
             for(CALayer *sublayer in desc.layer.sublayers) {
                 if([sublayer.delegate isKindOfClass:UIView.class])continue;
                 BOOL activeSub=anyBright && (selected || HGASheetLayerHasBrightNeutralFill(state,sublayer,desc.traitCollection));
@@ -1319,8 +1361,8 @@ static BOOL HGAApplySettingsPanelPart(HGAActionSheetState *state, UIView *view) 
             BOOL active=(hasOpt && selected) || (!hasOpt && HGASheetViewHasBrightNeutralFill(state,plate));
             HGAApplySheetPlate(state,plate,active && !plate.hidden);
         }
-        for(UIView *desc in HGADescendants(view,10)) {
-            if(desc==view || desc==plate || [desc isKindOfClass:UILabel.class] || [desc isKindOfClass:UIImageView.class] || HGAOwnView(desc))continue;
+        for(UIView *desc in HGADescendants(view,12)) {
+            if(desc==view || desc==plate || [desc isKindOfClass:UIImageView.class] || HGAOwnView(desc))continue;
             if(HGASheetViewHasBrightNeutralFill(state,desc))HGAApplySheetPlate(state,desc,YES);
             else if([state.plates objectForKey:desc.layer])HGAApplySheetPlate(state,desc,NO);
         }
@@ -1379,12 +1421,28 @@ static BOOL HGAApplySettingsPanelPart(HGAActionSheetState *state, UIView *view) 
                     break;
                 }
             }
+            for(UIView *desc in HGADescendants(view,24)) {
+                if([desc isKindOfClass:UICollectionView.class]) {
+                    for(UIView *sub in desc.subviews) {
+                        if([sub isKindOfClass:UICollectionViewCell.class] || [sub isKindOfClass:UIImageView.class] || HGAOwnView(sub))continue;
+                        if(CGRectGetWidth(sub.bounds)<=100 && CGRectGetHeight(sub.bounds)<=42 &&
+                           HGASheetViewHasBrightNeutralFill(state,sub))
+                            HGAApplySheetPlate(state,sub,YES);
+                    }
+                    break;
+                }
+            }
         }
         return YES;
     }
     if([view isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsBottomItemsView")]) {
-        HGAClearSheetCover(state,view);
-        HGAClearSheetCover(state,HGAViewGetter(view,"containerView",view));
+        if(HGASheetUsesConvertedInk(state)) {
+            HGAClearSheetBackground(state,view);
+            HGAClearSheetBackground(state,HGAViewGetter(view,"containerView",view));
+        } else {
+            HGAClearSheetCover(state,view);
+            HGAClearSheetCover(state,HGAViewGetter(view,"containerView",view));
+        }
         return YES;
     }
     return NO;

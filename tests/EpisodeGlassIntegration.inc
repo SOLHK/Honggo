@@ -315,6 +315,30 @@ static void RunEpisodeGlassChecks(UIView *root) {
             [longDrama.text isEqualToString:@"漫剧 · 灵葫仙缘：葫中藏尽世间粮 · 全20集"],
             @"disabling episode glass restores stacked episode pill full text, mask and trailing stack");
         [stackedEntry removeFromSuperview];
+
+        // 7.4.7.32 split-gap episode pill: [▶] icon far left (x=36..51) and
+        // "观看完整短剧 · 全96集" pushed far right (x=210..364) inside a 396pt capsule.
+        SSShortVideoBottomDistributionView *splitEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(22,0,396,40)];
+        SSShortVideoDistributionContentView *splitContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:splitEntry.bounds];
+        UIImageView *splitPlay=[[UIImageView alloc] initWithFrame:CGRectMake(36,12.5,15,15)];
+        UILabel *splitTitle=[[UILabel alloc] initWithFrame:CGRectMake(55,10,309,20)];
+        splitTitle.font=[UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        splitTitle.textAlignment=NSTextAlignmentRight;
+        splitTitle.text=@"观看完整短剧 · 全96集";
+        [splitContent addSubview:splitPlay];[splitContent addSubview:splitTitle];
+        [splitEntry addSubview:splitContent];[root addSubview:splitEntry];
+        HGAppearanceSet(@"player.episodeGlass",@YES,nil);
+        Layout(splitEntry);
+        Layout(splitEntry);
+        CGRect splitPlayRect=[splitPlay convertRect:splitPlay.bounds toView:splitEntry];
+        CGRect splitTitleTextBounds=[splitTitle textRectForBounds:splitTitle.bounds limitedToNumberOfLines:1];
+        CGRect splitTitleInk=[splitTitle convertRect:splitTitleTextBounds toView:splitEntry];
+        CGFloat splitGap=CGRectGetMinX(splitTitleInk)-CGRectGetMaxX(splitPlayRect);
+        CGFloat splitLeftPad=CGRectGetMinX(splitPlayRect);
+        CGFloat splitRightPad=CGRectGetWidth(splitEntry.bounds)-CGRectGetMaxX(splitTitleInk);
+        Check(splitGap>=0.0 && splitGap<=10.0 && fabs(splitLeftPad-splitRightPad)<=3.0,
+            @"split-gap 观看完整短剧 episode pill compacts the huge icon-to-text gap and centers content symmetrically");
+        [splitEntry removeFromSuperview];
     }@finally {
         [entry removeFromSuperview];[wrapper removeFromSuperview];
         HGAppearanceSet(@"player.episodeGlass",@YES,nil);

@@ -218,7 +218,7 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
                 BOOL dark=(self.overrideUserInterfaceStyle==UIUserInterfaceStyleDark ||
                     (self.overrideUserInterfaceStyle==UIUserInterfaceStyleUnspecified &&
                      self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark));
-                glassEffect.tintColor=[UIColor colorWithWhite:(dark ? 0.10 : 1.0) alpha:(dark ? 0.18 : 0.22)];
+                glassEffect.tintColor=[UIColor colorWithWhite:(dark ? 0.78 : 1.0) alpha:(dark ? 0.18 : 0.24)];
             }
         }
     }
