@@ -294,7 +294,8 @@ static void HGARestoreEpisodeInset(UIView *entry) {
     HGAEpisodeInsetState *state=objc_getAssociatedObject(entry,&HGAEpisodeInsetKey);
     if(!state)return;
     BOOL changed=NO;
-    if(CGRectEqualToRect(entry.bounds,state.appliedBounds)){entry.bounds=state.sourceBounds;changed=YES;}
+    if(fabs(CGRectGetWidth(entry.bounds)-CGRectGetWidth(state.appliedBounds))<0.01 &&
+       fabs(CGRectGetHeight(entry.bounds)-CGRectGetHeight(state.appliedBounds))<0.01){entry.bounds=state.sourceBounds;changed=YES;}
     if(state.sourceCenterX!=state.appliedCenterX && fabs(entry.center.x-state.appliedCenterX)<0.5) {
         entry.center=CGPointMake(state.sourceCenterX,entry.center.y);changed=YES;
     } else if(fabs(CGRectGetMinX(entry.frame)-CGRectGetMinX(state.appliedFrame))<0.5 &&
@@ -311,7 +312,9 @@ static void HGARestoreEpisodeInset(UIView *entry) {
 static void HGAApplyEpisodeInset(UIView *entry,BOOL enabled) {
     HGAEpisodeInsetState *state=objc_getAssociatedObject(entry,&HGAEpisodeInsetKey);
     if(state && state.parent!=entry.superview){HGARestoreEpisodeInset(entry);state=nil;}
-    BOOL keepsAppliedWidth=state && CGRectEqualToRect(entry.bounds,state.appliedBounds);
+    BOOL keepsAppliedWidth=state &&
+        fabs(CGRectGetWidth(entry.bounds)-CGRectGetWidth(state.appliedBounds))<0.01 &&
+        fabs(CGRectGetHeight(entry.bounds)-CGRectGetHeight(state.appliedBounds))<0.01;
     BOOL keepsAppliedLeft=state && fabs(CGRectGetMinX(entry.frame)-CGRectGetMinX(state.appliedFrame))<0.5 &&
         fabs(CGRectGetMinX(state.appliedFrame)-CGRectGetMinX(state.sourceFrame))>=0.5;
     CGRect source=keepsAppliedWidth ? state.sourceBounds : entry.bounds;
@@ -353,7 +356,8 @@ static void HGAApplyEpisodeInset(UIView *entry,BOOL enabled) {
             [entry.superview convertPoint:screenCenter fromView:window].x;
     }
     state.appliedBounds=bounds;state.sourceCenterX=center;state.appliedCenterX=targetCenter;
-    if(!CGRectEqualToRect(entry.bounds,bounds)){entry.bounds=bounds;[entry setNeedsLayout];}
+    if(fabs(CGRectGetWidth(entry.bounds)-CGRectGetWidth(bounds))>0.01 ||
+       fabs(CGRectGetHeight(entry.bounds)-CGRectGetHeight(bounds))>0.01){entry.bounds=bounds;[entry setNeedsLayout];}
     if(fabs(entry.center.x-targetCenter)>0.001)entry.center=CGPointMake(targetCenter,entry.center.y);
     state.appliedFrame=entry.frame;
 }
@@ -1129,7 +1133,7 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
 
 static void HGARestoreEpisodeContentWidth(HGAEpisodeSurfaceState *state) {
     UIView *view=state.view;
-    if(state.resizedContent && CGRectGetWidth(view.frame)==state.appliedWidth) {
+    if(state.resizedContent && fabs(CGRectGetWidth(view.frame)-state.appliedWidth)<0.01) {
         CGRect frame=view.frame;frame.size.width=state.sourceWidth;view.frame=frame;
     }
     state.resizedContent=NO;
@@ -1271,8 +1275,8 @@ static void HGAApplyEpisodeCorners(UIView *entry,BOOL enabled,CGFloat radius) {
             // against the same width as the glass and keep the 44pt hit target.
             CGRect frame=content.frame;
             CGFloat width=CGRectGetWidth(frame),target=CGRectGetWidth(entry.bounds);
-            if(fabs(CGRectGetMinX(frame)-CGRectGetMinX(entry.bounds))<0.5 && width!=target) {
-                if(!state.resizedContent || width!=state.appliedWidth)state.sourceWidth=width;
+            if(fabs(CGRectGetMinX(frame)-CGRectGetMinX(entry.bounds))<0.5 && fabs(width-target)>0.01) {
+                if(!state.resizedContent || fabs(width-state.appliedWidth)>0.01)state.sourceWidth=width;
                 state.resizedContent=YES;state.appliedWidth=target;
                 frame.size.width=target;content.frame=frame;
             }
