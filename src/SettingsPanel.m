@@ -762,10 +762,14 @@ static UIButton *HGSettingsCapsule(UIButtonConfiguration *style,NSString *title,
 }
 
 static UIBarButtonItem *HGSettingsCapsuleItem(UIButton *button,CGSize size) {
-    button.frame=(CGRect){CGPointZero,size};
-    [button.widthAnchor constraintGreaterThanOrEqualToConstant:size.width].active=YES;
-    [button.heightAnchor constraintEqualToConstant:size.height].active=YES;
-    UIBarButtonItem *item=[[UIBarButtonItem alloc] initWithCustomView:button];
+    // A bare configured UIButton is resized by the navigation bar to its own title.
+    UIView *slot=[[UIView alloc] initWithFrame:(CGRect){CGPointZero,size}];
+    [slot.widthAnchor constraintEqualToConstant:size.width].active=YES;
+    [slot.heightAnchor constraintEqualToConstant:size.height].active=YES;
+    button.frame=slot.bounds;
+    button.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    [slot addSubview:button];
+    UIBarButtonItem *item=[[UIBarButtonItem alloc] initWithCustomView:slot];
     if (@available(iOS 26.0,*)) item.hidesSharedBackground=YES;
     return item;
 }
@@ -813,11 +817,10 @@ static UIBarButtonItem *HGSettingsCapsuleItem(UIButton *button,CGSize size) {
     style.baseForegroundColor=UIColor.labelColor;
     UIButton *version=HGSettingsCapsule(style,HG_PLUGIN_VERSION,@"honggo.settings.version",self,@selector(showReleaseNotes:));
     UIButton *done=HGSettingsCapsule(style,@"完成",@"honggo.settings.done",self,@selector(closeSettings));
-    CGSize versionSize=CGSizeMake(MAX(44,ceil(version.intrinsicContentSize.width)),40);
-    CGSize doneSize=CGSizeMake(MAX(56,ceil(done.intrinsicContentSize.width+4)),40);
+    CGSize size=CGSizeMake(MAX(44,ceil(MAX(version.intrinsicContentSize.width,done.intrinsicContentSize.width))),44);
     version.accessibilityLabel=[NSString stringWithFormat:@"版本 %@，更新记录",HG_PLUGIN_VERSION];
-    self.navigationItem.leftBarButtonItem=HGSettingsCapsuleItem(version,versionSize);
-    self.navigationItem.rightBarButtonItem=HGSettingsCapsuleItem(done,doneSize);
+    self.navigationItem.leftBarButtonItem=HGSettingsCapsuleItem(version,size);
+    self.navigationItem.rightBarButtonItem=HGSettingsCapsuleItem(done,size);
     self.rootCategories = @[
         @{@"kind": @"appearance", @"group": @"chrome", @"title": @"页面与导航", @"id": @"honggo.settings.category.chrome"},
         @{@"kind": @"appearance", @"group": @"player", @"title": @"播放页", @"id": @"honggo.settings.category.player"},

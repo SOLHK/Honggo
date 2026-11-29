@@ -992,8 +992,15 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
             [transition.bgView.backgroundColor isEqual:UIColor.clearColor],@"share also uses the untinted backdrop");
         if(!reduced) {
             HGAppearanceSet(@"panels.shareMaterial",@"blur",nil);Layout(nativeSharePanel);
+            BOOL frostedShare=NO;
+            if(@available(iOS 26.0,*)) {
+                frostedShare=nativeGlass && [nativeSharePanel.effect isKindOfClass:UIGlassEffect.class] &&
+                    ((UIGlassEffect *)nativeSharePanel.effect).tintColor!=nil &&
+                    [[nativeSharePanel valueForKey:@"style"] isEqual:@"frosted"];
+            }
+            BOOL fallbackShare=!nativeGlass && [nativeSharePanel.effect isKindOfClass:UIBlurEffect.class];
             Check(!Find(shareSheet,@"honggo.appearance.sheet.video") && shareSheet.subviews.firstObject==nativeSharePanel &&
-                [nativeSharePanel.effect isKindOfClass:UIBlurEffect.class] && [HGAppearanceString(@"panels.longpressMaterial") isEqual:@"inherit"],
+                (frostedShare || fallbackShare) && [HGAppearanceString(@"panels.longpressMaterial") isEqual:@"inherit"],
                 @"the short share sheet switches to its own translucent blur without injecting a duplicate video portal");
             HGAppearanceSet(@"panels.shareMaterial",@"inherit",nil);
         }
