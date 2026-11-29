@@ -1504,12 +1504,9 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
     state.nativeClear=clear;
     HGAApplySheetAppearanceStyle(state,clear || (share && !reduceTransparency));
     NSString *renderStyle=material;
-    if(clear && !share) {
-        if(episodes && [material isEqual:@"regular"])renderStyle=@"clear";
-        else if(comment && [commentMaterial isEqual:@"inherit"] && [material isEqual:@"regular"])renderStyle=@"clear";
-    }
     HGAInstallGlass(surface,renderStyle,clear?0:radius,opacity);
     HGAAppearanceMaterial *glass=HGAState(surface,NO).glass;
+    glass.panelSurface=YES;
     UIView *sheetTransition=HGASheetTransition(surface);
     if((share || comment || episodes) && sheetTransition) {
         // Clear opaque modal navigation wrappers (e.g. FQVModalNavigationController)

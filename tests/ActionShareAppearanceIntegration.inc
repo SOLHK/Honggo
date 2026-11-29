@@ -274,10 +274,14 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     if(@available(iOS 26.0,*)) {
         if(HGNativeGlassConfigured() && !UIAccessibilityIsReduceTransparencyEnabled()) {
             Layout(material);
+            UIColor *commentTint=((UIGlassEffect *)material.effect).tintColor;
+            CGFloat cta=commentTint ? CGColorGetAlpha(commentTint.CGColor) : 0;
             Check([material.effect isKindOfClass:UIGlassEffect.class] &&
+                [[material valueForKey:@"style"] isEqual:@"regular"] &&
+                commentTint!=nil && cta>=0.20 && cta<=0.45 &&
                 [material.contentView.backgroundColor isEqual:UIColor.clearColor] &&
                 [transition.bgView.backgroundColor isEqual:UIColor.clearColor],
-                @"comment liquid glass keeps the optical surface with no color layer or transition scrim");
+                @"comment regular liquid glass keeps balanced density without downgrading to clear or adding a color layer");
         }
     }
     NSString *savedCommentMaterial=HGAppearanceString(@"panels.commentMaterial");
@@ -752,7 +756,9 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         BOOL clearOptics=NO;
         if(@available(iOS 26.0,*)) {
             if(nativeGlass && [base.effect isKindOfClass:UIGlassEffect.class]) {
-                clearOptics=[paint isEqual:UIColor.clearColor] && !((UIGlassEffect *)base.effect).tintColor &&
+                UIColor *panelTint=((UIGlassEffect *)base.effect).tintColor;
+                CGFloat ta=panelTint ? CGColorGetAlpha(panelTint.CGColor) : 0;
+                clearOptics=[paint isEqual:UIColor.clearColor] && panelTint!=nil && ta>=0.20 && ta<=0.45 &&
                     !base.clipsToBounds && !panel.view.clipsToBounds &&
                     fabs([base effectiveRadiusForCorner:UIRectCornerTopLeft]-28)<0.01 &&
                     fabs([base effectiveRadiusForCorner:UIRectCornerBottomRight]-28)<0.01;

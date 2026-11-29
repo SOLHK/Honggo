@@ -651,6 +651,8 @@ static UIViewController *HGAHeaderToolOwner(UIView *source,SEL selector) {
         if (pan==self.observedPagePan && self.channelLensTracking && pan.state==UIGestureRecognizerStateEnded) {
             if (!self.pageCoasting) {
                 self.pageCoasting=[CADisplayLink displayLinkWithTarget:self selector:@selector(followPageDeceleration:)];
+                if (@available(iOS 15.0, *))
+                    self.pageCoasting.preferredFrameRateRange=CAFrameRateRangeMake(80,120,120);
                 [self.pageCoasting addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
             }
             return;
@@ -691,9 +693,14 @@ static UIViewController *HGAHeaderToolOwner(UIView *source,SEL selector) {
     [self previewSegment:origin+MAX(-1,MIN(1,direction*travel.x/stride)) liftAnimated:NO];
 }
 // The channel rail owns a touch from contact through release, including a
-// stationary hold before a slow drag. Page swipes outside it remain native.
+// stationary hold before a slow drag in either direction. Page swipes outside
+// it remain native.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
-    return [other isKindOfClass:UIPanGestureRecognizer.class] && [gesture.view isDescendantOfView:other.view];
+    return [other isKindOfClass:UIPanGestureRecognizer.class] &&
+        gesture.view.window && other.view.window==gesture.view.window;
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    return NO;
 }
 - (void)scrubChannels:(UIGestureRecognizer *)pan {
     UIControl<HGAHeaderSelecting> *control=self.channelControl;
@@ -869,11 +876,24 @@ static void HGAKeepCompactHeaderSideTools(UIView *header,HGAHeaderInsetState *st
 @interface HGAFixedChannelPan : UIPanGestureRecognizer
 @property(nonatomic,weak) UIPanGestureRecognizer *nativePan;
 @end
+static BOOL HGAIsHorizontalHostPushPan(UIGestureRecognizer *other,UIScrollView *pagerScroll) {
+    if (![other isKindOfClass:UIPanGestureRecognizer.class] ||
+        [other isKindOfClass:UIScreenEdgePanGestureRecognizer.class] ||
+        [other isKindOfClass:HGAFixedChannelPan.class]) return NO;
+    if ([other.view isKindOfClass:UIScrollView.class] &&
+        ((UIScrollView *)other.view).panGestureRecognizer==other) return NO;
+    if ([other.view.accessibilityIdentifier hasPrefix:@"honggo.appearance."]) return NO;
+    if (other.view && [other.view isKindOfClass:objc_lookUpClass("FQVShortVideoProgressView")]) return NO;
+    return other.view.window && other.view.window==pagerScroll.window;
+}
 @implementation HGAFixedChannelPan
 - (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other {
-    return other==self.nativePan;
+    if (other==self.nativePan) return YES;
+    return HGAIsHorizontalHostPushPan(other,(UIScrollView *)self.view);
 }
 @end
+
+static NSHashTable *HGAAllFixedChannelPagers;
 
 @interface HGAFixedChannelPager : NSObject <UIGestureRecognizerDelegate>
 @property(nonatomic,weak) UIView *categories;
@@ -903,7 +923,8 @@ static void HGAKeepCompactHeaderSideTools(UIView *header,HGAHeaderInsetState *st
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
-    return other==self.pan.nativePan;
+    if (other==self.pan.nativePan) return YES;
+    return [self isFiltering] && HGAIsHorizontalHostPushPan(other,(UIScrollView *)self.pan.view);
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
@@ -950,7 +971,10 @@ static void HGAKeepCompactHeaderSideTools(UIView *header,HGAHeaderInsetState *st
 - (BOOL)gestureRecognizerShouldBegin:(UIPanGestureRecognizer *)gesture {
     if (![self isFiltering] || ((UIScrollView *)self.pan.view).isDecelerating) return NO;
     CGPoint velocity=[gesture velocityInView:self.pan.view];
-    return fabs(velocity.x)>fabs(velocity.y) && [self nextVisibleChannelForTravel:velocity.x]!=NSNotFound;
+    CGPoint travel=[gesture translationInView:self.pan.view];
+    CGFloat dx=fabs(velocity.x)>1.0 ? velocity.x : travel.x;
+    CGFloat dy=fabs(velocity.x)>1.0 ? velocity.y : travel.y;
+    return fabs(dx)>fabs(dy) && [self nextVisibleChannelForTravel:dx]!=NSNotFound;
 }
 
 - (void)page:(UIPanGestureRecognizer *)gesture {
@@ -982,18 +1006,24 @@ static void HGAKeepCompactHeaderSideTools(UIView *header,HGAHeaderInsetState *st
 static BOOL HGAHomePagerHandlesEpisodeSwipe(UIViewController *owner) {
     if (![owner isKindOfClass:UIViewController.class]) return NO;
     UIView *view=owner.viewIfLoaded;
-    if (!view.window) return NO;
+    UIWindow *win=view.window;
+    if (!win) return NO;
     if ([owner isKindOfClass:objc_lookUpClass("SSVideoSeriesFeedViewController")]) {
-        UIView *container=HGAViewGetter(owner,"containerView",view);
-        view=HGAViewGetter(container,"contentScrollView",container);
+        UIView *container=HGAViewGetter(owner,"containerView",view) ?: HGAViewGetter(owner,"listContainerView",view);
+        UIView *scroll=HGAViewGetter(container,"contentScrollView",container);
+        if (scroll) view=scroll;
     }
-    for (; view && view!=view.window; view=view.superview) {
+    for (; view && view!=win; view=view.superview) {
         if (![view isKindOfClass:UIScrollView.class]) continue;
         for (UIGestureRecognizer *recognizer in view.gestureRecognizers) {
             if (![recognizer isKindOfClass:HGAFixedChannelPan.class]) continue;
             HGAFixedChannelPager *pager=(id)recognizer.delegate;
             if ([pager isFiltering] && [pager nextVisibleChannelForTravel:-1]!=NSNotFound) return YES;
         }
+    }
+    for (HGAFixedChannelPager *pager in HGAAllFixedChannelPagers.allObjects) {
+        if (pager.pan.view.window==win && [pager isFiltering] &&
+            [pager nextVisibleChannelForTravel:-1]!=NSNotFound) return YES;
     }
     return NO;
 }
@@ -1104,6 +1134,8 @@ static void HGAUpdateChannelPager(UIView *categories,HGAHeaderChannelLayout *lay
     state.pan.nativePan = scroll.panGestureRecognizer;
     state.pan.maximumNumberOfTouches = 1;
     [scroll addGestureRecognizer:state.pan];
+    if (!HGAAllFixedChannelPagers) HGAAllFixedChannelPagers=[NSHashTable weakObjectsHashTable];
+    [HGAAllFixedChannelPagers addObject:state];
     objc_setAssociatedObject(categories,&HGAHeaderPagerKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // A native pan settling on a 0.01pt-hidden title still exposes that page.
     // The mounted filtered pager uses the host's selection API on release.
@@ -1719,6 +1751,7 @@ static BOOL HGAApplyHeaderChannelControl(UIView *header,HGAHeaderInsetState *sta
         for (UIView *hit in (glassButtons ?: @[control])) {
             UILongPressGestureRecognizer *scrub=[[UILongPressGestureRecognizer alloc] initWithTarget:state action:@selector(scrubChannels:)];
             scrub.minimumPressDuration=0;
+            scrub.allowableMovement=1000;
             scrub.delaysTouchesBegan=(glassButtons==nil);
             scrub.cancelsTouchesInView=YES;
             scrub.delegate=state;

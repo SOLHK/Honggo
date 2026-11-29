@@ -164,6 +164,12 @@ int main(void) {@autoreleasepool {
     Check(unique && keys.count>100,@"every visual option has one stable key");
     Check(defaults && [onWhenEnabled isSubsetOfSet:keys] && !HGAppearanceEnabled(),
         @"appearance remains opt-in with the new scoped defaults ready under its master switch");
+    Check(!HGAppearanceFlag(@"player.hideExitCollectPopup") &&
+        HGAppearanceSet(@"player.hideExitCollectPopup",@YES,nil) &&
+        HGAppearanceFlag(@"player.hideExitCollectPopup") &&
+        [HGAppearanceSearch(@"退出收藏").firstObject[@"key"] isEqual:@"player.hideExitCollectPopup"] &&
+        HGAppearanceSet(@"player.hideExitCollectPopup",@NO,nil),
+        @"hide exit-collect popup defaults off, persists, and is discoverable via search");
     Check(HGAppearanceFlag(@"player.homePreviewRepair") &&
         [[HGAppearanceSearch(@"首页预览 错集") valueForKey:@"key"] isEqual:@[@"player.homePreviewRepair"]],
         @"the preview episode setting defaults on and can be found by the reported symptom");

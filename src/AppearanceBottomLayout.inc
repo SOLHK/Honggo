@@ -178,6 +178,10 @@ static void HGAUpdateFeedProgressWidth(UIView *view) {
     }
     UIView *progress=isProgress ? view : HGALazyControlSubview(control,"_progressContainer","progressContainer");
     if(!progress)return;
+    if(HGAProgressIsScrubbing(progress)) {
+        HGARestoreFeedRailDrawing(progress);
+        return;
+    }
     BOOL enabled=HGAppearanceEnabled() && progress.window;
     CGFloat x=enabled ? HGAppearanceNumber(@"layout.progress.x") : 0;
     CGFloat y=enabled ? HGAppearanceNumber(@"layout.progress.y") : 0;

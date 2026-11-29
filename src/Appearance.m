@@ -273,10 +273,19 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
         });
     } else if (progressStyle && !strcmp(encoding,"v24@0:8Q16")) {
         replacement=imp_implementationWithBlock(^(UIView *progress,NSUInteger state) {
+            BOOL scrubbing=(state!=0);
+            if(NSThread.isMainThread)HGAProgressScrubStateChanged(progress,scrubbing);
             ((void(*)(id,SEL,NSUInteger))original)(progress,selector,state);
             if(!HGAApplying && NSThread.isMainThread && progress.window && !HGFeedSidebarOwnsLayout(progress.window)) {
                 HGAApplying=YES;
-                @try {HGAUpdateFeedProgressWidth(progress);HGAUpdateBottomLayoutForView(progress);}
+                @try {
+                    if(scrubbing) {
+                        HGARestoreFeedRailDrawing(progress);
+                    } else {
+                        HGAUpdateFeedProgressWidth(progress);
+                        HGAUpdateBottomLayoutForView(progress);
+                    }
+                }
                 @finally {HGAApplying=NO;}
             }
         });
@@ -473,7 +482,10 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                     HGVideoBackdropPrepareRendererTransfer(object);
                     HGATracePlayerTransfer(object,selector,argument,invocation,@"prepared");
                 }
-                if(guarded && (episodeMove || (episodeRender && !wasApplying)))HGAApplyEpisodeCorners(object,NO,0);
+                if(guarded && (episodeMove || (episodeRender && !wasApplying))) {
+                    HGAApplyEpisodeCorners(object,NO,0);
+                    HGARestoreEpisodeLabels(object);
+                }
                 if(guarded && episodeWrapper && bottomMove)HGAEpisodeWrapperWillMove(object);
                 if(guarded && bottomMove && [className isEqual:@"FQVShortVideoProgressView"])HGARestoreFeedRailDrawing(object);
                 if(guarded && (episodeMove || bottomMove))HGARestoreBottomLayoutForView(object);
@@ -739,6 +751,7 @@ void HGInstallAppearance(void) {
         if (!HGAHooks) HGAHooks=[NSMutableDictionary dictionary];
         HGAInstallEpisodeMedia();
         HGAInstallSeriesNavigation();
+        HGAInstallExitCollectGuard();
         HGAInstallHeaderLayoutAdapters();
         Class leftInfo=objc_lookUpClass("FQVShortVideoBaseLeftContainerView");
         Class portraitHUD=objc_lookUpClass("FQVShortVideoVPlayerControlView");

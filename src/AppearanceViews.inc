@@ -12,6 +12,7 @@ static BOOL HGAUsesNativeGlass(NSString *style) {
 @property(nonatomic,strong) UIColor *overlayColor;
 @property(nonatomic) BOOL interactiveGlass;
 @property(nonatomic) BOOL untintedGlass;
+@property(nonatomic) BOOL panelSurface;
 @property(nonatomic) BOOL lightContourRim;
 @property(nonatomic) CGFloat materialCornerRadius;
 @property(nonatomic,strong) CALayer *gaussianBackdrop;
@@ -68,6 +69,9 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
 
 @implementation HGAAppearanceMaterial {
     uint64_t _materialKey;
+    CGRect _lastRimBounds;
+    CGFloat _lastRimRadius;
+    BOOL _lastRimClips;
 }
 - (void)setMaterialSignature:(NSString *)materialSignature {
     _materialSignature=[materialSignature copy];
@@ -87,6 +91,10 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
 - (void)setUntintedGlass:(BOOL)untintedGlass {
     if(_untintedGlass==untintedGlass)return;
     _untintedGlass=untintedGlass;self.materialSignature=nil;[self setNeedsLayout];
+}
+- (void)setPanelSurface:(BOOL)panelSurface {
+    if(_panelSurface==panelSurface)return;
+    _panelSurface=panelSurface;self.materialSignature=nil;[self setNeedsLayout];
 }
 - (void)setLightContourRim:(BOOL)lightContourRim {
     if(_lightContourRim==lightContourRim)return;
@@ -124,15 +132,16 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     uint64_t effectiveStyle=(uint64_t)(((self.overrideUserInterfaceStyle!=UIUserInterfaceStyleUnspecified ?
         self.overrideUserInterfaceStyle : self.traitCollection.userInterfaceStyle) + 1) & 0xF);
     return (1ULL << 63) | (styleBits << 28) | (opacityBits << 12) | (effectiveStyle << 8) |
+        ((self.panelSurface ? 1ULL : 0ULL) << 4) |
         ((HGNativeGlassConfigured() ? 1ULL : 0ULL) << 3) |
         ((self.interactiveGlass ? 1ULL : 0ULL) << 2) |
         ((UIAccessibilityIsReduceTransparencyEnabled() ? 1ULL : 0ULL) << 1) |
         (self.untintedGlass ? 1ULL : 0ULL);
 }
 - (NSString *)currentMaterialSignature {
-    return [NSString stringWithFormat:@"%@/%d/%d/%ld/%d/%.3f/%d",self.style,
+    return [NSString stringWithFormat:@"%@/%d/%d/%ld/%d/%.3f/%d/%d",self.style,
         HGNativeGlassConfigured(),self.interactiveGlass,(long)self.traitCollection.userInterfaceStyle,
-        UIAccessibilityIsReduceTransparencyEnabled(),self.overlayOpacity,self.untintedGlass];
+        UIAccessibilityIsReduceTransparencyEnabled(),self.overlayOpacity,self.untintedGlass,self.panelSurface];
 }
 - (void)requestMaterialRefresh {
     if(!_materialSignature || [self currentMaterialKey]!=_materialKey)[self setNeedsLayout];
@@ -158,38 +167,47 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     BOOL wantsRim=self.lightContourRim && self.traitCollection.userInterfaceStyle!=UIUserInterfaceStyleDark &&
         !UIAccessibilityIsReduceTransparencyEnabled();
     if(wantsRim) {
-        if(!self.contourRimLayer) {
+        BOOL created=!self.contourRimLayer;
+        if(created) {
             self.contourRimLayer=[CAShapeLayer layer];
             self.contourRimLayer.zPosition=1000;
+            _lastRimBounds=CGRectNull;
         }
         if(self.contourRimLayer.superlayer!=self.layer)
             [self.layer addSublayer:self.contourRimLayer];
         CGRect rimBounds=self.bounds;
-        CGFloat scale=MAX(1.0,self.traitCollection.displayScale);
-        CGFloat strokeW=MAX(0.85,2.0/scale);
-        CGRect strokeRect=CGRectInset(rimBounds,strokeW*0.5,strokeW*0.5);
         CGFloat rimRadius=self.materialCornerRadius>0 ?
             MIN(self.materialCornerRadius,MIN(rimBounds.size.width,rimBounds.size.height)*0.5) :
             MIN(rimBounds.size.width,rimBounds.size.height)*0.5;
-        CGFloat strokeRadius=MAX(0,rimRadius-strokeW*0.5);
-        UIBezierPath *rimPath=[UIBezierPath bezierPathWithRoundedRect:strokeRect cornerRadius:strokeRadius];
-        UIBezierPath *shadowPath=[UIBezierPath bezierPathWithRoundedRect:rimBounds cornerRadius:rimRadius];
-        [CATransaction begin];[CATransaction setDisableActions:YES];
-        self.contourRimLayer.frame=rimBounds;
-        self.contourRimLayer.path=rimPath.CGPath;
-        self.contourRimLayer.lineWidth=strokeW;
-        self.contourRimLayer.strokeColor=[UIColor colorWithWhite:0 alpha:0.22].CGColor;
-        self.contourRimLayer.fillColor=[UIColor colorWithWhite:0 alpha:0.035].CGColor;
-        self.contourRimLayer.shadowColor=UIColor.blackColor.CGColor;
-        self.contourRimLayer.shadowOpacity=self.clipsToBounds ? 0.0f : 0.08f;
-        self.contourRimLayer.shadowRadius=1.6;
-        self.contourRimLayer.shadowOffset=CGSizeMake(0,0.75);
-        self.contourRimLayer.shadowPath=shadowPath.CGPath;
-        self.contourRimLayer.hidden=NO;
-        [CATransaction commit];
+        if(created || !CGRectEqualToRect(_lastRimBounds,rimBounds) ||
+           fabs(_lastRimRadius-rimRadius)>0.01 || _lastRimClips!=self.clipsToBounds) {
+            _lastRimBounds=rimBounds;
+            _lastRimRadius=rimRadius;
+            _lastRimClips=self.clipsToBounds;
+            CGFloat scale=MAX(1.0,self.traitCollection.displayScale);
+            CGFloat strokeW=MAX(0.85,2.0/scale);
+            CGRect strokeRect=CGRectInset(rimBounds,strokeW*0.5,strokeW*0.5);
+            CGFloat strokeRadius=MAX(0,rimRadius-strokeW*0.5);
+            UIBezierPath *rimPath=[UIBezierPath bezierPathWithRoundedRect:strokeRect cornerRadius:strokeRadius];
+            UIBezierPath *shadowPath=[UIBezierPath bezierPathWithRoundedRect:rimBounds cornerRadius:rimRadius];
+            [CATransaction begin];[CATransaction setDisableActions:YES];
+            self.contourRimLayer.frame=rimBounds;
+            self.contourRimLayer.path=rimPath.CGPath;
+            self.contourRimLayer.lineWidth=strokeW;
+            self.contourRimLayer.strokeColor=[UIColor colorWithWhite:0 alpha:0.22].CGColor;
+            self.contourRimLayer.fillColor=[UIColor colorWithWhite:0 alpha:0.035].CGColor;
+            self.contourRimLayer.shadowColor=UIColor.blackColor.CGColor;
+            self.contourRimLayer.shadowOpacity=self.clipsToBounds ? 0.0f : 0.08f;
+            self.contourRimLayer.shadowRadius=1.6;
+            self.contourRimLayer.shadowOffset=CGSizeMake(0,0.75);
+            self.contourRimLayer.shadowPath=shadowPath.CGPath;
+            self.contourRimLayer.hidden=NO;
+            [CATransaction commit];
+        }
     } else if(self.contourRimLayer) {
         [self.contourRimLayer removeFromSuperlayer];
         self.contourRimLayer=nil;
+        _lastRimBounds=CGRectNull;
     }
     uint64_t key=[self currentMaterialKey];
     if(_materialSignature && key==_materialKey)return;
@@ -218,7 +236,12 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
                 BOOL dark=(self.overrideUserInterfaceStyle==UIUserInterfaceStyleDark ||
                     (self.overrideUserInterfaceStyle==UIUserInterfaceStyleUnspecified &&
                      self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark));
-                glassEffect.tintColor=[UIColor colorWithWhite:(dark ? 0.78 : 1.0) alpha:(dark ? 0.18 : 0.24)];
+                glassEffect.tintColor=[UIColor colorWithWhite:(dark ? 0.78 : 1.0) alpha:(dark ? 0.22 : 0.30)];
+            } else if(self.panelSurface && [self.style isEqual:@"regular"]) {
+                BOOL dark=(self.overrideUserInterfaceStyle==UIUserInterfaceStyleDark ||
+                    (self.overrideUserInterfaceStyle==UIUserInterfaceStyleUnspecified &&
+                     self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark));
+                glassEffect.tintColor=[UIColor colorWithWhite:(dark ? 0.14 : 0.96) alpha:(dark ? 0.28 : 0.34)];
             }
         }
     }

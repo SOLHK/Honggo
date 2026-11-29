@@ -61,6 +61,7 @@ static char HGAFeedDockItemPartKey;
 @property(nonatomic) BOOL lastSystemManaged;
 @property(nonatomic) CGRect systemProbeFrame;
 @property(nonatomic) CGRect systemCapsuleFrame;
+@property(nonatomic) CGRect lastExpandedCapsuleInWindow;
 @property(nonatomic) NSInteger systemHostSelection;
 @property(nonatomic) BOOL systemDockActive;
 @property(nonatomic) BOOL quietSystemTouches;
@@ -268,15 +269,20 @@ static CGRect HGADockRectInView(UIView *coordinateView) {
 }
 static CGRect HGAExpandedCapsuleInWindow(UIWindow *window) {
     if(!window || !HGAppearanceDockEnabled())return CGRectNull;
+    CGRect cached=CGRectNull;
     for(UIView *bar in HGABars.allObjects) {
         HGAAppearanceDock *dock=objc_getAssociatedObject(bar,&HGADockKey);
-        if(dock.window==window && !dock.collapsed && HGAVisible(dock.capsule)) {
-            if([dock usesFeedMotion] && !CGRectIsEmpty(dock.feedCapsuleAtRest))
-                return [dock convertRect:dock.feedCapsuleAtRest toView:window];
-            return [dock.capsule convertRect:dock.capsule.bounds toView:window];
+        if(dock.window==window && !dock.collapsed) {
+            if(HGAVisible(dock.capsule)) {
+                if([dock usesFeedMotion] && !CGRectIsEmpty(dock.feedCapsuleAtRest))
+                    return [dock convertRect:dock.feedCapsuleAtRest toView:window];
+                return [dock.capsule convertRect:dock.capsule.bounds toView:window];
+            }
+            if(CGRectIsNull(cached) && !CGRectIsEmpty(dock.lastExpandedCapsuleInWindow))
+                cached=dock.lastExpandedCapsuleInWindow;
         }
     }
-    return CGRectNull;
+    return cached;
 }
 static void HGAInvalidateDockDependentLayout(UIWindow *window) {
     BOOL sync=HGAppearanceFlag(@"player.episodeDockWidth");
@@ -1815,6 +1821,9 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     if(!CGRectEqualToRect(self.capsule.bounds,targetCapsuleBounds))self.capsule.bounds=targetCapsuleBounds;
     if(CGAffineTransformIsIdentity(self.capsule.transform) && !CGPointEqualToPoint(self.capsule.center,targetCapsuleCenter))
         self.capsule.center=targetCapsuleCenter;
+    if(!self.collapsed && self.window && !CGRectIsEmpty(actual)) {
+        self.lastExpandedCapsuleInWindow=[self convertRect:actual toView:self.window];
+    }
     CGRect extraFrame=CGRectMake(CGRectGetMaxX(actual)+HGADockAccessoryGap,rowTop+(rowHeight-circle)/2,circle,circle);
     if(CGAffineTransformIsIdentity(self.extra.transform)) {
         if(!CGRectEqualToRect(self.extra.frame,extraFrame))self.extra.frame=extraFrame;
@@ -2534,7 +2543,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         [self applyFeedMotion:_feedSpring.progress];
         return;
     }
-    [UIView animateWithDuration:glyph?0.24:0.30 delay:0 usingSpringWithDamping:glyph?0.64:0.72 initialSpringVelocity:glyph?0.5:0
+    [UIView animateWithDuration:glyph?0.34:0.42 delay:0 usingSpringWithDamping:glyph?0.56:0.64 initialSpringVelocity:glyph?0.8:0.2
         options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{
             previous.imageView.transform=CGAffineTransformIdentity;
             previous.titleLabel.transform=CGAffineTransformIdentity;
@@ -2619,11 +2628,11 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     [self showSelectionMotionMaterial];
     [self animateMotionGlyph:button];
     BOOL liquidSwell=HGADockLiquidSelection();
-    [UIView animateWithDuration:0.28 delay:0 usingSpringWithDamping:0.66 initialSpringVelocity:0.75
+    [UIView animateWithDuration:0.40 delay:0 usingSpringWithDamping:0.62 initialSpringVelocity:0.9
         options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{
-            self.dragLens.transform=liquidSwell ? CGAffineTransformMakeScale(1.03,1.07) : CGAffineTransformIdentity;
+            self.dragLens.transform=liquidSwell ? CGAffineTransformMakeScale(1.06,1.10) : CGAffineTransformIdentity;
             self.selection.transform=(liquidSwell && (!self.dragLens || self.dragLens.hidden)) ?
-                CGAffineTransformMakeScale(1.0,1.06) : CGAffineTransformIdentity;
+                CGAffineTransformMakeScale(1.07,1.11) : CGAffineTransformIdentity;
             [self positionDragSelection:position];
         } completion:nil];
 }
@@ -2729,19 +2738,34 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     }
     NSUInteger generation=++self.selectionGeneration;
     self.selectionSettling=YES;
+    // Capture the in-flight visual position before applying the settled tab state
+    // so quick cross-tab taps carry smooth underdamped spring travel instead of snapping.
+    CALayer *presSel=self.selection.layer.presentationLayer;
+    CGRect liveSelFrame=(presSel && !CGRectIsEmpty(presSel.bounds)) ?
+        CGRectMake(presSel.position.x-presSel.bounds.size.width*0.5,presSel.position.y-presSel.bounds.size.height*0.5,
+            presSel.bounds.size.width,presSel.bounds.size.height) :
+        CGRectMake(self.selection.center.x-self.selection.bounds.size.width*0.5,
+            self.selection.center.y-self.selection.bounds.size.height*0.5,
+            self.selection.bounds.size.width,self.selection.bounds.size.height);
     // Apply the host's settled tab state outside the animation transaction.
     // The animation below changes only the selection and its highlight.
     [self renderGeometry];
     CGRect resting=self.restingSelectionFrame;
     [self animateMotionGlyph:nil];
-    CGFloat springVelocity=0;
+    CGFloat springVelocity=0.4;
     if(!CGRectIsNull(resting)) {
-        CGFloat dx=CGRectGetMidX(resting)-CGRectGetMidX(self.selection.frame);
+        CGFloat dx=CGRectGetMidX(resting)-CGRectGetMidX(liveSelFrame);
+        if(fabs(dx)>1.5) {
+            [UIView performWithoutAnimation:^{
+                [self.selection.layer removeAllAnimations];
+                [self placeSelection:liveSelFrame];
+            }];
+        }
         if(fabs(releaseVelocity)>10.0 && fabs(dx)>2.0) {
             CGFloat toward=(dx>=0 ? releaseVelocity : -releaseVelocity)/MAX(40.0,fabs(dx));
-            springVelocity=MIN(4.0,MAX(-1.5,toward));
+            springVelocity=MIN(4.5,MAX(-1.5,toward));
         } else if(fabs(dx)>4.0) {
-            springVelocity=0.4;
+            springVelocity=1.2;
         }
     }
     BOOL fadeLens=self.dragLens && !self.dragLens.hidden &&
@@ -2749,14 +2773,14 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     if(fadeLens) {
         // Keep the pure refractive lens unclouded during travel, then crossfade
         // smoothly into the recessed resting thumb as the spring lands.
-        [UIView animateWithDuration:0.12 delay:0.06
+        [UIView animateWithDuration:0.14 delay:0.08
             options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction|UIViewAnimationOptionCurveEaseOut
             animations:^{
                 self.dragLens.alpha=0;
                 if(self.restingSelectionColor)self.selection.backgroundColor=self.restingSelectionColor;
             } completion:nil];
     }
-    [UIView animateWithDuration:0.36 delay:0 usingSpringWithDamping:0.68 initialSpringVelocity:springVelocity
+    [UIView animateWithDuration:0.48 delay:0 usingSpringWithDamping:0.60 initialSpringVelocity:springVelocity
         options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
         animations:^{
             if(!CGRectIsNull(resting))[self placeSelection:resting];
@@ -3344,7 +3368,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     target.dock=self;
     CADisplayLink *link=[CADisplayLink displayLinkWithTarget:target selector:@selector(advance:)];
     if(@available(iOS 15.0,*)) {
-        link.preferredFrameRateRange=CAFrameRateRangeMake(60,120,120);
+        link.preferredFrameRateRange=CAFrameRateRangeMake(80,120,120);
     }
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     self.feedDisplayLink=link;
@@ -3475,7 +3499,9 @@ static void HGARefreshSheetDockVisibility(UIWindow *window) {
         dock.dockTouch.enabled=!covered && (!dock.systemDockActive || dock.quietSystemTouches || dock.collapsed) &&
             !UIAccessibilityIsVoiceOverRunning();
         if(!covered && !dock.systemDockActive) {
-            dock.failedSystemProbe=nil;
+            BOOL widthMismatch=(dock.lastSystemPlatterRenderedWidth>0 &&
+                dock.lastSystemPlatterRequestedWidth-dock.lastSystemPlatterRenderedWidth>2.0);
+            if(!widthMismatch)dock.failedSystemProbe=nil;
             [dock refresh];
         }
     }

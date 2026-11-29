@@ -339,6 +339,43 @@ static void RunEpisodeGlassChecks(UIView *root) {
         Check(splitGap>=0.0 && splitGap<=10.0 && fabs(splitLeftPad-splitRightPad)<=3.0,
             @"split-gap 观看完整短剧 episode pill compacts the huge icon-to-text gap and centers content symmetrically");
         [splitEntry removeFromSuperview];
+
+        // Transiently hiding the Dock (comment/longpress sheet open or detail exit) must not
+        // stretch the episode capsule back to full native width.
+        UIView *dockView=Find(root.window,@"honggo.appearance.dock");
+        if(dockView && !dockView.hidden) {
+            wideEntry.frame=nativeWideFrame;wideContent.frame=nativeWideFrame;
+            [root addSubview:wideWrapper];
+            HGAppearanceSet(@"player.episodeDockWidth",@YES,nil);
+            HGAppearanceSet(@"dock.width",@0.72,nil);
+            Layout(wideEntry);
+            CGFloat matchedWidth=CGRectGetWidth(wideEntry.bounds);
+            dockView.hidden=YES;
+            Layout(wideEntry);
+            CGFloat hiddenDockWidth=CGRectGetWidth(wideEntry.bounds);
+            dockView.hidden=NO;
+            [wideWrapper removeFromSuperview];
+            HGAppearanceSet(@"dock.width",savedWidth,nil);
+            Check(matchedWidth<screenWidth*0.85 && fabs(hiddenDockWidth-matchedWidth)<0.5,
+                @"hiding the Dock for a comment/longpress sheet or detail transition does not stretch the episode capsule back to full width");
+        }
+
+        // Primary text in an episode capsule must never be blanked out on a narrow transient frame.
+        SSShortVideoBottomDistributionView *blankGuard=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(20,0,60,40)];
+        SSShortVideoDistributionContentView *blankContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:blankGuard.bounds];
+        UIStackView *blankStack=[[UIStackView alloc] initWithFrame:CGRectMake(58,10,180,20)];
+        UILabel *blankLabel=[[UILabel alloc] initWithFrame:CGRectMake(0,0,180,20)];
+        blankLabel.text=@"合集 · 刑侦纪实系列剧";
+        [blankStack addSubview:blankLabel];[blankContent addSubview:blankStack];
+        [blankGuard addSubview:blankContent];[root addSubview:blankGuard];
+        Layout(blankGuard);
+        blankGuard.frame=CGRectMake(20,0,276,40);
+        blankContent.frame=blankGuard.bounds;
+        blankStack.frame=CGRectMake(16,10,180,20);
+        Layout(blankGuard);
+        Check(!blankStack.hidden && !blankLabel.hidden && blankLabel.text.length>0,
+            @"transient narrow episode layout never leaves the capsule blank or hides its text stack");
+        [blankGuard removeFromSuperview];
     }@finally {
         [entry removeFromSuperview];[wrapper removeFromSuperview];
         HGAppearanceSet(@"player.episodeGlass",@YES,nil);

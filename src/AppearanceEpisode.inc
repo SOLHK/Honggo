@@ -144,6 +144,102 @@ static BOOL HGALandscapeInflowBlocked(id source,SEL cmd,id model) {
     return HGAppearanceFlag(@"player.disableAutoEnterSeries") || HGAOriginalLandscapeInflowBlocked(source,cmd,model);
 }
 
+typedef struct {
+    BOOL flag0;
+    BOOL flag1;
+    BOOL flag2;
+    NSInteger value;
+} HGSubscribePopupConfig;
+
+static HGSubscribePopupConfig (*HGAOriginalSubscribePopupConfig)(id,SEL);
+static BOOL (*HGAOriginalSubscribePopupOpt)(id,SEL);
+static BOOL (*HGAOriginalSubscribePopupSeriesOpt)(id,SEL);
+static BOOL (*HGAOriginalCollectTaskRemind)(id,SEL);
+static void (*HGAOriginalExitRetentionDidMove)(id,SEL);
+
+static HGSubscribePopupConfig HGASubscribePopupConfigHook(id self,SEL cmd) {
+    if (HGAppearanceFlag(@"player.hideExitCollectPopup")) {
+        HGSubscribePopupConfig empty = {NO, NO, NO, 0};
+        return empty;
+    }
+    return HGAOriginalSubscribePopupConfig ? HGAOriginalSubscribePopupConfig(self,cmd) : (HGSubscribePopupConfig){NO,NO,NO,0};
+}
+static BOOL HGASubscribePopupOptHook(id self,SEL cmd) {
+    if (HGAppearanceFlag(@"player.hideExitCollectPopup")) return NO;
+    return HGAOriginalSubscribePopupOpt ? HGAOriginalSubscribePopupOpt(self,cmd) : NO;
+}
+static BOOL HGASubscribePopupSeriesOptHook(id self,SEL cmd) {
+    if (HGAppearanceFlag(@"player.hideExitCollectPopup")) return NO;
+    return HGAOriginalSubscribePopupSeriesOpt ? HGAOriginalSubscribePopupSeriesOpt(self,cmd) : NO;
+}
+static BOOL HGACollectTaskRemindHook(id self,SEL cmd) {
+    if (HGAppearanceFlag(@"player.hideExitCollectPopup")) return NO;
+    return HGAOriginalCollectTaskRemind ? HGAOriginalCollectTaskRemind(self,cmd) : NO;
+}
+static BOOL HGAExitButtonMatchesLeave(UIButton *btn) {
+    if (![btn isKindOfClass:UIButton.class]) return NO;
+    NSString *title = btn.currentTitle ?: btn.titleLabel.text ?: @"";
+    if (!title.length) return NO;
+    if ([title containsString:@"收藏"] || [title containsString:@"追剧"] || [title containsString:@"继续"] || [title containsString:@"书架"])
+        return NO;
+    return [title containsString:@"退出"] || [title containsString:@"离开"] || [title containsString:@"直接"] ||
+        [title containsString:@"放弃"] || [title containsString:@"暂不"] || [title containsString:@"取消"] ||
+        [title containsString:@"下次"] || [title containsString:@"残忍"];
+}
+static void HGAExitRetentionDidMoveHook(UIView *view,SEL cmd) {
+    if (HGAOriginalExitRetentionDidMove) HGAOriginalExitRetentionDidMove(view,cmd);
+    if (!NSThread.isMainThread || !view.window || !HGAppearanceFlag(@"player.hideExitCollectPopup")) return;
+    static char dismissedKey;
+    if (objc_getAssociatedObject(view,&dismissedKey)) return;
+    objc_setAssociatedObject(view,&dismissedKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    view.alpha = 0;
+    __weak UIView *weakView = view;
+    dispatch_async(dispatch_get_main_queue(),^{
+        UIView *v = weakView;
+        if (!v || !v.window || !HGAppearanceFlag(@"player.hideExitCollectPopup")) return;
+        UIButton *left = (id)HGReadObjectGetter(v,"leftBtn");
+        UIButton *right = (id)HGReadObjectGetter(v,"rightBtn");
+        UIButton *exitBtn = HGAExitButtonMatchesLeave(left) ? left : (HGAExitButtonMatchesLeave(right) ? right : nil);
+        if (exitBtn) {
+            [exitBtn sendActionsForControlEvents:UIControlEventTouchUpInside];
+            return;
+        }
+        SEL dismissSel = sel_registerName("dismissWithNeedPlay:");
+        Method m = class_getInstanceMethod(object_getClass(v),dismissSel);
+        if (m && !strcmp(method_getTypeEncoding(m),"v20@0:8B16")) {
+            ((void (*)(id,SEL,BOOL))objc_msgSend)(v,dismissSel,NO);
+        }
+    });
+}
+static void HGAInstallExitCollectGuard(void) {
+    Class abHelper = objc_lookUpClass("SSBizVideoABTestHelper");
+    Class abMeta = abHelper ? object_getClass(abHelper) : Nil;
+    if (abMeta) {
+        if (!HGAOriginalSubscribePopupConfig)
+            HGAOriginalSubscribePopupConfig = (void *)HGInstallVerifiedHook(abMeta,
+                sel_registerName("subscribePopupConfigV645"),"{SSShortVideoSubscribePopupConfig=BBBq}16@0:8",
+                (IMP)HGASubscribePopupConfigHook,@"appearance");
+        if (!HGAOriginalSubscribePopupOpt)
+            HGAOriginalSubscribePopupOpt = (void *)HGInstallVerifiedHook(abMeta,
+                sel_registerName("enableSubscribePopupOptV741"),"B16@0:8",
+                (IMP)HGASubscribePopupOptHook,@"appearance");
+        if (!HGAOriginalSubscribePopupSeriesOpt)
+            HGAOriginalSubscribePopupSeriesOpt = (void *)HGInstallVerifiedHook(abMeta,
+                sel_registerName("enableSubscribePopupOptForSeriesTabV741"),"B16@0:8",
+                (IMP)HGASubscribePopupSeriesOptHook,@"appearance");
+    }
+    Class collectHandler = objc_lookUpClass("SSWelfareShortVideoCollectTaskPopupHandler");
+    if (collectHandler && !HGAOriginalCollectTaskRemind)
+        HGAOriginalCollectTaskRemind = (void *)HGInstallVerifiedHook(collectHandler,
+            sel_registerName("tryShowCollectTaskRemindPopup"),"B16@0:8",
+            (IMP)HGACollectTaskRemindHook,@"appearance");
+    Class retentionView = objc_lookUpClass("SSShortVideoExitRetentionPopupView");
+    if (retentionView && !HGAOriginalExitRetentionDidMove)
+        HGAOriginalExitRetentionDidMove = (void *)HGInstallVerifiedHook(retentionView,
+            @selector(didMoveToWindow),"v16@0:8",
+            (IMP)HGAExitRetentionDidMoveHook,@"appearance");
+}
+
 static void HGAInstallSeriesNavigation(void) {
     id hostBuild=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
     if (![hostBuild isEqual:@"7.4.5.33"] && ![hostBuild isEqual:@"7.4.7.32"]) return;
@@ -288,6 +384,7 @@ static CGRect HGAEpisodeGlassFrame(UIView *entry) {
 static char HGAEpisodeSurfacesKey;
 static char HGAEpisodeWrapperKey;
 static char HGAEpisodeLabelsKey;
+static char HGAEpisodeLabelsCacheKey;
 static const CACornerMask HGAEpisodeAllCorners = kCALayerMinXMinYCorner |
     kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
 
@@ -395,6 +492,7 @@ static void HGARestoreEpisodeForegroundItem(HGAEpisodeForegroundState *state) {
 
 static void HGARestoreEpisodeLabels(UIView *entry) {
     NSArray<HGAEpisodeForegroundState *> *states=objc_getAssociatedObject(entry,&HGAEpisodeLabelsKey);
+    objc_setAssociatedObject(entry,&HGAEpisodeLabelsCacheKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if(!states)return;
     for(HGAEpisodeForegroundState *state in states)HGARestoreEpisodeForegroundItem(state);
     objc_setAssociatedObject(entry,&HGAEpisodeLabelsKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -496,12 +594,48 @@ static CGRect HGAEpisodeItemInkRect(UIView *v,CGRect baseFrame,UIView *entry,CGR
     return CGRectOffset(inEntry,-glassFrame.origin.x-shiftX,-glassFrame.origin.y);
 }
 
+static BOOL HGAEpisodeStackContainsText(UIView *stack) {
+    for(UIView *desc in HGADescendants(stack,24)) {
+        if(desc==stack)continue;
+        if(HGAEpisodeIsTextNode(desc))return YES;
+    }
+    return NO;
+}
+
+static NSString *HGAEpisodeLabelFastKey(CGRect glassFrame,NSArray<HGAEpisodeForegroundState *> *previous) {
+    NSMutableString *sig=[NSMutableString stringWithFormat:@"%.1f,%.1f,%.1f,%.1f|%lu",
+        glassFrame.origin.x,glassFrame.origin.y,glassFrame.size.width,glassFrame.size.height,(unsigned long)previous.count];
+    for(HGAEpisodeForegroundState *s in previous) {
+        UIView *v=s.view;
+        if(!v)return nil;
+        if(s.ownsFrame && !CGRectEqualToRect(v.frame,s.appliedFrame))return nil;
+        if(s.ownsHidden && !v.hidden)return nil;
+        if(s.ownsMask && v.layer.mask!=s.clipMask)return nil;
+        if(HGAEpisodeIsTextNode(v)) {
+            NSString *cur=HGAEpisodeNodeRichText(v).string ?: HGAEpisodeNodeText(v) ?: @"";
+            if(s.ownsRichText && ![HGAEpisodeNodeRichText(v) isEqual:s.appliedRichText])return nil;
+            if(s.ownsText && ![cur isEqualToString:s.appliedText ?: @""])return nil;
+            [sig appendFormat:@"|t:%@:%d:%.0f",cur,(int)v.hidden,v.frame.size.width];
+        } else {
+            [sig appendFormat:@"|v:%d:%.0f,%.0f",(int)v.hidden,v.frame.origin.x,v.frame.size.width];
+        }
+    }
+    return sig;
+}
+
 static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) {
     if(!enabled || !entry.window || CGRectIsEmpty(glassFrame)) {
         HGARestoreEpisodeLabels(entry);
         return;
     }
+    // Guard against transient pre-layout / collapsing widths that would hide primary text.
+    if(CGRectGetWidth(glassFrame)<80.0 || CGRectGetHeight(glassFrame)<12.0)return;
     NSArray<HGAEpisodeForegroundState *> *previous=objc_getAssociatedObject(entry,&HGAEpisodeLabelsKey);
+    if(previous.count) {
+        NSString *cached=objc_getAssociatedObject(entry,&HGAEpisodeLabelsCacheKey);
+        NSString *fast=HGAEpisodeLabelFastKey(glassFrame,previous);
+        if(cached && fast && [cached isEqualToString:fast])return;
+    }
     NSMapTable<UIView *,HGAEpisodeForegroundState *> *byView=[NSMapTable weakToStrongObjectsMapTable];
     for(HGAEpisodeForegroundState *s in previous) {
         if(!s.view)continue;
@@ -657,25 +791,30 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         if(!s.ownsHidden || !stack.hidden)s.sourceHidden=stack.hidden;
         if(!s.ownsClips || !stack.clipsToBounds)s.sourceClips=stack.clipsToBounds;
         CGRect inGlass=CGRectOffset([stack.superview convertRect:s.sourceFrame toView:entry],-glassFrame.origin.x,-glassFrame.origin.y);
-        if(CGRectGetMinX(inGlass)>=glassW-4.0) {
+        if(CGRectGetMinX(inGlass)>=glassW-4.0 && CGRectGetWidth(inGlass)<=36.0 && !HGAEpisodeStackContainsText(stack)) {
             s.ownsHidden=YES;
             if(!stack.hidden)stack.hidden=YES;
             [byView setObject:s forKey:stack];
             [active addObject:s];
-        } else if(CGRectGetMaxX(inGlass)>rightLimit+0.5) {
-            CGRect capped=inGlass;
-            capped.size.width=MAX(0,rightLimit-CGRectGetMinX(inGlass));
-            CGRect targetInEntry=CGRectOffset(capped,glassFrame.origin.x,glassFrame.origin.y);
-            CGRect targetFrame=[stack.superview convertRect:targetInEntry fromView:entry];
-            s.appliedFrame=targetFrame;s.ownsFrame=YES;
-            s.ownsClips=YES;
-            if(!stack.clipsToBounds)stack.clipsToBounds=YES;
-            if(!CGRectEqualToRect(stack.frame,targetFrame))stack.frame=targetFrame;
-            [byView setObject:s forKey:stack];
-            [active addObject:s];
+        } else {
+            if(s.ownsHidden && stack.hidden)stack.hidden=s.sourceHidden;
+            s.ownsHidden=NO;
+            if(CGRectGetMaxX(inGlass)>rightLimit+0.5) {
+                CGRect capped=inGlass;
+                capped.size.width=MAX(0,rightLimit-CGRectGetMinX(inGlass));
+                CGRect targetInEntry=CGRectOffset(capped,glassFrame.origin.x,glassFrame.origin.y);
+                CGRect targetFrame=[stack.superview convertRect:targetInEntry fromView:entry];
+                s.appliedFrame=targetFrame;s.ownsFrame=YES;
+                s.ownsClips=YES;
+                if(!stack.clipsToBounds)stack.clipsToBounds=YES;
+                if(!CGRectEqualToRect(stack.frame,targetFrame))stack.frame=targetFrame;
+                [byView setObject:s forKey:stack];
+                [active addObject:s];
+            }
         }
     }
 
+    BOOL hasVisibleText=NO;
     for(NSUInteger idx=0;idx<inlineItems.count;idx++) {
         UIView *item=inlineItems[idx];
         BOOL inStack=[item.superview isKindOfClass:UIStackView.class];
@@ -743,9 +882,10 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         CGFloat availW=rightLimit-CGRectGetMinX(inGlass);
         NSUInteger fitLen=HGAEpisodeFittingPrefixLength(lbl,baseRich,baseText,availW);
         // Never leave a multi-character trailing tag chopped to a single dangling
-        // character at the right border (e.g. "· 全80集" -> "· 全").
-        if(idx>0 && full.length>=3 && fitLen==1)fitLen=0;
-        if(fitLen==0 || availW<12.0) {
+        // character at the right border (e.g. "· 全80集" -> "· 全"), and never hide
+        // the primary text label (would leave an empty blank capsule).
+        if(hasVisibleText && full.length>=3 && fitLen==1)fitLen=0;
+        if((fitLen==0 || availW<12.0) && hasVisibleText) {
             if(s.ownsRichText && [curRich isEqual:s.appliedRichText])HGAEpisodeSetNodeRichText(lbl,s.sourceRichText);
             if(s.ownsText && [curText isEqualToString:s.appliedText ?: @""])HGAEpisodeSetNodeText(lbl,s.sourceText);
             if(s.ownsBreakMode && curBreak==s.appliedBreakMode)HGAEpisodeSetBreakMode(lbl,s.sourceBreakMode);
@@ -785,6 +925,12 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
             [active addObject:s];
             continue;
         }
+        if(!hasVisibleText && (fitLen==0 || availW<12.0)) {
+            // Primary text cannot fit in current transient geometry; keep native text visible.
+            HGARestoreEpisodeLabels(entry);
+            return;
+        }
+        hasVisibleText=YES;
         if(s.ownsHidden && lbl.hidden)lbl.hidden=s.sourceHidden;
         s.ownsHidden=NO;
 
@@ -827,6 +973,11 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         [byView setObject:s forKey:lbl];
         [active addObject:s];
         [visibleStates addObject:s];
+    }
+
+    if(!hasVisibleText || !visibleStates.count) {
+        HGARestoreEpisodeLabels(entry);
+        return;
     }
 
     // Flush UIStackView arranged layouts after text truncation / hidden changes
@@ -972,6 +1123,8 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
     for(HGAEpisodeForegroundState *old in previous)
         if(![active containsObject:old])HGARestoreEpisodeForegroundItem(old);
     objc_setAssociatedObject(entry,&HGAEpisodeLabelsKey,active,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSString *fastKey=HGAEpisodeLabelFastKey(glassFrame,active);
+    objc_setAssociatedObject(entry,&HGAEpisodeLabelsCacheKey,fastKey,OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
 static void HGARestoreEpisodeContentWidth(HGAEpisodeSurfaceState *state) {

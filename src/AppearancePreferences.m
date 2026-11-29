@@ -237,6 +237,8 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
         visibility(@"player.hideNowPlayingIsland",@"player",@"前台播放时显示红果灵动岛播放信息");
         visibility(@"player.disableEpisodeSwipe",@"player",@"左滑进入全集");
         visibility(@"player.disableAutoEnterSeries",@"drama",@"观看中自动进入全集");
+        [a addObject:HGADef(@"player.hideExitCollectPopup",@"drama",@"隐藏短剧退出收藏弹窗",@"bool",@NO,
+            @{@"keywords":@"退出 收藏 弹窗 挽留 追剧 退出收藏 exit retention collect popup"})];
         [a addObject:HGADef(@"player.homePreviewRepair",@"drama",@"首页预览按当前片段选集",@"bool",@YES,
             @{@"keywords":@"首页预览 推荐 错集 串集 剧集不一致 进入正片 进入全集"})];
         choice(@"player.separateProgress",@"player",@"合集与进度条分开布局",@[@"show",@"hide"],@[@"自动留出间距",@"原始布局"]);
