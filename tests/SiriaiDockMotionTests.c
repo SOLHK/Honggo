@@ -381,10 +381,16 @@ static void check_spring_material_lifecycle_and_hittest(void) {
     DKFeedSpringState s;
     DKFeedSpringInit(&s);
     s.siriai = 1;
-    s.siriaiHidesLine = 1;
 
     int startLink = 0, scheduleFade = 0, finished = 0, apply = 0;
     double progress = 0.0;
+
+    // Updating hide-line settings while expanded (compact == 0) must keep siriaiMaterialProgress at 1.0
+    // (clear glass baseline), never 0.0 (which would delay whitening by ~0.94s on collapse).
+    DKFeedSpringUpdateHideLine(&s, 0, 0, &startLink, &scheduleFade);
+    assert(!startLink && !scheduleFade && fabs(s.progress) < 1e-9 && fabs(s.siriaiMaterialProgress - 1.0) < 1e-9);
+    DKFeedSpringUpdateHideLine(&s, 1, 0, &startLink, &scheduleFade);
+    assert(!startLink && !scheduleFade && fabs(s.progress) < 1e-9 && fabs(s.siriaiMaterialProgress - 1.0) < 1e-9);
 
     // Begin drag, update target upward, release to compact
     assert(!DKFeedSpringBeginDrag(&s, 0));

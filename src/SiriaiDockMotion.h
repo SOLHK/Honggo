@@ -692,7 +692,7 @@ static inline void DKFeedSpringUpdateHideLine(DKFeedSpringState *s, int hideLine
     }
     if (!s->following && !displayLinkActive && (!outStartLink || !*outStartLink)) {
         s->progress = s->compact ? 1.0 : 0.0;
-        if (s->siriai) s->siriaiMaterialProgress = DKFeedSpringRestTarget(s, s->compact);
+        if (s->siriai) s->siriaiMaterialProgress = s->compact ? DKFeedSpringRestTarget(s, 1) : 1.0;
     }
 }
 
@@ -738,6 +738,9 @@ static inline DKFeedAdvanceResult DKFeedSpringAdvance(DKFeedSpringState *s,
 
     double expectedMaterial = 1.0;
     if (siriai) {
+        if (!isfinite(s->siriaiMaterialProgress) || s->siriaiMaterialProgress < 1.0) {
+            s->siriaiMaterialProgress = 1.0;
+        }
         if (goal >= 0.999 && geometry >= 0.985) {
             expectedMaterial = s->siriaiFadingLine ? DKSiriaiHiddenProgress : DKSiriaiWhiteProgress;
             if (reduceMotion) {

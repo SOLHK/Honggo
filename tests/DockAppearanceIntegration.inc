@@ -1656,7 +1656,7 @@ static void HGRunDockFeedMotionChecks(SSTabBarController *host) {
         [dock setFeedSpring:s];
         HGStepDockFeedSpring(dock, 0.30, &clock);
     }
-    Check(whiteLine.opacity < 0.01f && [dock isFeedCompact],
+    Check(whiteLine != nil && whiteLine.opacity < 0.01f && [dock isFeedCompact],
         @"Siri AI optional hide-line fades the white thin bar out completely after settling");
 
     pan.fixtureTranslation = CGPointZero;
