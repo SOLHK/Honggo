@@ -2106,6 +2106,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         BOOL backgroundOwned=self.backgroundOwned,opaque=self.hostOpaque;
         UIColor *background=self.hostBackground;
         self.backgroundOwned=NO;self.collapsed=NO;
+        self.lastExpandedCapsuleInWindow=CGRectZero;
         [self cancelActiveFeedObserverIfNeeded];
         [self resetFeedMotionState];
         self.appliedCollapseMode=HGADockCollapseModeOff;
@@ -2755,7 +2756,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     CGFloat springVelocity=0.4;
     if(!CGRectIsNull(resting)) {
         CGFloat dx=CGRectGetMidX(resting)-CGRectGetMidX(liveSelFrame);
-        if(fabs(dx)>1.5) {
+        if(!CGRectIsEmpty(liveSelFrame) && fabs(dx)>1.5) {
             [UIView performWithoutAnimation:^{
                 [self.selection.layer removeAllAnimations];
                 [self placeSelection:liveSelFrame];
@@ -3368,7 +3369,8 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     target.dock=self;
     CADisplayLink *link=[CADisplayLink displayLinkWithTarget:target selector:@selector(advance:)];
     if(@available(iOS 15.0,*)) {
-        link.preferredFrameRateRange=CAFrameRateRangeMake(80,120,120);
+        NSInteger maxFPS=MAX(60,(NSInteger)UIScreen.mainScreen.maximumFramesPerSecond);
+        link.preferredFrameRateRange=CAFrameRateRangeMake(maxFPS>=120 ? 80 : 60,(float)maxFPS,(float)maxFPS);
     }
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     self.feedDisplayLink=link;

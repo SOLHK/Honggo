@@ -344,18 +344,19 @@ static void RunEpisodeGlassChecks(UIView *root) {
         // stretch the episode capsule back to full native width.
         UIView *dockView=Find(root.window,@"honggo.appearance.dock");
         if(dockView && !dockView.hidden) {
-            wideEntry.frame=nativeWideFrame;wideContent.frame=nativeWideFrame;
-            [root addSubview:wideWrapper];
-            HGAppearanceSet(@"player.episodeDockWidth",@YES,nil);
-            HGAppearanceSet(@"dock.width",@0.72,nil);
-            Layout(wideEntry);
-            CGFloat matchedWidth=CGRectGetWidth(wideEntry.bounds);
+            FQVShortVideoBaseInsertView *holdWrapper=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(0,170,screenWidth,44)];
+            SSShortVideoBottomDistributionView *holdEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:holdWrapper.bounds];
+            SSShortVideoDistributionContentView *holdContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:holdEntry.bounds];
+            [holdEntry addSubview:holdContent];[holdWrapper addSubview:holdEntry];[root addSubview:holdWrapper];
+            HGAppearanceApply(@{@"player.episodeDockWidth":@YES,@"dock.width":@0.72},nil);
+            Layout(holdEntry);
+            CGFloat matchedWidth=CGRectGetWidth(holdEntry.bounds);
             dockView.hidden=YES;
-            Layout(wideEntry);
-            CGFloat hiddenDockWidth=CGRectGetWidth(wideEntry.bounds);
+            Layout(holdEntry);
+            CGFloat hiddenDockWidth=CGRectGetWidth(holdEntry.bounds);
             dockView.hidden=NO;
-            [wideWrapper removeFromSuperview];
-            HGAppearanceSet(@"dock.width",savedWidth,nil);
+            [holdWrapper removeFromSuperview];
+            HGAppearanceApply(@{@"player.episodeDockWidth":@NO,@"dock.width":savedWidth},nil);
             Check(matchedWidth<screenWidth*0.85 && fabs(hiddenDockWidth-matchedWidth)<0.5,
                 @"hiding the Dock for a comment/longpress sheet or detail transition does not stretch the episode capsule back to full width");
         }

@@ -273,13 +273,14 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
         });
     } else if (progressStyle && !strcmp(encoding,"v24@0:8Q16")) {
         replacement=imp_implementationWithBlock(^(UIView *progress,NSUInteger state) {
-            BOOL scrubbing=(state!=0);
+            BOOL scrubbing=(state==1);
+            BOOL cleanScrub=scrubbing && NSThread.isMainThread && HGAProgressInManualClean(progress);
             if(NSThread.isMainThread)HGAProgressScrubStateChanged(progress,scrubbing);
             ((void(*)(id,SEL,NSUInteger))original)(progress,selector,state);
             if(!HGAApplying && NSThread.isMainThread && progress.window && !HGFeedSidebarOwnsLayout(progress.window)) {
                 HGAApplying=YES;
                 @try {
-                    if(scrubbing) {
+                    if(cleanScrub) {
                         HGARestoreFeedRailDrawing(progress);
                     } else {
                         HGAUpdateFeedProgressWidth(progress);

@@ -651,8 +651,10 @@ static UIViewController *HGAHeaderToolOwner(UIView *source,SEL selector) {
         if (pan==self.observedPagePan && self.channelLensTracking && pan.state==UIGestureRecognizerStateEnded) {
             if (!self.pageCoasting) {
                 self.pageCoasting=[CADisplayLink displayLinkWithTarget:self selector:@selector(followPageDeceleration:)];
-                if (@available(iOS 15.0, *))
-                    self.pageCoasting.preferredFrameRateRange=CAFrameRateRangeMake(80,120,120);
+                if (@available(iOS 15.0, *)) {
+                    NSInteger maxFPS=MAX(60,(NSInteger)UIScreen.mainScreen.maximumFramesPerSecond);
+                    self.pageCoasting.preferredFrameRateRange=CAFrameRateRangeMake(maxFPS>=120 ? 80 : 60,(float)maxFPS,(float)maxFPS);
+                }
                 [self.pageCoasting addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
             }
             return;
@@ -696,8 +698,10 @@ static UIViewController *HGAHeaderToolOwner(UIView *source,SEL selector) {
 // stationary hold before a slow drag in either direction. Page swipes outside
 // it remain native.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
-    return [other isKindOfClass:UIPanGestureRecognizer.class] &&
-        gesture.view.window && other.view.window==gesture.view.window;
+    if (![other isKindOfClass:UIPanGestureRecognizer.class] || !gesture.view.window ||
+        other.view.window!=gesture.view.window) return NO;
+    return [gesture.view isDescendantOfView:other.view] || [other.view isDescendantOfView:gesture.view] ||
+        other.view==gesture.view.window;
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
     return NO;
@@ -884,7 +888,8 @@ static BOOL HGAIsHorizontalHostPushPan(UIGestureRecognizer *other,UIScrollView *
         ((UIScrollView *)other.view).panGestureRecognizer==other) return NO;
     if ([other.view.accessibilityIdentifier hasPrefix:@"honggo.appearance."]) return NO;
     if (other.view && [other.view isKindOfClass:objc_lookUpClass("FQVShortVideoProgressView")]) return NO;
-    return other.view.window && other.view.window==pagerScroll.window;
+    return other.view && other.view.window && other.view.window==pagerScroll.window &&
+        ([other.view isDescendantOfView:pagerScroll] || [pagerScroll isDescendantOfView:other.view]);
 }
 @implementation HGAFixedChannelPan
 - (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other {
@@ -1005,25 +1010,28 @@ static NSHashTable *HGAAllFixedChannelPagers;
 
 static BOOL HGAHomePagerHandlesEpisodeSwipe(UIViewController *owner) {
     if (![owner isKindOfClass:UIViewController.class]) return NO;
-    UIView *view=owner.viewIfLoaded;
-    UIWindow *win=view.window;
+    UIView *ownerView=owner.viewIfLoaded;
+    UIWindow *win=ownerView.window;
     if (!win) return NO;
+    UIView *view=ownerView;
     if ([owner isKindOfClass:objc_lookUpClass("SSVideoSeriesFeedViewController")]) {
         UIView *container=HGAViewGetter(owner,"containerView",view) ?: HGAViewGetter(owner,"listContainerView",view);
         UIView *scroll=HGAViewGetter(container,"contentScrollView",container);
         if (scroll) view=scroll;
     }
-    for (; view && view!=win; view=view.superview) {
-        if (![view isKindOfClass:UIScrollView.class]) continue;
-        for (UIGestureRecognizer *recognizer in view.gestureRecognizers) {
+    for (UIView *node=view; node && node!=win; node=node.superview) {
+        if (![node isKindOfClass:UIScrollView.class]) continue;
+        for (UIGestureRecognizer *recognizer in node.gestureRecognizers) {
             if (![recognizer isKindOfClass:HGAFixedChannelPan.class]) continue;
             HGAFixedChannelPager *pager=(id)recognizer.delegate;
             if ([pager isFiltering] && [pager nextVisibleChannelForTravel:-1]!=NSNotFound) return YES;
         }
     }
     for (HGAFixedChannelPager *pager in HGAAllFixedChannelPagers.allObjects) {
-        if (pager.pan.view.window==win && [pager isFiltering] &&
-            [pager nextVisibleChannelForTravel:-1]!=NSNotFound) return YES;
+        UIView *scroll=pager.pan.view;
+        if (scroll.window==win &&
+            ([ownerView isDescendantOfView:scroll] || [scroll isDescendantOfView:ownerView]) &&
+            [pager isFiltering] && [pager nextVisibleChannelForTravel:-1]!=NSNotFound) return YES;
     }
     return NO;
 }

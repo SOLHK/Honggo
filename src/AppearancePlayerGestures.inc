@@ -51,6 +51,12 @@ static UIView *HGAPlayerDetailNavigationTitle(UIView *bar);
 static NSString * const HGACleanOpacity = @"honggo.clean.opacity";
 static char HGAProgressScrubbingKey;
 
+static BOOL HGAProgressInManualClean(UIView *view) {
+    if (!view || !HGACleanPages.count || !view.window) return NO;
+    HGACleanPlayback *state = [HGACleanPages objectForKey:view.window];
+    return state && !state.automatic && state.page && [view isDescendantOfView:state.page];
+}
+
 static BOOL HGAProgressIsScrubbing(UIView *view) {
     if (!view) return NO;
     if ([objc_getAssociatedObject(view, &HGAProgressScrubbingKey) boolValue]) return YES;
