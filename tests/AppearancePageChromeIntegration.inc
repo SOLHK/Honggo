@@ -310,6 +310,25 @@ static char HGAFixtureHeaderAnimationKey;
     [self applySearchIconVisible:visible tabContainerTop:0];
 }
 @end
+@interface SSRootViewController : UIViewController
+@end
+@implementation SSRootViewController
+@end
+
+@interface HGAPadSceneWindowFixture : UIWindow
+@property(nonatomic) CGRect mockSceneBounds;
+- (CGRect)hga_effectiveSceneBounds;
+@end
+@implementation HGAPadSceneWindowFixture
+- (CGRect)hga_effectiveSceneBounds { return self.mockSceneBounds; }
+@end
+
+@interface HGASplashHeaderPadWindow : UIWindow
+@property(nonatomic) UIEdgeInsets mockSafeInsets;
+@end
+@implementation HGASplashHeaderPadWindow
+- (UIEdgeInsets)safeAreaInsets { return self.mockSafeInsets; }
+@end
 @interface HGAObservedHeaderFixture : SSVideoSeriesFeedHeaderView @end
 @implementation HGAObservedHeaderFixture @end
 @interface FQTheaterViewController : UIViewController
@@ -1315,6 +1334,31 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
                 CGColorGetAlpha(glassLens.backgroundColor.CGColor)<0.01 &&
                 gr>0.95 && gg>0.95 && gb>0.95 && ga>0.95,
                 @"roseMistGlass renders translucent sakura glass pill above refraction with white selected text");
+            // Episode push/pop regression: re-attaching inside a mid-slide navigation wrapper (minX=-120)
+            // and settling to minX=0 without resizing header.bounds must restore liquid glass + rose mist,
+            // and headerSelectionColor!=default also activates even if player.headerGlass was NO.
+            HGAppearanceSet(@"player.headerGlass",@NO,nil);
+            HGAppearanceSet(@"player.headerSelectionColor",@"softRoseMist",nil);
+            Layout(header);
+            BOOL activeWithoutHeaderGlassToggle=(Find(header,@"honggo.appearance.header.selectionPill")!=nil);
+            HGAppearanceApply(@{@"player.headerGlass":@YES,@"player.headerStyle":@"glass",
+                @"player.headerSelectionStyle":@"glass",@"player.headerSelectionColor":@"roseMistGlass"},nil);
+            CGRect savedHeaderFrame=header.frame;
+            UIView *slideWrap=[[UIView alloc] initWithFrame:CGRectMake(-120,0,CGRectGetWidth(root.bounds),100)];
+            [root addSubview:slideWrap];
+            [header removeFromSuperview];
+            HGAppearanceProcessView(header);
+            [slideWrap addSubview:header];
+            Layout(header);
+            slideWrap.frame=CGRectMake(0,0,CGRectGetWidth(root.bounds),100);
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.06,false);
+            BOOL restoredAfterSlidePop=(Find(header,material)!=nil &&
+                Find(header,@"honggo.appearance.header.selectionPill")!=nil && categoryList.hidden);
+            [root addSubview:header];
+            header.frame=savedHeaderFrame;
+            [slideWrap removeFromSuperview];
+            Check(activeWithoutHeaderGlassToggle && restoredAfterSlidePop,
+                @"top channel glass and rose-mist pill work without separate headerGlass toggle and recover automatically after slide-in episode pop");
             HGAppearanceApply(@{@"player.headerStyle":@"flat",@"player.headerSelectionStyle":@"plain",
                 @"player.headerSelectionColor":@"default"},nil);
             Layout(header);
@@ -2068,4 +2112,67 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [detachedPager scrollViewDidEndDragging:detachedScroll willDecelerate:NO];
     Check(detachedPager.nativeEnds==3 && detachedPager.currentIndex==1,
         @"detached Mine history category pagers preserve native callbacks while skipping foreground channel settlement");
+
+    // iPad 7.4.7 official landscape launch transposed window ([0,0,820,1180] in [0,0,1180,820] scene)
+    // and portrait rotation split-black-block regression ([-360,0,1180,820] in [0,0,820,1180] scene)
+    // plus FQVCollectionView stale width sync and cold-start splash y=20->32 top-bar jump guard:
+    HGAPadSceneWindowFixture *padWin=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
+    padWin.mockSceneBounds=CGRectMake(0,0,1180,820);
+    SSRootViewController *padRoot=[SSRootViewController new];
+    padWin.rootViewController=padRoot;
+    padWin.hidden=NO;
+    [padRoot loadViewIfNeeded];
+    padWin.frame=CGRectMake(0,0,820,1180);
+    BOOL clampedLandscapeLaunch=CGRectEqualToRect(padWin.frame,CGRectMake(0,0,1180,820)) &&
+        CGRectEqualToRect(padWin.bounds,CGRectMake(0,0,1180,820));
+    UIViewController *padList=[NSClassFromString(@"FQVShortVideoListViewController") new];
+    [padRoot addChildViewController:padList];
+    padList.view.frame=CGRectMake(0,0,1180,820);
+    [padRoot.view addSubview:padList.view];
+    [padList didMoveToParentViewController:padRoot];
+    FQVCollectionView *padCollection=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,1180,760)
+        collectionViewLayout:[UICollectionViewFlowLayout new]];
+    [padList.view addSubview:padCollection];
+    padWin.mockSceneBounds=CGRectMake(0,0,820,1180);
+    padWin.frame=CGRectMake(-360,0,1180,820);
+    padList.view.frame=CGRectMake(0,0,820,1180);
+    [padList viewDidLayoutSubviews];
+    BOOL clampedPortraitRotation=CGRectEqualToRect(padWin.frame,CGRectMake(0,0,820,1180)) &&
+        CGRectEqualToRect(padWin.bounds,CGRectMake(0,0,820,1180)) &&
+        fabs(CGRectGetWidth(padCollection.frame)-820.0)<0.5;
+    [padList willMoveToParentViewController:nil];
+    [padList.view removeFromSuperview];
+    [padList removeFromParentViewController];
+    padWin.hidden=YES;
+    padWin.rootViewController=nil;
+    padWin.windowScene=nil;
+    Check(clampedLandscapeLaunch && clampedPortraitRotation,
+        @"iPad 7.4.7 transposed/offset main UIWindow frames reconcile to scene bounds and sync FQVCollectionView width on rotation");
+
+    BOOL savedMasterForSplash=HGAppearanceEnabled();
+    HGAppearanceApply(@{@"enabled":@YES,@"layout.channels.y":@0,@"layout.channels.scale":@1.0},nil);
+    HGASplashHeaderPadWindow *splashWin=[[HGASplashHeaderPadWindow alloc] initWithWindowScene:root.window.windowScene];
+    splashWin.frame=CGRectMake(0,0,820,1180);
+    splashWin.mockSafeInsets=UIEdgeInsetsZero;
+    UIViewController *splashVC=[UIViewController new];
+    splashWin.rootViewController=splashVC;
+    splashWin.hidden=NO;
+    [splashVC loadViewIfNeeded];
+    splashVC.view.frame=splashWin.bounds;
+    SSVideoSeriesFeedHeaderView *splashHeader=[[SSVideoSeriesFeedHeaderView alloc] initWithFrame:CGRectMake(0,20,820,44)];
+    [splashVC.view addSubview:splashHeader];
+    HGAppearanceProcessView(splashHeader);
+    CGFloat splashFrameZeroY=CGRectGetMinY(splashHeader.frame);
+    splashWin.mockSafeInsets=UIEdgeInsetsMake(24,0,20,0);
+    splashHeader.transform=CGAffineTransformIdentity;
+    splashHeader.frame=CGRectMake(0,32,820,44);
+    HGAppearanceProcessView(splashHeader);
+    CGFloat steadyPostSplashY=CGRectGetMinY(splashHeader.frame);
+    [splashHeader removeFromSuperview];
+    splashWin.hidden=YES;
+    splashWin.rootViewController=nil;
+    splashWin.windowScene=nil;
+    HGAppearanceSet(@"enabled",@(savedMasterForSplash),nil);
+    Check(fabs(splashFrameZeroY-32.0)<0.5 && fabs(steadyPostSplashY-32.0)<0.5,
+        @"iPad cold-launch splash safeAreaInsets.top=0 header at y=20 pins steady at y=32 with zero vertical jump when status bar appears");
 }

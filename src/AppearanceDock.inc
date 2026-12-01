@@ -81,6 +81,9 @@ static char HGAFeedDockItemPartKey;
 @property(nonatomic) BOOL deliveringTabAction;
 @property(nonatomic) BOOL systemWarmupPending;
 @property(nonatomic) BOOL systemWarmupComplete;
+@property(nonatomic) BOOL selectionColorRetryScheduled;
+@property(nonatomic,copy) NSArray<NSString *> *presentTabKeys;
+@property(nonatomic) NSUInteger cachedContentSubviewCount;
 @property(nonatomic,strong) NSMapTable<NSString *,UIControl *> *targets;
 @property(nonatomic,strong) NSMapTable<UIView *,NSNumber *> *hiddenSources;
 @property(nonatomic,strong) UIColor *hostBackground;
@@ -152,6 +155,10 @@ static char HGAFeedDockItemPartKey;
 @property(nonatomic) CGRect lastOccupiedRect;
 - (void)refresh;
 - (void)restore;
+- (void)restorePreservingSystemDock:(BOOL)preserveSystem;
+- (NSMutableArray<NSString *> *)visibleCapsuleTabs;
+- (NSUInteger)hostTabCapacity;
+- (NSInteger)selectedCanonicalTab;
 - (void)claimHostChrome;
 - (void)setCollapsed:(BOOL)value animated:(BOOL)animated;
 - (BOOL)usesFeedMotion;
@@ -353,22 +360,27 @@ static NSString *HGADockDetachedTabKey(NSArray<NSString *> *visible) {
     NSString *action=HGAppearanceString(@"dock.action");
     return [HGATabIDs() containsObject:action] && [visible containsObject:action] ? action : nil;
 }
-static NSMutableArray<NSString *> *HGADockCapsuleTabs(void) {
+static NSMutableArray<NSString *> *HGADockCapsuleTabsForPresentKeys(NSArray<NSString *> *presentKeys) {
+    NSArray<NSString *> *sourceKeys=presentKeys.count ? presentKeys : HGATabIDs();
     NSMutableArray<NSString *> *visible=[NSMutableArray array];
-    for(NSString *key in HGATabIDs())
+    for(NSString *key in sourceKeys)
         if(!HGAppearanceFlag([@"dock.hide." stringByAppendingString:key]))[visible addObject:key];
     NSString *detached=HGADockDetachedTabKey(visible);
     if(detached)[visible removeObject:detached];
     return visible;
 }
-static CGFloat HGAExpandedDockWidth(CGFloat width,CGFloat controlHeight,NSUInteger visibleCount) {
+static NSMutableArray<NSString *> *HGADockCapsuleTabs(void) {
+    return HGADockCapsuleTabsForPresentKeys(nil);
+}
+static CGFloat HGAExpandedDockWidthForHostTabs(CGFloat width,CGFloat controlHeight,NSUInteger visibleCount,NSUInteger hostTabCount) {
     CGFloat reserve=HGAppearanceFlag(@"dock.extra") ?
         MIN(HGAppearanceNumber(@"dock.extraSize"),controlHeight)+HGADockAccessoryGap : 0;
     CGFloat ratio=HGAppearanceNumber(@"dock.width");
-    return HGADockRowWidth(width,ratio,reserve,(unsigned)visibleCount,(unsigned)HGATabIDs().count,
+    NSUInteger fullCount=hostTabCount>=2 ? hostTabCount : HGATabIDs().count;
+    return HGADockRowWidth(width,ratio,reserve,(unsigned)visibleCount,(unsigned)MAX(visibleCount,fullCount),
         fabs(ratio-HGADockDefaultWidth)<0.00001);
 }
-static void HGARecordDockCapsuleRect(UIWindow *window,CGRect rect) {
+static void HGARecordDockCapsuleRectForCount(UIWindow *window,CGRect rect,NSUInteger visibleCount) {
     if(!window || CGRectIsEmpty(rect) || !isfinite(rect.size.width) || rect.size.width<64)return;
     if(!HGALastDockCapsules)HGALastDockCapsules=[NSMapTable weakToStrongObjectsMapTable];
     HGADockCapsuleCacheEntry *entry=[HGALastDockCapsules objectForKey:window];
@@ -376,15 +388,21 @@ static void HGARecordDockCapsuleRect(UIWindow *window,CGRect rect) {
     entry.rect=rect;
     entry.windowSize=window.bounds.size;
     entry.dockWidth=HGAppearanceNumber(@"dock.width");
-    entry.visibleCount=HGADockCapsuleTabs().count;
+    entry.visibleCount=visibleCount;
     entry.extra=HGAppearanceFlag(@"dock.extra");
 }
 static CGRect HGAExpandedCapsuleInWindow(UIWindow *window) {
     if(!window)return CGRectNull;
     if(!HGAppearanceDockEnabled())return HGTabBarGlassRectInWindow(window);
+    UIView *matchedBar=nil;
+    HGAAppearanceDock *matchedDock=nil;
     for(UIView *bar in HGABars.allObjects) {
+        if(bar.window!=window)continue;
+        if(!matchedBar && bar.bounds.size.height>=44)matchedBar=bar;
         HGAAppearanceDock *dock=objc_getAssociatedObject(bar,&HGADockKey);
-        if(!dock || dock.window!=window || dock.collapsed)continue;
+        if(!dock || dock.window!=window)continue;
+        if(!matchedDock)matchedDock=dock;
+        if(dock.collapsed)continue;
         if(HGAVisible(dock.capsule)) {
             if([dock usesFeedMotion] && !CGRectIsEmpty(dock.feedCapsuleAtRest))
                 return [dock convertRect:dock.feedCapsuleAtRest toView:window];
@@ -392,7 +410,8 @@ static CGRect HGAExpandedCapsuleInWindow(UIWindow *window) {
         }
     }
     HGADockCapsuleCacheEntry *entry=[HGALastDockCapsules objectForKey:window];
-    NSUInteger visibleCount=HGADockCapsuleTabs().count;
+    NSUInteger visibleCount=matchedDock ? [matchedDock visibleCapsuleTabs].count : HGADockCapsuleTabs().count;
+    NSUInteger hostCount=matchedDock ? [matchedDock hostTabCapacity] : HGATabIDs().count;
     CGFloat configuredWidth=HGAppearanceNumber(@"dock.width");
     BOOL extra=HGAppearanceFlag(@"dock.extra");
     if(entry && !CGRectIsEmpty(entry.rect) &&
@@ -404,8 +423,8 @@ static CGRect HGAExpandedCapsuleInWindow(UIWindow *window) {
     }
     CGFloat width=CGRectGetWidth(window.bounds);
     if(width>=180 && visibleCount>0) {
-        CGFloat controlHeight=52.0;
-        CGFloat total=HGAExpandedDockWidth(width,controlHeight,visibleCount);
+        CGFloat controlHeight=matchedBar ? MAX(44.0,HGADockControlHeight(matchedBar)) : 52.0;
+        CGFloat total=HGAExpandedDockWidthForHostTabs(width,controlHeight,visibleCount,hostCount);
         CGFloat reserve=extra ? MIN(HGAppearanceNumber(@"dock.extraSize"),controlHeight)+HGADockAccessoryGap : 0;
         CGFloat capsuleW=MAX(64.0,total-reserve);
         CGFloat x=(width-total)/2.0;
@@ -973,12 +992,31 @@ static void HGADockSetViewGeometry(UIView *view,CGAffineTransform transform,CGPo
     if(![self.hiddenSources objectForKey:view] || !view.hidden)[self.hiddenSources setObject:@(view.hidden) forKey:view];
     if(!view.hidden)view.hidden=YES;
 }
+- (NSMutableArray<NSString *> *)visibleCapsuleTabs {
+    return HGADockCapsuleTabsForPresentKeys(self.presentTabKeys);
+}
+- (NSUInteger)hostTabCapacity {
+    return self.presentTabKeys.count >= 2 ? self.presentTabKeys.count : HGATabIDs().count;
+}
+- (NSInteger)selectedCanonicalTab {
+    NSInteger raw=HGASelectedTab(self.hostController);
+    if(raw==NSNotFound)return NSNotFound;
+    if(self.presentTabKeys.count>=2 && self.presentTabKeys.count<HGATabIDs().count) {
+        if((NSUInteger)raw<self.presentTabKeys.count) {
+            NSUInteger idx=[HGATabIDs() indexOfObject:self.presentTabKeys[(NSUInteger)raw]];
+            return idx!=NSNotFound ? (NSInteger)idx : NSNotFound;
+        }
+        return NSNotFound;
+    }
+    return raw;
+}
 - (BOOL)resolveTargets {
     UIView *content=HGAViewGetter(self.hostBar,"contentView",self.hostBar);
     if(!content || content==self.hostBar)return NO;
-    if(self.targets.count) {
+    if(self.targets.count && self.presentTabKeys.count>=2 &&
+       content.subviews.count==self.cachedContentSubviewCount) {
         BOOL cachedValid=YES;
-        for(NSString *key in HGATabIDs()) {
+        for(NSString *key in self.presentTabKeys) {
             if(HGAppearanceFlag([@"dock.hide." stringByAppendingString:key]))continue;
             UIControl *existing=[self.targets objectForKey:key];
             if(!existing || ![existing isDescendantOfView:content]){cachedValid=NO;break;}
@@ -986,6 +1024,8 @@ static void HGADockSetViewGeometry(UIView *view,CGAffineTransform transform,CGPo
         if(cachedValid)return YES;
     }
     [self.targets removeAllObjects];
+    self.presentTabKeys=nil;
+    NSMutableSet<NSString *> *present=[NSMutableSet set];
     for(UIView *node in HGADescendants(content,180)) {
         if(![node isKindOfClass:UILabel.class])continue;
         NSString *title=[(UILabel *)node text];NSUInteger index=title?[HGATabTitles() indexOfObject:title]:NSNotFound;
@@ -994,15 +1034,22 @@ static void HGADockSetViewGeometry(UIView *view,CGAffineTransform transform,CGPo
         for(NSUInteger i=0;owner && owner!=content && i<8;i++,owner=owner.superview) {
             if([owner isKindOfClass:UIControl.class]) {
                 UIControl *control=(id)owner;
+                NSString *key=HGATabIDs()[index];
+                [present addObject:key];
                 if((control.allControlEvents & (UIControlEventTouchUpInside|UIControlEventPrimaryActionTriggered)) ||
                     HGATextTabAction(control))
-                    [self.targets setObject:control forKey:HGATabIDs()[index]];
+                    [self.targets setObject:control forKey:key];
                 break;
             }
         }
     }
-    for(NSString *key in HGATabIDs())
+    if(present.count<2 || ![present containsObject:@"home"])return NO;
+    for(NSString *key in present)
         if(!HGAppearanceFlag([@"dock.hide." stringByAppendingString:key]) && ![self.targets objectForKey:key])return NO;
+    NSMutableArray<NSString *> *orderedPresent=[NSMutableArray arrayWithCapacity:present.count];
+    for(NSString *key in HGATabIDs())if([present containsObject:key])[orderedPresent addObject:key];
+    self.presentTabKeys=orderedPresent.copy;
+    self.cachedContentSubviewCount=content.subviews.count;
     return self.targets.count>0;
 }
 
@@ -1174,7 +1221,7 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
     UIColor *selected=[UIColor.labelColor resolvedColorWithTraitCollection:inkTraits];
     CGFloat normalAlpha=traits.accessibilityContrast==UIAccessibilityContrastHigh ? 0.90 : 0.62;
     UIColor *normal=[selected colorWithAlphaComponent:normalAlpha];
-    BOOL videoClear=HGASelectedTab(self.hostController)==0 && [HGAppearanceString(@"dock.material") isEqual:@"clear"];
+    BOOL videoClear=[self selectedCanonicalTab]==0 && [HGAppearanceString(@"dock.material") isEqual:@"clear"];
     if(videoClear) {
         selected=UIColor.whiteColor;
         normal=[UIColor.whiteColor colorWithAlphaComponent:traits.accessibilityContrast==UIAccessibilityContrastHigh ? 0.94 : 0.78];
@@ -1324,8 +1371,7 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
     if(self.systemSelectionView)HGASyncSelectionLayerBounds(self.systemSelectionView);
 }
 
-- (UIView *)findSystemSelectionView {
-    UIView *root=self.systemPlatter ?: self.systemTabBar;
+- (UIView *)findSystemSelectionViewInRoot:(UIView *)root {
     if(!root)return nil;
     CGFloat platterWidth=CGRectGetWidth(root.bounds);
     UIView *fallbackLens=nil;
@@ -1334,7 +1380,7 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
         NSString *name=NSStringFromClass(part.class) ?: @"";
         if([name containsString:@"DestOut"])continue;
         CGFloat w=CGRectGetWidth(part.bounds),h=CGRectGetHeight(part.bounds);
-        if(w<24.0 || h<18.0 || (platterWidth>=40.0 && w>platterWidth*0.68))continue;
+        if(w<24.0 || h<18.0 || (platterWidth>=40.0 && w>platterWidth*0.85))continue;
         if([name containsString:@"TabSelectionView"] || [name containsString:@"SelectionPlatter"] ||
             [name containsString:@"SelectionIndicator"] || [name containsString:@"SelectionBackground"] ||
             [name containsString:@"PlatterSelection"]) {
@@ -1347,8 +1393,16 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
     return fallbackLens;
 }
 
+- (UIView *)findSystemSelectionView {
+    UIView *found=[self findSystemSelectionViewInRoot:self.systemPlatter];
+    if(!found && self.systemTabBar && self.systemTabBar!=self.systemPlatter)
+        found=[self findSystemSelectionViewInRoot:self.systemTabBar];
+    return found;
+}
+
 - (void)syncSystemSelectionColor:(HGASelectionColorMode)selColor lightBackdrop:(BOOL)lightBackdrop {
     if(selColor==HGASelectionColorDefault) {
+        self.selectionColorRetryScheduled=NO;
         if(self.systemSelectionView) {
             HGASyncSelectedPillLayerInView(self.systemSelectionView,HGASelectionColorDefault,NO);
             self.systemSelectionView=nil;
@@ -1360,7 +1414,25 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
         HGASyncSelectedPillLayerInView(self.systemSelectionView,HGASelectionColorDefault,NO);
     }
     self.systemSelectionView=selView;
-    if(selView)HGASyncSelectedPillLayerInView(selView,selColor,lightBackdrop);
+    if(selView) {
+        self.selectionColorRetryScheduled=NO;
+        HGASyncSelectedPillLayerInView(selView,selColor,lightBackdrop);
+    } else if(self.systemDockActive && self.window && !self.selectionColorRetryScheduled) {
+        self.selectionColorRetryScheduled=YES;
+        __weak HGAAppearanceDock *weakSelf=self;
+        CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{
+            HGAAppearanceDock *dock=weakSelf;
+            if(!dock)return;
+            dock.selectionColorRetryScheduled=NO;
+            if(!dock.window || !dock.systemDockActive)return;
+            HGASelectionColorMode latest=HGASelectionColorModeForKey(@"dock.selectionColor");
+            if(latest==HGASelectionColorDefault)return;
+            BOOL darkSurface=dock.capsule.overrideUserInterfaceStyle==UIUserInterfaceStyleDark ||
+                dock.capsule.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
+            [dock syncSystemSelectionColor:latest lightBackdrop:!darkSurface];
+        });
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+    }
 }
 
 static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
@@ -1608,6 +1680,9 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     }
     UIView *parent=self.hostBar.superview;
     BOOL checked=NO;
+    BOOL transientTransition=self.hostController.transitionCoordinator!=nil ||
+        self.hostController.navigationController.transitionCoordinator!=nil ||
+        !parent.userInteractionEnabled || fabs(self.hostBar.frame.origin.x)>2.0;
     for(NSUInteger slot=0;slot<keys.count;slot++) {
         if(![(UIControl *)[self.targets objectForKey:keys[slot]] isEnabled])continue;
         checked=YES;
@@ -1624,17 +1699,40 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         }
         NSArray<UIView *> *siblings=parent.subviews;
         NSUInteger barIndex=[siblings indexOfObjectIdenticalTo:self.hostBar];
-        if(!wrapper || barIndex==NSNotFound || [siblings indexOfObjectIdenticalTo:wrapper]!=barIndex+1 ||
-            !HGADockUIKitPart(wrapper,@"_UITabBarContainerWrapperView") ||
-            !CGRectEqualToRect([wrapper convertRect:wrapper.bounds toView:parent],self.hostBar.frame))return NO;
-        BOOL inactiveHostBar=NO;
-        for(UIView *view in HGADockSystemSubviews(wrapper))
-            if([NSStringFromClass(view.class) isEqual:@"CYLTabBar"] && !HGAVisible(view)){inactiveHostBar=YES;break;}
-        if(!inactiveHostBar || !HGADockInstallHostHitRoute())return NO;
-        [parent insertSubview:self.hostBar aboveSubview:wrapper];
-        self.systemWrapper=wrapper;
-        hit=[parent hitTest:[self convertPoint:local toView:parent] withEvent:nil];
-        if(hit==self.systemTabBar || ![hit isDescendantOfView:self.systemTabBar])return NO;
+        BOOL isCYLWrapper=(wrapper && barIndex!=NSNotFound && [siblings indexOfObjectIdenticalTo:wrapper]==barIndex+1 &&
+            HGADockUIKitPart(wrapper,@"_UITabBarContainerWrapperView") &&
+            CGRectEqualToRect([wrapper convertRect:wrapper.bounds toView:parent],self.hostBar.frame));
+        if(isCYLWrapper) {
+            BOOL inactiveHostBar=NO;
+            for(UIView *view in HGADockSystemSubviews(wrapper))
+                if([NSStringFromClass(view.class) isEqual:@"CYLTabBar"] && !HGAVisible(view)){inactiveHostBar=YES;break;}
+            if(inactiveHostBar && HGADockInstallHostHitRoute()) {
+                [parent insertSubview:self.hostBar aboveSubview:wrapper];
+                self.systemWrapper=wrapper;
+                hit=[parent hitTest:[self convertPoint:local toView:parent] withEvent:nil];
+                if(hit!=self.systemTabBar && [hit isDescendantOfView:self.systemTabBar])continue;
+            }
+        }
+        if(transientTransition && self.systemWarmupComplete) {
+            id<UIViewControllerTransitionCoordinator> tc=self.hostController.transitionCoordinator ?:
+                self.hostController.navigationController.transitionCoordinator;
+            __weak HGAAppearanceDock *weakSelf=self;
+            if(tc) {
+                [tc animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> ctx) {
+                    dispatch_async(dispatch_get_main_queue(),^{
+                        HGAAppearanceDock *dock=weakSelf;
+                        if(dock && dock.window)[dock refresh];
+                    });
+                }];
+            } else {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                    HGAAppearanceDock *dock=weakSelf;
+                    if(dock && dock.window)[dock refresh];
+                });
+            }
+            continue;
+        }
+        return NO;
     }
     if(checked)self.systemHitSlots=slots;
     return checked;
@@ -1857,7 +1955,12 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     self.rendering=YES;
     @try {
         UIView *bar=self.hostBar;
-        if(!HGAppearanceDockEnabled() || !bar.window || !HGAVisible(bar)) {[self restore];return;}
+        if(!HGAppearanceDockEnabled() || !bar.window || !HGAVisible(bar)) {
+            BOOL keepWarmSystem=HGAppearanceDockEnabled() && self.systemTabBar!=nil &&
+                self.systemWarmupComplete && self.systemTabController==nil;
+            [self restorePreservingSystemDock:keepWarmSystem];
+            return;
+        }
         // Preserve the live dock untouched while customTabBar slides horizontally
         // during sidebar presentation or search push navigation.
         if(fabs(bar.frame.origin.x)>2.0) {
@@ -1876,7 +1979,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             HGRecordCapability(@"appearance.dock.navigation",@{@"module":@"appearance",@"state":@"unavailable",@"reason":@"native tab actions could not be mapped; original navigation retained"});
             return;
         }
-        NSUInteger visibleCount=HGADockCapsuleTabs().count;
+        NSUInteger visibleCount=[self visibleCapsuleTabs].count;
         CGFloat extraWidth=HGAppearanceFlag(@"dock.extra") ?
             MIN(HGAppearanceNumber(@"dock.extraSize"),controlHeight)+HGADockAccessoryGap : 0;
         if(bar.bounds.size.width-8 < visibleCount*44+extraWidth) {
@@ -1901,7 +2004,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         if(!gestures)self.collapsed=NO;
         if(HGADockUsesFeedMotionMode(collapseMode)) {
             _feedSpring.siriai=(collapseMode==HGADockCollapseModeSiriai) ? 1 : 0;
-            NSInteger selected=HGASelectedTab(self.hostController);
+            NSInteger selected=[self selectedCanonicalTab];
             BOOL landscape=bar.window && CGRectGetWidth(bar.window.bounds)>CGRectGetHeight(bar.window.bounds);
             BOOL wasColdStart=(self.feedLastSelectedTab==NSNotFound);
             BOOL tabChanged=(!wasColdStart && selected!=NSNotFound && selected!=self.feedLastSelectedTab);
@@ -1941,12 +2044,12 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     CGFloat width=self.bounds.size.width,availableHeight=self.bounds.size.height;
     CGFloat controlHeight=HGADockControlHeight(self.hostBar);
     if(width<180 || controlHeight<44)return;
-    NSMutableArray *visible=HGADockCapsuleTabs();
+    NSMutableArray *visible=[self visibleCapsuleTabs];
     BOOL extra=HGAppearanceFlag(@"dock.extra");
     CGFloat circle=MIN(HGAppearanceNumber(@"dock.extraSize"),controlHeight);
     CGFloat height=MIN(HGAppearanceNumber(@"dock.height"),controlHeight);
     CGFloat reserve=extra ? circle+HGADockAccessoryGap : 0;
-    CGFloat total=HGAExpandedDockWidth(width,controlHeight,visible.count);
+    CGFloat total=HGAExpandedDockWidthForHostTabs(width,controlHeight,visible.count,[self hostTabCapacity]);
     CGFloat rowHeight=self.collapsed ? 44 : (extra?MAX(height,circle):height);
     CGFloat safeBottom=MIN(self.hostBar.safeAreaInsets.bottom,availableHeight-rowHeight);
     CGFloat rowTop=MAX(0,availableHeight-safeBottom-rowHeight-HGAppearanceNumber(@"dock.lift"));
@@ -1969,7 +2072,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     BOOL classicBlur=[style isEqual:@"blur"];
     CGFloat radius=MIN(height/2,HGAppearanceNumber(@"dock.radius"));
     BOOL translucent=![style isEqual:@"solid"];
-    NSInteger selected=HGASelectedTab(self.hostController);
+    NSInteger selected=[self selectedCanonicalTab];
     UIUserInterfaceStyle surfaceStyle=(selected==0 || flat || translucent) ?
         HGADockPageStyle(self.hostController,self.hostBar,selected) : UIUserInterfaceStyleUnspecified;
     BOOL light=translucent && surfaceStyle==UIUserInterfaceStyleLight;
@@ -2067,7 +2170,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         self.capsule.center=targetCapsuleCenter;
     if(!self.collapsed && self.window && !CGRectIsEmpty(actual)) {
         self.lastExpandedCapsuleInWindow=[self convertRect:actual toView:self.window];
-        HGARecordDockCapsuleRect(self.window,self.lastExpandedCapsuleInWindow);
+        HGARecordDockCapsuleRectForCount(self.window,self.lastExpandedCapsuleInWindow,visible.count);
     }
     CGRect extraFrame=CGRectMake(CGRectGetMaxX(actual)+HGADockAccessoryGap,rowTop+(rowHeight-circle)/2,circle,circle);
     if(CGAffineTransformIsIdentity(self.extra.transform)) {
@@ -2333,6 +2436,9 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     }
 }
 - (void)restore {
+    [self restorePreservingSystemDock:NO];
+}
+- (void)restorePreservingSystemDock:(BOOL)preserveSystem {
     if(self.restoring)return;
     UIWindow *previousWindow=self.window;
     BOOL wasRendering=self.rendering;
@@ -2360,7 +2466,19 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         [self resetFeedMotionState];
         self.appliedCollapseMode=HGADockCollapseModeOff;
         self.feedLastSelectedTab=NSNotFound;
-        [self removeSystemDock];
+        if(preserveSystem) {
+            [self endQuietLens];
+            UIView *wrapper=self.systemWrapper;
+            if(wrapper && wrapper.superview==bar.superview) {
+                NSArray *siblings=bar.superview.subviews;
+                NSUInteger wrapperIndex=[siblings indexOfObjectIdenticalTo:wrapper];
+                if(wrapperIndex!=NSNotFound && [siblings indexOfObjectIdenticalTo:bar]==wrapperIndex+1)
+                    [bar.superview insertSubview:bar belowSubview:wrapper];
+            }
+            self.systemWrapper=nil;
+        } else {
+            [self removeSystemDock];
+        }
         self.failedSystemProbe=nil;
         [self clearSelectionDrag];
         self.capsule.transform=CGAffineTransformIdentity;
@@ -3550,7 +3668,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     DKSiriaiDockGeometry shape=DKTikTokDockShape(CGRectGetMinX(self.feedCapsuleAtRest),CGRectGetMinY(self.feedCapsuleAtRest),
         width,height,CGRectGetMidY(self.feedExtraAtRest),extraDiameter,gap,
         self.systemDockActive ? self.feedSystemBaseScale : 1.0,
-        (unsigned)MAX(1u,(unsigned)HGADockCapsuleTabs().count),geometry+_feedSpring.overtravel);
+        (unsigned)MAX(1u,(unsigned)[self visibleCapsuleTabs].count),geometry+_feedSpring.overtravel);
     CGFloat sx=MAX(0.001,shape.width/width),sy=MAX(0.001,shape.height/height);
     CGPoint target=CGPointMake(shape.centerX,shape.centerY);
     HGADockSetViewGeometry(self.capsule,CGAffineTransformMakeScale(sx,sy),target);
@@ -3881,7 +3999,7 @@ BOOL HGAppearanceSuspendDockForSidebar(UIView *bar) {
         // A released preview normally settles in renderGeometry. While the
         // drawer owns the layout, restore only the existing selection.
         dock.selection.hidden=YES;
-        NSArray<NSString *> *keys=HGADockCapsuleTabs();
+        NSArray<NSString *> *keys=[dock visibleCapsuleTabs];
         for(NSUInteger index=0;index<keys.count;index++) {
             UIButton *button=dock.buttons[keys[index]];
             if(!button.selected || button.hidden)continue;

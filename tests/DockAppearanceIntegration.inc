@@ -2057,6 +2057,102 @@ static void HGRunDockSelectionColorChecks(SSTabBarController *host) {
     Check(allVectorIconsRendered && compatCustomApplied && drawerKeptSystemBar,
         @"all 10 custom vector icons render crisp outline/solid glyphs across all Dock buttons while horizontal drawer displacement keeps system UITabBar alive");
 
+    // 7. Sibling _UILiquidLensView / TabSelectionView mounted under systemTabBar outside systemPlatter:
+    UITabBar *fakeSystemBar = [[UITabBar alloc] initWithFrame:CGRectMake(0, 0, 274, 62)];
+    UIView *separatePlatter = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 274, 62)];
+    HGATestTabSelectionView *siblingSelView = [[HGATestTabSelectionView alloc] initWithFrame:CGRectMake(6, 4, 128, 54)];
+    [fakeSystemBar addSubview:separatePlatter];
+    [fakeSystemBar addSubview:siblingSelView];
+    [probe setValue:fakeSystemBar forKey:@"systemTabBar"];
+    [probe setValue:separatePlatter forKey:@"systemPlatter"];
+    [probe syncSystemSelectionColor:1 lightBackdrop:YES];
+    BOOL foundSiblingSelLayer = NO;
+    for (CALayer *sub in siblingSelView.layer.sublayers) {
+        if ([sub.name isEqualToString:@"honggo.appearance.dock.selection-pill"]) { foundSiblingSelLayer = YES; break; }
+    }
+    [probe syncSystemSelectionColor:0 lightBackdrop:YES];
+    [probe setValue:nil forKey:@"systemTabBar"];
+    [probe setValue:nil forKey:@"systemPlatter"];
+    Check(foundSiblingSelLayer,
+        @"Dock selection color locates TabSelectionView mounted as a sibling of systemPlatter under systemTabBar and supports 2-tab widths");
+
+    // 8. Episode push/pop (transient bar hide -> show) keeps warmed system UITabBar, steady capsule width,
+    //    zero blank warming frames, and softRoseMist active on frame zero:
+    HGAppearanceApply(@{
+        @"enabled": @YES, @"dock.enabled": @YES, @"dock.style": @"glass",
+        @"dock.material": @"regular", @"dock.selectionStyle": @"glass",
+        @"dock.selectionColor": @"softRoseMist", @"dock.content": @"both",
+        @"dock.extra": @NO, @"dock.hide.home": @NO, @"dock.hide.theater": @NO,
+        @"dock.hide.store": @NO, @"dock.hide.mine": @NO
+    }, nil);
+    host.selectedIndex = 0;
+    bar.frame = roomy;
+    HGAppearanceLayoutDock(bar, host);
+    for (NSUInteger pass = 0; pass < 3 && [[dock valueForKey:@"systemWarmupPending"] boolValue]; pass++) {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
+        HGAppearanceLayoutDock(bar, host);
+    }
+    UITabBar *prePushSystemBar = [dock valueForKey:@"systemTabBar"];
+    BOOL prePushActive = [[dock valueForKey:@"systemDockActive"] boolValue];
+    CGFloat prePushWidth = CGRectGetWidth(capsule.bounds);
+    bar.hidden = YES;
+    HGAppearanceLayoutDock(bar, host);
+    BOOL detachedOnPush = (Find(bar, @"honggo.appearance.dock") == nil);
+    bar.hidden = NO;
+    HGAppearanceLayoutDock(bar, host);
+    HGAAppearanceDock *poppedDock = (id)Find(bar, @"honggo.appearance.dock");
+    UIView *poppedCapsule = Find(poppedDock, @"honggo.appearance.dock.capsule");
+    BOOL frameZeroVisible = poppedDock && poppedCapsule && !poppedCapsule.hidden &&
+        ![[poppedDock valueForKey:@"systemWarmupPending"] boolValue];
+    BOOL widthSteadyOnPop = fabs(CGRectGetWidth(poppedCapsule.bounds) - prePushWidth) < 0.5;
+    BOOL keptWarmSystemBar = !prePushActive ||
+        ([poppedDock valueForKey:@"systemTabBar"] == prePushSystemBar &&
+         [[poppedDock valueForKey:@"systemDockActive"] boolValue]);
+    Check(detachedOnPush && frameZeroVisible && widthSteadyOnPop && keptWarmSystemBar,
+        @"episode push/pop preserves warmed system UITabBar with zero invisible warmup frames and zero capsule width jump");
+
+    // 9. 3-tab iPad SSTabBar (首页, 剧场, 我的 — no 商城 mounted while dock.hide.store == NO):
+    SSTabBarController *padHost = [SSTabBarController new];
+    [host addChildViewController:padHost];
+    padHost.view.frame = CGRectMake(0, 0, 820, 1180);
+    SSTabBar *padBar = padHost.customTabBar;
+    padBar.frame = CGRectMake(0, 1126, 820, 54);
+    padBar.contentView.frame = CGRectMake(150, 0.5, 520, 53.5);
+    for (UIView *sub in padBar.contentView.subviews.copy) [sub removeFromSuperview];
+    NSArray<NSString *> *padTitles = @[@"首页", @"剧场", @"我的"];
+    for (NSUInteger i = 0; i < padTitles.count; i++) {
+        SSTabBarTextButton *btn = [[SSTabBarTextButton alloc] initWithFrame:CGRectMake(i * 173.0, 0, 173.0, 53.5)];
+        btn.tag = (NSInteger)i;
+        __weak SSTabBarController *weakPadHost = padHost;
+        btn.tabBarButtonTappedBlock = ^(UIControl *sender) { weakPadHost.selectedIndex = (NSUInteger)sender.tag; };
+        UILabel *lbl = [[UILabel alloc] initWithFrame:btn.bounds];
+        lbl.text = padTitles[i];
+        [btn addSubview:lbl];
+        [padBar.contentView addSubview:btn];
+    }
+    [host.view addSubview:padHost.view];
+    [padHost didMoveToParentViewController:host];
+    HGAppearanceApply(@{
+        @"enabled": @YES, @"dock.enabled": @YES, @"dock.style": @"glass",
+        @"dock.selectionStyle": @"plain", @"dock.selectionColor": @"softRoseMist",
+        @"dock.hide.home": @NO, @"dock.hide.theater": @NO, @"dock.hide.store": @NO, @"dock.hide.mine": @NO
+    }, nil);
+    padHost.selectedIndex = 2;
+    HGAppearanceLayoutDock(padBar, padHost);
+    HGAAppearanceDock *padDock = (id)Find(padBar, @"honggo.appearance.dock");
+    Layout(padDock);
+    UIButton *padMine = (id)Find(padDock, @"honggo.appearance.tab.mine");
+    UIButton *padStore = (id)Find(padDock, @"honggo.appearance.tab.store");
+    UIView *padSel = Find(padDock, @"honggo.appearance.dock.selection");
+    UIView *padSelPill = Find(padSel, @"honggo.appearance.dock.selection-pill");
+    Check(padDock != nil && padMine && !padMine.hidden && padMine.selected &&
+        (!padStore || padStore.hidden) && padSel && !padSel.hidden && padSelPill != nil,
+        @"3-tab iPad SSTabBar without 商城 mounts custom Dock + softRoseMist with dock.hide.store=NO and maps host index 2 to 我的");
+    HGAppearanceRestoreDock(padBar);
+    [padHost willMoveToParentViewController:nil];
+    [padHost.view removeFromSuperview];
+    [padHost removeFromParentViewController];
+
     host.overrideUserInterfaceStyle = savedStyle;
     host.selectedIndex = savedTab;
     bar.frame = savedBarFrame;

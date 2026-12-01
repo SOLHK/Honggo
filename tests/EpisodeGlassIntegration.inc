@@ -470,6 +470,29 @@ static void RunEpisodeGlassChecks(UIView *root) {
         Check(!blankStack.hidden && !blankLabel.hidden && blankLabel.text.length>0,
             @"transient narrow episode layout never leaves the capsule blank or hides its text stack");
         [blankGuard removeFromSuperview];
+
+        // Episode capsule width must stay rock-steady when layout.episodes.y / scale
+        // are customized (e.g. y=-8, scale=0.70) across content relayouts and host frame resets.
+        FQVShortVideoBaseInsertView *scaledWrap=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(0,170,screenWidth,62)];
+        SSShortVideoBottomDistributionView *scaledEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:scaledWrap.bounds];
+        SSShortVideoDistributionContentView *scaledContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:scaledEntry.bounds];
+        scaledEntry.defaultContentView=scaledContent;
+        [scaledEntry addSubview:scaledContent];[scaledWrap addSubview:scaledEntry];[root addSubview:scaledWrap];
+        HGAppearanceApply(@{@"player.episodeGlass":@YES,@"player.episodeDockWidth":@NO,
+            @"layout.episodes.y":@-8,@"layout.episodes.scale":@0.70},nil);
+        Layout(scaledContent);Layout(scaledEntry);
+        CGFloat initialVisualW=CGRectGetWidth([scaledEntry convertRect:scaledEntry.bounds toView:root.window]);
+        BOOL stableScaledWidth=initialVisualW<screenWidth*0.80 && initialVisualW>120.0;
+        for(NSUInteger pass=0;pass<8;pass++) {
+            if(pass%2==1)scaledEntry.frame=scaledWrap.bounds;
+            Layout(scaledContent);Layout(scaledEntry);
+            CGFloat curVisualW=CGRectGetWidth([scaledEntry convertRect:scaledEntry.bounds toView:root.window]);
+            if(fabs(curVisualW-initialVisualW)>0.75)stableScaledWidth=NO;
+        }
+        HGAppearanceApply(@{@"layout.episodes.y":@0,@"layout.episodes.scale":@1.0},nil);
+        [scaledWrap removeFromSuperview];
+        Check(stableScaledWidth,
+            @"customized episode capsule y/scale keeps constant inset width across content passes and host full-width frame resets");
     }@finally {
         [entry removeFromSuperview];[wrapper removeFromSuperview];
         HGAppearanceSet(@"player.episodeGlass",@YES,nil);

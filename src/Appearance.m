@@ -705,6 +705,154 @@ static void HGAInstallNativeShareRoute(void) {
     HGAHook(object_getClass(presenter),sel_registerName("presentationMode"),"q16@0:8",NO);
     HGAHook(manager,sel_registerName("shareViewDidClick:"),"v24@0:8@16",NO);
 }
+@protocol HGAPadSceneWindowBoundsOverride <NSObject>
+@optional
+- (CGRect)hga_effectiveSceneBounds;
+@end
+
+static CGRect HGAPadEffectiveSceneBounds(UIWindow *window) {
+    if (!window) return CGRectNull;
+    if ([window respondsToSelector:@selector(hga_effectiveSceneBounds)]) {
+        return [(id<HGAPadSceneWindowBoundsOverride>)window hga_effectiveSceneBounds];
+    }
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad || !window.windowScene) {
+        return CGRectNull;
+    }
+    return window.windowScene.coordinateSpace.bounds;
+}
+
+static BOOL HGAPadIsMainContentWindow(UIWindow *window) {
+    if (!window || window.hidden || window.windowLevel != UIWindowLevelNormal ||
+        !CGAffineTransformIsIdentity(window.transform)) return NO;
+    NSString *clsName = NSStringFromClass(window.class);
+    if (!clsName.length || [clsName hasPrefix:@"_UI"] || [clsName containsString:@"TextEffects"] ||
+        [clsName containsString:@"Keyboard"] || [clsName containsString:@"DarkModeObserve"]) return NO;
+    UIViewController *rootVC = window.rootViewController;
+    if (!rootVC) return NO;
+    Class ssRoot = objc_lookUpClass("SSRootViewController");
+    Class ssTab = objc_lookUpClass("SSTabBarController");
+    return (ssRoot && [rootVC isKindOfClass:ssRoot]) || (ssTab && [rootVC isKindOfClass:ssTab]);
+}
+
+static BOOL HGAPadRectNeedsSceneReconcile(CGRect candidate, CGRect curBounds, CGRect sceneBounds) {
+    if (CGRectIsNull(sceneBounds)) return NO;
+    CGFloat sceneW = sceneBounds.size.width, sceneH = sceneBounds.size.height;
+    if (MIN(sceneW, sceneH) < 600.0 || fabs(sceneW - sceneH) <= 2.0) return NO;
+    BOOL transposedFrame = fabs(candidate.size.width - sceneH) < 2.0 && fabs(candidate.size.height - sceneW) < 2.0;
+    BOOL transposedBounds = fabs(curBounds.size.width - sceneH) < 2.0 && fabs(curBounds.size.height - sceneW) < 2.0;
+    BOOL displacedSameSize = fabs(candidate.size.width - sceneW) < 2.0 && fabs(candidate.size.height - sceneH) < 2.0 &&
+        (fabs(candidate.origin.x - sceneBounds.origin.x) > 1.0 || fabs(candidate.origin.y - sceneBounds.origin.y) > 1.0);
+    return transposedFrame || transposedBounds || displacedSameSize;
+}
+
+static void HGAPadInstallWindowSceneReconciler(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        static BOOL reconciling = NO;
+        static char lastSceneSizeKey;
+        static char scheduledRefreshKey;
+        __block IMP origSetFrame = NULL;
+        __block IMP origSetBounds = NULL;
+        __block IMP origSetCenter = NULL;
+        __block IMP origLayout = NULL;
+
+        void (^notifySyncedScene)(UIWindow *, CGRect) = ^(UIWindow *win, CGRect sceneBounds) {
+            NSValue *prevVal = objc_getAssociatedObject(win, &lastSceneSizeKey);
+            CGSize prevSize = prevVal ? prevVal.CGSizeValue : CGSizeZero;
+            objc_setAssociatedObject(win, &lastSceneSizeKey, [NSValue valueWithCGSize:sceneBounds.size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            UIView *rootView = win.rootViewController.viewIfLoaded;
+            if (rootView && !CGRectEqualToRect(rootView.frame, win.bounds)) rootView.frame = win.bounds;
+            [rootView setNeedsLayout];
+            if (!CGSizeEqualToSize(prevSize, sceneBounds.size) && !objc_getAssociatedObject(win, &scheduledRefreshKey)) {
+                objc_setAssociatedObject(win, &scheduledRefreshKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                __weak UIWindow *weakWin = win;
+                CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+                    UIWindow *w = weakWin;
+                    if (!w) return;
+                    objc_setAssociatedObject(w, &scheduledRefreshKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    if (!w.hidden) {
+                        [w.rootViewController.viewIfLoaded setNeedsLayout];
+                        [w.rootViewController.viewIfLoaded layoutIfNeeded];
+                        HGAppearanceRefresh();
+                    }
+                });
+                CFRunLoopWakeUp(CFRunLoopGetMain());
+            }
+        };
+
+        void (^reconcileWindowNow)(UIWindow *, CGRect) = ^(UIWindow *win, CGRect sceneBounds) {
+            if (reconciling || !origSetFrame || !origSetBounds || !origSetCenter) return;
+            CGRect targetBounds = CGRectMake(0, 0, sceneBounds.size.width, sceneBounds.size.height);
+            CGPoint targetCenter = CGPointMake(CGRectGetMidX(sceneBounds), CGRectGetMidY(sceneBounds));
+            reconciling = YES;
+            @try {
+                if (!CGRectEqualToRect(win.bounds, targetBounds))
+                    ((void (*)(id, SEL, CGRect))origSetBounds)(win, @selector(setBounds:), targetBounds);
+                if (!CGPointEqualToPoint(win.center, targetCenter))
+                    ((void (*)(id, SEL, CGPoint))origSetCenter)(win, @selector(setCenter:), targetCenter);
+                if (!CGRectEqualToRect(win.frame, sceneBounds))
+                    ((void (*)(id, SEL, CGRect))origSetFrame)(win, @selector(setFrame:), sceneBounds);
+            } @finally {
+                reconciling = NO;
+            }
+            notifySyncedScene(win, sceneBounds);
+        };
+
+        IMP frameHook = imp_implementationWithBlock(^(UIWindow *win, CGRect frame) {
+            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win)) {
+                CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
+                if (HGAPadRectNeedsSceneReconcile(frame, win.bounds, sceneBounds)) {
+                    reconcileWindowNow(win, sceneBounds);
+                    return;
+                }
+            }
+            if (origSetFrame) ((void (*)(id, SEL, CGRect))origSetFrame)(win, @selector(setFrame:), frame);
+        });
+        origSetFrame = HGInstallVerifiedHook(UIWindow.class, @selector(setFrame:),
+            "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", frameHook, @"appearance");
+        if (!origSetFrame) imp_removeBlock(frameHook);
+
+        IMP boundsHook = imp_implementationWithBlock(^(UIWindow *win, CGRect bounds) {
+            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win)) {
+                CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
+                if (HGAPadRectNeedsSceneReconcile(win.frame, bounds, sceneBounds)) {
+                    reconcileWindowNow(win, sceneBounds);
+                    return;
+                }
+            }
+            if (origSetBounds) ((void (*)(id, SEL, CGRect))origSetBounds)(win, @selector(setBounds:), bounds);
+        });
+        origSetBounds = HGInstallVerifiedHook(UIWindow.class, @selector(setBounds:),
+            "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", boundsHook, @"appearance");
+        if (!origSetBounds) imp_removeBlock(boundsHook);
+
+        IMP centerHook = imp_implementationWithBlock(^(UIWindow *win, CGPoint center) {
+            if (origSetCenter) ((void (*)(id, SEL, CGPoint))origSetCenter)(win, @selector(setCenter:), center);
+            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win)) {
+                CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
+                if (HGAPadRectNeedsSceneReconcile(win.frame, win.bounds, sceneBounds)) {
+                    reconcileWindowNow(win, sceneBounds);
+                }
+            }
+        });
+        origSetCenter = HGInstallVerifiedHook(UIWindow.class, @selector(setCenter:),
+            "v32@0:8{CGPoint=dd}16", centerHook, @"appearance");
+        if (!origSetCenter) imp_removeBlock(centerHook);
+
+        IMP layoutHook = imp_implementationWithBlock(^(UIWindow *win) {
+            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win)) {
+                CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
+                if (HGAPadRectNeedsSceneReconcile(win.frame, win.bounds, sceneBounds)) {
+                    reconcileWindowNow(win, sceneBounds);
+                }
+            }
+            if (origLayout) ((void (*)(id, SEL))origLayout)(win, @selector(layoutSubviews));
+        });
+        origLayout = HGInstallVerifiedHook(UIWindow.class, @selector(layoutSubviews),
+            "v16@0:8", layoutHook, @"appearance");
+        if (!origLayout) imp_removeBlock(layoutHook);
+    });
+}
 static void HGAScanMountedViewsOnce(void) {
     static BOOL scanned;
     if(scanned)return;
@@ -1131,6 +1279,12 @@ void HGInstallAppearance(void) {
         }
         // The original navigation is still owned by the host controller.
         Class dockController=NSClassFromString(@"SSTabBarController");
+        Class feedController=NSClassFromString(@"SSVideoSeriesFeedViewController");
+        if([feedController isSubclassOfClass:UIViewController.class]) {
+            HGAHook(feedController,@selector(viewWillAppear:),"v20@0:8B16",YES);
+            HGAHook(feedController,@selector(viewDidAppear:),"v20@0:8B16",YES);
+            HGAHook(feedController,@selector(viewDidLayoutSubviews),"v16@0:8",YES);
+        }
         Class playbackController=NSClassFromString(@"FQVShortVideoListViewController");
         if([playbackController isSubclassOfClass:UIViewController.class]) {
             HGAHook(playbackController,@selector(viewWillAppear:),"v20@0:8B16",YES);
@@ -1146,6 +1300,7 @@ void HGInstallAppearance(void) {
         }
         if ([dockController isSubclassOfClass:UIViewController.class])
             HGAHook(dockController,@selector(viewDidLayoutSubviews),"v16@0:8",YES);
+        HGAPadInstallWindowSceneReconciler();
         if (HGAppearanceDockEnabled()) HGADockInstallBarColorHook();
         static dispatch_once_t scrollDockHooksOnce;
         dispatch_once(&scrollDockHooksOnce, ^{

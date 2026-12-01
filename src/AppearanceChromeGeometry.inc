@@ -1703,7 +1703,7 @@ static BOOL HGAApplyHeaderChannelControl(UIView *header,HGAHeaderInsetState *sta
     if (!selected || strcmp(method_getTypeEncoding(selected),"q16@0:8") || !select ||
         strcmp(method_getTypeEncoding(select),"B28@0:8q16B24") || ![titles isKindOfClass:NSArray.class] ||
         ![collection isKindOfClass:UICollectionView.class] ||
-        (collection!=state.channelCollection && !HGAVisible(collection))) {
+        (collection!=state.channelCollection && (!collection.window || collection.hidden || CGRectIsEmpty(collection.bounds)))) {
         HGARemoveHeaderChannelControl(state);
         return NO;
     }
@@ -1911,6 +1911,54 @@ static void HGAKeepCompactHeaderSideTools(UIView *header,HGAHeaderInsetState *st
     HGAKeepHomeHeaderToolVisible(state,HGAViewGetter(search,"searchButtonView",searchSlot),keepSearch,repairing);
 }
 
+static void HGAScheduleHeaderSlideSettlement(UIView *header) {
+    static char settleKey;
+    if (!header || !header.window || objc_getAssociatedObject(header,&settleKey)) return;
+    objc_setAssociatedObject(header,&settleKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIView *weakHeader=header;
+    void (^settleNow)(void)=^{
+        UIView *h=weakHeader;
+        if (!h) return;
+        objc_setAssociatedObject(h,&settleKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (h.window && !h.hidden) HGAppearanceProcessView(h);
+    };
+    UIViewController *owner=HGAOwner(header);
+    id<UIViewControllerTransitionCoordinator> tc=owner.transitionCoordinator ?: owner.navigationController.transitionCoordinator;
+    if (tc) {
+        [tc animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> ctx) {
+            dispatch_async(dispatch_get_main_queue(),settleNow);
+        }];
+    }
+    __block void (^ __weak weakPoll)(NSUInteger);
+    void (^poll)(NSUInteger);
+    poll=^(NSUInteger remaining) {
+        UIView *h=weakHeader;
+        if (!h || !h.window) {
+            if (h) objc_setAssociatedObject(h,&settleKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            return;
+        }
+        if (!objc_getAssociatedObject(h,&settleKey)) return;
+        CGFloat minX=CGRectGetMinX([h convertRect:h.bounds toView:h.window]);
+        if (fabs(minX)<=24.0) {
+            settleNow();
+            return;
+        }
+        if (remaining==0) {
+            objc_setAssociatedObject(h,&settleKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            return;
+        }
+        void (^nextPoll)(NSUInteger)=weakPoll;
+        if (nextPoll) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                nextPoll(remaining-1);
+            });
+        }
+    };
+    weakPoll=poll;
+    CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{ poll(24); });
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
 // The verified home header routes native glass controls to the existing
 // controller actions. Other header layouts retain their host hit targets.
 static void HGAApplyHeaderSeparatedGlass(UIView *header,BOOL enabled,BOOL layoutEnabled,NSString *style) {
@@ -1920,8 +1968,11 @@ static void HGAApplyHeaderSeparatedGlass(UIView *header,BOOL enabled,BOOL layout
         return;
     }
     // Never churn header glass while the feed controller is sliding horizontally
-    // for the sidebar drawer or pushing the search controller.
+    // for the sidebar drawer or pushing/popping a detail/search controller;
+    // schedule a settlement pass so stationary return restores glass even when
+    // header.bounds did not resize.
     if(header.window && fabs(CGRectGetMinX([header convertRect:header.bounds toView:header.window]))>24.0) {
+        if(enabled)HGAScheduleHeaderSlideSettlement(header);
         return;
     }
     HGAHeaderInsetState *state=objc_getAssociatedObject(header,&HGAHeaderInsetKey);

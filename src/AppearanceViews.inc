@@ -1016,6 +1016,8 @@ void HGAppearanceProcessView(UIView *view) {
                     BOOL epStyled=HGAppearanceEnabled() && parent.window && HGAppearanceFlag(@"player.episodeGlass") &&
                         (!parent.hidden || (!CGRectIsEmpty(parent.bounds) && !HGAppearanceFlag(@"layout.episodes.hidden")));
                     if(epStyled) {
+                        HGASetGeometry(parent,HGAppearanceNumber(@"layout.episodes.x"),
+                            HGAppearanceNumber(@"layout.episodes.y"),HGAppearanceNumber(@"layout.episodes.scale"));
                         CGFloat prevW=CGRectGetWidth(parent.bounds);
                         HGAApplyEpisodeInset(parent,YES);
                         if(fabs(CGRectGetWidth(parent.bounds)-prevW)>0.01 ||
@@ -1071,17 +1073,34 @@ void HGAppearanceProcessView(UIView *view) {
         if(!avatar)HGASetHidden(view,enabled && hideOwner && (HGAppearanceFlag([prefix stringByAppendingString:@".hidden"]) ||
             (header && !headerShowsFinder && HGAAllTopControlsHidden())));
         if([role isEqual:@"progress"])HGAUpdateFeedProgressWidth(view);
-        else HGASetGeometry(view,enabled && outer?HGAppearanceNumber([prefix stringByAppendingString:@".x"]):0,
-            enabled && outer?HGAppearanceNumber([prefix stringByAppendingString:@".y"]):0,
-            enabled && outer?HGAppearanceNumber([prefix stringByAppendingString:@".scale"]):1);
+        else {
+            CGFloat roleX=enabled && outer?HGAppearanceNumber([prefix stringByAppendingString:@".x"]):0;
+            CGFloat roleY=enabled && outer?HGAppearanceNumber([prefix stringByAppendingString:@".y"]):0;
+            CGFloat roleScale=enabled && outer?HGAppearanceNumber([prefix stringByAppendingString:@".scale"]):1;
+            if(header && enabled && outer && !headerShowsFinder && view.window) {
+                CGSize winSize=view.window.bounds.size;
+                BOOL padHeader=UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPad ||
+                    MIN(winSize.width,winSize.height)>=600.0;
+                if(padHeader && view.window.safeAreaInsets.top<1.0) {
+                    HGAViewState *hState=HGAState(view,NO);
+                    CGFloat appliedTy=(hState.geometry && CGAffineTransformEqualToTransform(view.transform,hState.appliedTransform)) ?
+                        (hState.appliedTransform.ty-hState.sourceTransform.ty) : 0.0;
+                    CGFloat hostMinY=CGRectGetMinY(view.frame)-appliedTy;
+                    if(hostMinY>=18.0 && hostMinY<32.0)roleY+=(32.0-hostMinY);
+                }
+            }
+            HGASetGeometry(view,roleX,roleY,roleScale);
+        }
         if(avatar)HGAApplyRailAvatarVisibility(view,enabled && outer);
         BOOL action=[@[@"avatar",@"collect",@"comment",@"like",@"share",@"more"] containsObject:role];
         if(action && !avatar)HGAApplyFeedActionCaption(view,role,enabled && outer);
         BOOL styleActions=action && HGAppearanceFlag(@"player.rightGlass") &&
             !(avatar && HGAppearanceFlag(@"player.hideFeedAvatarPhoto"));
         BOOL flat=enabled && outer && styleActions && HGFlatPlayerStyle();
+        BOOL headerCustom=HGAppearanceFlag(@"player.headerGlass") ||
+            HGASelectionColorModeForKey(@"player.headerSelectionColor")!=HGASelectionColorDefault;
         BOOL glass=enabled && outer && ((styleActions && !flat) ||
-            ([role isEqual:@"channels"] && !headerShowsFinder && HGAppearanceFlag(@"player.headerGlass")) ||
+            ([role isEqual:@"channels"] && !headerShowsFinder && headerCustom) ||
             ([role isEqual:@"episodes"] && HGAppearanceFlag(@"player.episodeGlass")));
         BOOL episode=[role isEqual:@"episodes"];
         // Keep the episode glass and inset alive across transient host hidden toggles
@@ -1146,14 +1165,89 @@ void HGAppearanceProcessView(UIView *view) {
 }
 void HGAppearanceProcessController(UIViewController *controller) {
     if(!NSThread.isMainThread || HGAApplying || ![controller isKindOfClass:UIViewController.class] || !controller.isViewLoaded)return;
+    NSMutableArray<UIView *> *deferredViews=nil;
     HGAApplying=YES;
     @try {
         if(!HGAControllers)HGAControllers=[NSHashTable weakObjectsHashTable];[HGAControllers addObject:controller];
-        NSString *name=NSStringFromClass(controller.class);
-        if([name isEqual:@"SSTabBarController"]) {
+        if([controller isKindOfClass:objc_lookUpClass("SSTabBarController")]) {
             if(HGFeedSidebarOwnsLayout(controller.viewIfLoaded.window))return;
             UIView *bar=HGAViewGetter(controller,"customTabBar",controller.view);
             if(bar)HGAppearanceLayoutDock(bar,controller);
+            return;
+        }
+        if([controller isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")]) {
+            UIView *listRoot=controller.viewIfLoaded;
+            CGFloat targetW=CGRectGetWidth(listRoot.bounds);
+            if(targetW>=600.0) {
+                Class colCls=objc_lookUpClass("FQVCollectionView");
+                Class cellViewCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
+                for(UIView *node in HGADescendants(listRoot,24)) {
+                    if(colCls && [node isKindOfClass:colCls] && [node isKindOfClass:UICollectionView.class]) {
+                        UICollectionView *col=(UICollectionView *)node;
+                        CGFloat oldW=CGRectGetWidth(col.frame);
+                        if(fabs(col.frame.origin.x)<1.0 && oldW>=600.0 && fabs(oldW-targetW)>2.0) {
+                            CGRect cf=col.frame;cf.origin.x=0;cf.size.width=targetW;col.frame=cf;
+                            [col.collectionViewLayout invalidateLayout];
+                            for(UICollectionViewCell *cell in col.visibleCells) {
+                                if(fabs(CGRectGetWidth(cell.frame)-oldW)<2.0) {
+                                    CGRect cellFrame=cell.frame;cellFrame.size.width=targetW;cell.frame=cellFrame;
+                                    cell.contentView.frame=cell.bounds;
+                                }
+                                if(cellViewCls) {
+                                    for(UIView *sub in HGADescendants(cell,16)) {
+                                        if([sub isKindOfClass:cellViewCls] && fabs(CGRectGetWidth(sub.frame)-oldW)<2.0) {
+                                            CGRect sf=sub.frame;sf.size.width=targetW;sub.frame=sf;
+                                            [sub setNeedsLayout];
+                                            SEL resizeSel=sel_registerName("refreshCellViewLayoutForResizing");
+                                            Method m=class_getInstanceMethod(object_getClass(sub),resizeSel);
+                                            if(m && !strcmp(method_getTypeEncoding(m),"v16@0:8"))
+                                                ((void(*)(id,SEL))objc_msgSend)(sub,resizeSel);
+                                        }
+                                    }
+                                }
+                            }
+                            HGRefreshVideoBackdropForFeed(col);
+                        }
+                    }
+                }
+            }
+            if(listRoot.window) {
+                for(UIView *managed in HGAManaged.allObjects) {
+                    if(managed.window==listRoot.window && HGAIsHeaderView(managed) && !managed.hidden) {
+                        if(!deferredViews)deferredViews=[NSMutableArray array];
+                        [deferredViews addObject:managed];
+                    }
+                }
+            }
+            return;
+        }
+        if([controller isKindOfClass:objc_lookUpClass("SSVideoSeriesFeedViewController")]) {
+            UIView *feedView=controller.viewIfLoaded;
+            CGFloat feedW=CGRectGetWidth(feedView.bounds);
+            if(feedW>=600.0) {
+                Class pagerCls=objc_lookUpClass("FQRJXCategoryListContainerView");
+                for(UIView *node in HGADescendants(feedView,16)) {
+                    if(pagerCls && [node isKindOfClass:pagerCls]) {
+                        UIScrollView *sv=(id)HGAViewGetter(node,"scrollView",node);
+                        NSInteger idx=0;
+                        SEL idxSel=sel_registerName("currentIndex");
+                        Method im=class_getInstanceMethod(object_getClass(node),idxSel);
+                        if([sv isKindOfClass:UIScrollView.class] && sv.pagingEnabled && CGRectGetWidth(sv.bounds)>=600.0 &&
+                           im && !strcmp(method_getTypeEncoding(im),"q16@0:8")) {
+                            idx=((NSInteger(*)(id,SEL))objc_msgSend)(node,idxSel);
+                            CGFloat expectedX=(CGFloat)MAX(0,idx)*CGRectGetWidth(sv.bounds);
+                            if(!sv.dragging && !sv.decelerating && fabs(sv.contentOffset.x-expectedX)>2.0)
+                                [sv setContentOffset:CGPointMake(expectedX,0) animated:NO];
+                        }
+                    }
+                }
+            }
+            for(UIView *node in HGADescendants(feedView,16)) {
+                if(HGAIsHeaderView(node) && !node.hidden) {
+                    if(!deferredViews)deferredViews=[NSMutableArray array];
+                    [deferredViews addObject:node];
+                }
+            }
             return;
         }
         if(HGAIsFinderController(controller)){HGAApplyFinderChrome(controller);return;}
@@ -1163,6 +1257,7 @@ void HGAppearanceProcessController(UIViewController *controller) {
         else if([kind isEqual:@"episode-page"])HGARefreshEpisodePage(controller);
         else if(kind){HGAApplyActionSheet(controller.view,kind);HGAApplyTypography(controller.view);}
     }@finally {HGAApplying=NO;}
+    for(UIView *v in deferredViews)HGAppearanceProcessView(v);
 }
 // The feed already supplies this episode's count before the separate comment
 // request completes. Both native request strategies can display a placeholder

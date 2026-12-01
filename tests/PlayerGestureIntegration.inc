@@ -298,20 +298,41 @@ static void RunPlayerGestureChecks(UIView *root) {
     [player removeFromSuperview];
     HGAGesturePlayerFixture *nextPlayer=[[HGAGesturePlayerFixture alloc] initWithFrame:player.frame];
     nextPlayer.isSeriesType=YES;[list.view addSubview:nextPlayer];HGAppearanceProcessView(nextPlayer);
-    FQVShortVideoPlayerBottomView *bottom=[FQVShortVideoPlayerBottomView new];
-    [nextPlayer addSubview:bottom];HGAppearanceProcessView(bottom);
+    FQVShortVideoPlayerBottomView *bottom=[[FQVShortVideoPlayerBottomView alloc] initWithFrame:CGRectMake(0,300,260,60)];
+    UIView *bottomContent=[[UIView alloc] initWithFrame:bottom.bounds];
+    FQVShortVideoProgressView *nestedProgress=[[FQVShortVideoProgressView alloc] initWithFrame:CGRectMake(0,48,260,12)];
+    UIButton *resMenu=[UIButton buttonWithType:UIButtonTypeSystem];resMenu.frame=CGRectMake(110,8,48,28);
+    UIButton *rateMenu=[UIButton buttonWithType:UIButtonTypeSystem];rateMenu.frame=CGRectMake(162,8,44,28);
+    UIButton *cleanMenu=[UIButton buttonWithType:UIButtonTypeSystem];cleanMenu.frame=CGRectMake(210,8,42,28);
+    [bottomContent addSubview:nestedProgress];
+    [bottomContent addSubview:resMenu];[bottomContent addSubview:rateMenu];[bottomContent addSubview:cleanMenu];
+    [bottom addSubview:bottomContent];
+    SSShortVideoBottomInsertView *detailInsert=[[SSShortVideoBottomInsertView alloc] initWithFrame:CGRectMake(0,260,260,40)];
+    UIButton *insertRes=[UIButton buttonWithType:UIButtonTypeSystem];insertRes.frame=CGRectMake(110,4,48,32);
+    UIButton *insertRate=[UIButton buttonWithType:UIButtonTypeSystem];insertRate.frame=CGRectMake(162,4,44,32);
+    detailInsert.cleanScreenView=[[UIView alloc] initWithFrame:CGRectMake(210,4,42,32)];
+    [detailInsert addSubview:insertRes];[detailInsert addSubview:insertRate];[detailInsert addSubview:detailInsert.cleanScreenView];
+    HGAppearanceSet(@"player.controlsGlass",@NO,nil);
+    [nextPlayer addSubview:bottom];[nextPlayer addSubview:detailInsert];
+    HGAppearanceProcessView(bottom);HGAppearanceProcessView(detailInsert);HGAppearanceProcessView(nestedProgress);
     UIPinchGestureRecognizer *nextPinch=nil;
     for(UIGestureRecognizer *g in nextPlayer.gestureRecognizers)
         if([g.name isEqual:@"Honggo.PlayerCleanPinch"])nextPinch=(id)g;
     id<HGAGestureFixtureActions> nextDriver=(id)nextPinch.delegate;
-    Check(HGAGestureChromeCovered(bottom) && HGAGestureChromeCovered(dock) && nextPlayer.userInteractionEnabled &&
-        [nextDriver gestureRecognizerShouldBegin:nextPinch],@"the replacement episode acquires clean mode and can restore it");
+    Check(HGAGestureChromeCovered(resMenu) && HGAGestureChromeCovered(rateMenu) && HGAGestureChromeCovered(cleanMenu) &&
+        HGAGestureChromeCovered(detailInsert) && nestedProgress.userInteractionEnabled &&
+        HGAGestureChromeCovered(dock) && nextPlayer.userInteractionEnabled &&
+        [nextDriver gestureRecognizerShouldBegin:nextPinch],
+        @"pinch clean covers nested bottom-right 清晰度/倍速/清屏 controls and detail insert view while keeping nested progress interactive");
     bottom.hidden=YES;bottom.alpha=0.6;
     sample.phase=UIGestureRecognizerStateBegan;[nextDriver pinched:sample];
-    Check(!HGAGestureChromeCovered(dock) && !HGAGestureChromeCovered(bottom) && bottom.hidden &&
+    Check(!HGAGestureChromeCovered(dock) && !HGAGestureChromeCovered(resMenu) && !HGAGestureChromeCovered(rateMenu) &&
+        !HGAGestureChromeCovered(cleanMenu) && !HGAGestureChromeCovered(detailInsert) &&
+        resMenu.userInteractionEnabled && rateMenu.userInteractionEnabled && cleanMenu.userInteractionEnabled &&
+        detailInsert.userInteractionEnabled && bottom.hidden &&
         !titleColumn.layer.mask && progress.layer.mask==nativeMask &&
         fabs(bottom.alpha-0.6)<0.01 && bottom.userInteractionEnabled && nextPlayer.cleanChanges==0 && player.cleanChanges==0,
-        @"contracting on the next episode restores current native visibility without changing either model's clean state");
+        @"contracting on the next episode restores bottom-right menus and native visibility without changing either model's clean state");
     nextPlayer.isCleanMode=YES;[nextDriver pinched:sample];
     Check(!nextPlayer.isCleanMode && nextPlayer.cleanChanges==1,@"contracting also exits clean mode selected in the host menu");
     sample.scale=1.3;[nextDriver pinched:sample];

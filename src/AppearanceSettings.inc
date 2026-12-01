@@ -675,6 +675,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         ![key isEqual:@"player.homePreviewRepair"] && ![key isEqual:@"player.hideExitCollectPopup"] &&
         (![self.group hasPrefix:@"setting."] || [key hasPrefix:@"mine.settings.show."]);
     NSString *area=@{@"dock.style":@"dock.enabled",@"player.headerStyle":@"player.headerGlass",
+        @"player.headerSelectionStyle":@"player.headerGlass",
         @"player.actionStyle":@"player.rightGlass",
         @"panels.commentMaterial":@"panels.comment",@"panels.shareMaterial":@"panels.share",
         @"panels.longpressMaterial":@"panels.longpress"}[key];

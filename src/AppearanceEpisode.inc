@@ -343,6 +343,11 @@ static void HGARestoreEpisodeInset(UIView *entry) {
 static void HGAApplyEpisodeInset(UIView *entry,BOOL enabled) {
     HGAEpisodeInsetState *state=objc_getAssociatedObject(entry,&HGAEpisodeInsetKey);
     if(state && state.parent!=entry.superview){HGARestoreEpisodeInset(entry);state=nil;}
+    HGAViewState *viewState=HGAState(entry,NO);
+    BOOL ownsTransform=viewState.geometry && CGAffineTransformEqualToTransform(entry.transform,viewState.appliedTransform);
+    CGAffineTransform hostTransform=ownsTransform ? viewState.sourceTransform : entry.transform;
+    CGFloat scaleX=hypot(entry.transform.a,entry.transform.b);
+    CGFloat scaleY=hypot(entry.transform.c,entry.transform.d);
     BOOL keepsAppliedWidth=state &&
         fabs(CGRectGetWidth(entry.bounds)-CGRectGetWidth(state.appliedBounds))<0.01 &&
         fabs(CGRectGetHeight(entry.bounds)-CGRectGetHeight(state.appliedBounds))<0.01;
@@ -351,30 +356,54 @@ static void HGAApplyEpisodeInset(UIView *entry,BOOL enabled) {
     CGRect source=keepsAppliedWidth ? state.sourceBounds : entry.bounds;
     CGRect sourceFrame=keepsAppliedWidth ? state.sourceFrame : entry.frame;
     if(!keepsAppliedWidth && keepsAppliedLeft)sourceFrame.origin.x=state.sourceFrame.origin.x;
+    UIWindow *window=entry.window;
+    if(!keepsAppliedWidth && ownsTransform && window && scaleX>0.05 && scaleY>0.05 &&
+       (fabs(scaleX-1.0)>0.001 || fabs(scaleY-1.0)>0.001) &&
+       (source.size.width>window.bounds.size.width+1.0 || source.size.height>80.0)) {
+        CGFloat unscaledW=source.size.width*scaleX,unscaledH=source.size.height*scaleY;
+        if(unscaledW<=window.bounds.size.width+1.0 && unscaledH<=80.0) {
+            source=CGRectMake(source.origin.x,source.origin.y,unscaledW,unscaledH);
+        }
+    }
     CGFloat center=(state && fabs(entry.center.x-state.appliedCenterX)<0.5) ? state.sourceCenterX : CGRectGetMidX(sourceFrame);
     CGFloat width=source.size.width;
-    UIWindow *window=entry.window;
     BOOL isTabletWidth=window && CGRectGetWidth(window.bounds)>=600;
     BOOL isPhoneLandscape=window && window.bounds.size.width>=window.bounds.size.height &&
         MIN(window.bounds.size.width,window.bounds.size.height)<600;
+    BOOL explicitDockMatch=HGAppearanceFlag(@"player.episodeDockWidth");
     CGRect dock=CGRectNull;
     if(enabled && window) {
-        if(HGAppearanceFlag(@"player.episodeDockWidth")) {
+        if(explicitDockMatch) {
             dock=HGAExpandedCapsuleInWindow(window);
         } else if(isTabletWidth) {
             dock=HGAppearanceDockEnabled() ? HGAExpandedCapsuleInWindow(window) : HGTabBarGlassRectInWindow(window);
         }
+        if(!CGRectIsNull(dock) && CGRectGetWidth(dock)>window.bounds.size.width-8.0) {
+            dock=CGRectNull;
+            if(isTabletWidth && !explicitDockMatch && !HGAppearanceDockEnabled()) {
+                CGFloat fallbackW=MIN(880.0,MAX(320.0,window.bounds.size.width-300.0));
+                dock=CGRectMake((window.bounds.size.width-fallbackW)*0.5,window.bounds.size.height-54.0,fallbackW,53.5);
+            }
+        }
     }
     BOOL match=!CGRectIsNull(dock) && !CGRectIsEmpty(dock);
-    CGFloat targetWidth=window ? (match ? CGRectGetWidth([entry convertRect:dock fromView:window]) :
+    CGFloat matchedDockWidth=0;
+    if(match && window) {
+        if(explicitDockMatch) {
+            matchedDockWidth=MIN(window.bounds.size.width*1.5,CGRectGetWidth([entry convertRect:dock fromView:window]));
+        } else {
+            matchedDockWidth=entry.superview ? CGRectGetWidth([entry.superview convertRect:dock fromView:window]) : CGRectGetWidth(dock);
+        }
+    }
+    CGFloat targetWidth=window ? (match ? matchedDockWidth :
         HGADockRowWidth(window.bounds.size.width,HGADockDefaultWidth,0,4,4,true)) : 0;
     BOOL fullWidthParent=window && entry.superview && CGRectGetWidth(entry.superview.bounds)>=window.bounds.size.width*0.88;
     BOOL needsInset=window && (width>=window.bounds.size.width*0.88 || (match && fullWidthParent && width>targetWidth+0.5));
     // Only the edge-to-edge distribution entry (or a collection entry wider
     // than the matched Dock inside a full-width player row) needs inset sizing.
     // Change its layout width, not its transform, so native text/icons keep
-    // their proportions.
-    if(!enabled || !window || (!match && !CGAffineTransformIsIdentity(entry.transform)) ||
+    // their proportions while preserving plugin-owned layout.episodes transforms.
+    if(!enabled || !window || !CGAffineTransformIsIdentity(hostTransform) ||
         isPhoneLandscape ||
         !needsInset || width>window.bounds.size.width+1 || source.size.height>80) {
         HGARestoreEpisodeInset(entry);return;

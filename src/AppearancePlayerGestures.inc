@@ -198,6 +198,34 @@ static void HGAEndCleanPlayback(UIWindow *window) {
     for(UIView *target in state.targets.keyEnumerator.allObjects)HGACleanRestore(state,target);
     if(window)[HGACleanPages removeObjectForKey:window];
 }
+static BOOL HGAContainerHasScrubManagedDescendant(UIView *view,Class progCls,Class floatCls) {
+    if(!view)return NO;
+    for(UIView *desc in HGADescendants(view,48)) {
+        if((progCls && [desc isKindOfClass:progCls]) || (floatCls && [desc isKindOfClass:floatCls]))
+            return YES;
+    }
+    return NO;
+}
+static void HGACleanCoverContainerPreservingProgress(HGACleanPlayback *state,UIView *container,Class progCls,Class floatCls) {
+    if(!state || !container)return;
+    if(state.automatic || !HGAContainerHasScrubManagedDescendant(container,progCls,floatCls)) {
+        HGACleanCoverChrome(state,container);
+        return;
+    }
+    if((progCls && [container isKindOfClass:progCls]) || (floatCls && [container isKindOfClass:floatCls])) {
+        HGAApplyCleanView(container);
+        return;
+    }
+    for(UIView *sub in container.subviews) {
+        if((progCls && [sub isKindOfClass:progCls]) || (floatCls && [sub isKindOfClass:floatCls])) {
+            HGAApplyCleanView(sub);
+        } else if(HGAContainerHasScrubManagedDescendant(sub,progCls,floatCls)) {
+            HGACleanCoverContainerPreservingProgress(state,sub,progCls,floatCls);
+        } else {
+            HGACleanCoverChrome(state,sub);
+        }
+    }
+}
 static NSArray<NSString *> *HGACleanControlClasses(void) {
     static NSArray *names;
     static dispatch_once_t once;
@@ -260,25 +288,15 @@ static void HGAApplyCleanView(UIView *view) {
         HGACleanCoverInkWithInteraction(state,view,state.automatic);
     else if(titleColumn)
         HGACleanCoverInk(state,view);
-    else if([view isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerBottomView")]) {
+    else if([view isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerBottomView")] ||
+            [view isKindOfClass:objc_lookUpClass("SSShortVideoBottomInsertView")]) {
         Class progCls=objc_lookUpClass("FQVShortVideoProgressView");
-        UIView *ownedProgress=nil;
-        if(!state.automatic && progCls) {
-            for(UIView *desc in HGADescendants(view,48)) {
-                if([desc isKindOfClass:progCls]){ownedProgress=desc;break;}
-            }
-        }
-        if(ownedProgress) {
-            for(UIView *sub in view.subviews) {
-                if(sub==ownedProgress || [ownedProgress isDescendantOfView:sub])HGAApplyCleanView(ownedProgress);
-                else HGACleanCoverChrome(state,sub);
-            }
-        } else {
-            HGACleanCoverChrome(state,view);
-        }
+        Class floatCls=objc_lookUpClass("FQVShortVideoProgressFloatView");
+        HGACleanCoverContainerPreservingProgress(state,view,progCls,floatCls);
     }
     else if(bar || metadata || [HGACleanControlClasses() containsObject:NSStringFromClass(view.class)] ||
        (state.automatic && [HGAAutomaticCleanControlClasses() containsObject:NSStringFromClass(view.class)]) ||
+       [view isKindOfClass:objc_lookUpClass("FQVShortVideoLandscapeBottomRightView")] ||
        [view isKindOfClass:objc_lookUpClass("FQVShortVideoControlCleanSwitchView")] ||
        [view isKindOfClass:objc_lookUpClass("FQVShortVideoVPlayerEpisodeInfoView")])
         HGACleanCoverChrome(state,view);
@@ -318,6 +336,17 @@ static void HGABeginCleanPlayback(UIView *player,BOOL automatic) {
     [HGACleanPages setObject:state forKey:window];
     for(UIView *node in HGAManaged.allObjects)if(node.window==window)HGAApplyCleanView(node);
     for(UIView *node in HGADescendants(player,300))HGAApplyCleanView(node);
+    if(page!=player) {
+        Class bottomCls=objc_lookUpClass("FQVShortVideoPlayerBottomView");
+        Class insertCls=objc_lookUpClass("SSShortVideoBottomInsertView");
+        Class landRightCls=objc_lookUpClass("FQVShortVideoLandscapeBottomRightView");
+        for(UIView *node in HGADescendants(page,320)) {
+            if((bottomCls && [node isKindOfClass:bottomCls]) ||
+               (insertCls && [node isKindOfClass:insertCls]) ||
+               (landRightCls && [node isKindOfClass:landRightCls]))
+                HGAApplyCleanView(node);
+        }
+    }
     for(id component in HGAPlayerNavigations.allObjects)HGAApplyCleanNavigation(component);
 }
 
@@ -373,9 +402,15 @@ static void HGARefreshCleanPlayback(void) {
         for(UIView *view in HGAManaged.allObjects)if(view.window==window)HGAApplyCleanView(view);
         if(state.page) {
             Class danmakuCls=objc_lookUpClass("FQCShortVideoDanmakuContainerView");
-            if(danmakuCls) {
-                for(UIView *desc in HGADescendants(state.page,240))
-                    if([desc isKindOfClass:danmakuCls])HGAApplyCleanView(desc);
+            Class bottomCls=objc_lookUpClass("FQVShortVideoPlayerBottomView");
+            Class insertCls=objc_lookUpClass("SSShortVideoBottomInsertView");
+            Class landRightCls=objc_lookUpClass("FQVShortVideoLandscapeBottomRightView");
+            for(UIView *desc in HGADescendants(state.page,320)) {
+                if((danmakuCls && [desc isKindOfClass:danmakuCls]) ||
+                   (bottomCls && [desc isKindOfClass:bottomCls]) ||
+                   (insertCls && [desc isKindOfClass:insertCls]) ||
+                   (landRightCls && [desc isKindOfClass:landRightCls]))
+                    HGAApplyCleanView(desc);
             }
         }
     }

@@ -576,6 +576,7 @@ static void HGAApplyPlayerControls(UIView *root) {
         return;
     }
     if([root isKindOfClass:NSClassFromString(@"FQVShortVideoPlayerBottomView")]) {
+        HGARegisterView(root);
         // This tray fades in after its native children have completed layout.
         // Attach to the existing controls even during that fade.
         for(UIView *child in root.subviews)
@@ -586,6 +587,7 @@ static void HGAApplyPlayerControls(UIView *root) {
         return;
     }
     if([root isKindOfClass:NSClassFromString(@"SSShortVideoBottomInsertView")]) {
+        HGARegisterView(root);
         UIView *cleanSwitch=HGAViewGetter(root,"cleanSwitchView",root);
         if(cleanSwitch && cleanSwitch!=root)HGAApplyPlayerControls(cleanSwitch);
     }
