@@ -2183,15 +2183,19 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     // so Clear Liquid Glass refracts continuous video without a y=735 black-edge jitter or push/pop jump.
     NSDictionary *savedForPadBackdrop=[HGAppearanceValues() copy];
     HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@YES},nil);
-    UIWindow *padFeedWin=[[UIWindow alloc] initWithWindowScene:root.window.windowScene];
-    padFeedWin.frame=CGRectMake(0,0,1180,820);
+    HGAPadSceneWindowFixture *padFeedWin=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
+    padFeedWin.mockSceneBounds=CGRectMake(0,0,1180,820);
     SSTabBarController *padTab=[SSTabBarController new];
     padFeedWin.rootViewController=padTab;
     padFeedWin.hidden=NO;
     [padTab loadViewIfNeeded];
-    padTab.view.frame=padFeedWin.bounds;
-    SSTabBar *padBar=padTab.customTabBar;
-    padBar.frame=CGRectMake(0,766,1180,54);
+    padFeedWin.frame=CGRectMake(0,0,1180,820);
+    padTab.view.frame=CGRectMake(0,0,1180,820);
+    [padTab.customTabBar removeFromSuperview];
+    padTab.customTabBar=nil;
+    UIView *padBar=[[UIView alloc] initWithFrame:CGRectMake(0,766,1180,54)];
+    padBar.userInteractionEnabled=NO;
+    [padTab.view addSubview:padBar];
     FQVShortVideoListViewController *padHomeList=[FQVShortVideoListViewController new];
     [padTab addChildViewController:padHomeList];
     padHomeList.view.frame=padFeedWin.bounds;
@@ -2245,6 +2249,13 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceSet(@"player.fullscreen",@NO,nil);
     BOOL restoredLandscapeClips=CATransform3DIsIdentity(padHomeRender.layer.sublayerTransform) &&
         padHomeRender.clipsToBounds && padHomeFeed.clipsToBounds && padHomeCanvas.clipsToBounds && padHomeWrapper.clipsToBounds;
+    if (!extendedToFullWindow || !restoredLandscapeClips) {
+        NSLog(@"PAD_LANDSCAPE_EXTEND win=%@ zoom=%.4f/%.4f mapped=%@ clips=%d/%d/%d/%d/%d grad=%.2f restored=%d",
+            NSStringFromCGRect(padFeedWin.bounds),padHomeRender.layer.sublayerTransform.m11,expectedPadZoom,
+            NSStringFromCGRect(mappedVideo),padHomeFeed.clipsToBounds,padHomeCanvas.clipsToBounds,
+            padHomeWrapper.clipsToBounds,padHomeMedia.clipsToBounds,padHomeRender.clipsToBounds,
+            padHomeGrad.layer.opacity,restoredLandscapeClips);
+    }
     [padHomeList willMoveToParentViewController:nil];
     [padHomeList.view removeFromSuperview];
     [padHomeList removeFromParentViewController];
