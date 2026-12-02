@@ -218,7 +218,11 @@ static char HGBackdropCellCoverKey;
 - (void)refreshCoverImageView {}
 - (void)handleSeriesCoverLoading {}
 - (void)refreshBgColor { self.backgroundColor=[UIColor colorWithRed:0.24 green:0.29 blue:0.32 alpha:1]; }
-- (void)vPlayerReadyToDisPlay:(FQVPlayer *)player { self.coverImageView.hidden=YES; }
+- (void)vPlayerReadyToDisPlay:(FQVPlayer *)player {
+    self.coverImageView.hidden=YES;
+    for (UIView *renderer in player.subviews)
+        if ([renderer isKindOfClass:TTPlayerView.class]) renderer.layer.sublayerTransform=CATransform3DIdentity;
+}
 - (void)bindPlayer:(FQVPlayer *)player {
     for(UIView *renderer in player.subviews)
         if([renderer isKindOfClass:TTPlayerView.class])renderer.layer.sublayerTransform=CATransform3DIdentity;
@@ -413,9 +417,21 @@ static HGBackdropRGB HGBackdropAverageColor(UIImage *image,UIWindow *window,CGRe
 - (CGFloat)bottomHeight { return 89; }
 @end
 
+@interface HGBackdropTrailerList : FQVShortVideoListViewController @end
+@implementation HGBackdropTrailerList
+- (id)listPlayer { return self; }
+- (id)config { return self; }
+- (BOOL)enterSingleSeriesFeedFromTrailer { return YES; }
+@end
+
+@interface FQVShortVideoPlayerPlaceholderViewController : UIViewController
+@property(nonatomic,strong) UIView *playerView;
+@end
+@implementation FQVShortVideoPlayerPlaceholderViewController @end
+
 static void RunInnerAlbumBackdropChecks(UIView *root) {
     UIViewController *parent=(UIViewController *)root.nextResponder;
-    UIViewController *album=[FQVShortVideoListViewController new];
+    UIViewController *album=[HGBackdropTrailerList new];
     [parent addChildViewController:album];album.view.frame=root.bounds;
     [root addSubview:album.view];[album didMoveToParentViewController:parent];
     FQVShortVideoPlayerCellView *canvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:album.view.bounds];
@@ -432,9 +448,32 @@ static void RunInnerAlbumBackdropChecks(UIView *root) {
     for (UIView *sub in renderer.subviews.copy) [sub removeFromSuperview];
     TTMetalView *metal=[[TTMetalView alloc] initWithFrame:renderer.bounds];
     renderer.clipsToBounds=YES;
-    [renderer addSubview:metal];[player addSubview:renderer];[wrapper addSubview:player];[canvas addSubview:wrapper];
+    [renderer addSubview:metal];[player addSubview:renderer];
+    FQVShortVideoPlayerPlaceholderViewController *placeholder=[FQVShortVideoPlayerPlaceholderViewController new];
+    [album addChildViewController:placeholder];placeholder.view.frame=album.view.bounds;
+    [album.view addSubview:placeholder.view];[placeholder didMoveToParentViewController:album];
+    placeholder.playerView=player;[placeholder.view addSubview:player];HGRefreshVideoBackdropForPlayer(player);
+    CGRect borrowedPicture=[metal.layer convertRect:metal.layer.bounds toLayer:player.layer];
+    Check(CGRectGetMinY(borrowedPicture)<=0.75 && CGRectGetMaxY(borrowedPicture)>=h-0.75,
+        @"the real borrowed player fills the portrait placeholder before a destination cell exists");
+    [player removeFromSuperview];
+    Check(CATransform3DIsIdentity(renderer.layer.sublayerTransform) && renderer.clipsToBounds,
+        @"moving a whole placeholder player releases the old fill before it is borrowed again");
+    [placeholder willMoveToParentViewController:nil];[placeholder.view removeFromSuperview];[placeholder removeFromParentViewController];
+    [wrapper addSubview:player];
+    UIImage *poster=[[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(16,28)]
+        imageWithActions:^(UIGraphicsImageRendererContext *ctx){[UIColor.greenColor setFill];UIRectFill(CGRectMake(0,0,16,28));}];
+    UIImageView *cover=[[UIImageView alloc] initWithImage:poster];cover.frame=original;
+    canvas.coverImageView=cover;[canvas addSubview:cover];[album.view addSubview:canvas];
+    HGRefreshVideoBackdropForPlayer(canvas);
+    Check(CGRectEqualToRect(cover.frame,canvas.bounds) && cover.image==poster,
+        @"a cold series push fills from the destination's own poster before the HUD or renderer attaches");
+    [canvas insertSubview:wrapper belowSubview:cover];[canvas vPlayerReadyToDisPlay:player];
+    CGRect firstFrame=[metal.layer convertRect:metal.layer.bounds toLayer:canvas.layer];
+    Check(cover.hidden && CGRectGetMinY(firstFrame)<=0.75 && CGRectGetMaxY(firstFrame)>=h-0.75,
+        @"the first visible portrait frame fills the cold series detail before its shared HUD arrives");
     FQVShortVideoVPlayerVideoListControlView *hud=[[FQVShortVideoVPlayerVideoListControlView alloc] initWithFrame:canvas.bounds];
-    [canvas addSubview:hud];[album.view addSubview:canvas];Layout(hud);
+    [canvas addSubview:hud];Layout(hud);
     CGRect painted=[metal.layer convertRect:metal.layer.bounds toLayer:canvas.layer];
     CATransform3D fit=renderer.layer.sublayerTransform;
     BOOL covers=CGRectGetMinY(painted)<=0.75 && CGRectGetMaxY(painted)>=h-0.75 &&
@@ -457,7 +496,42 @@ static void RunInnerAlbumBackdropChecks(UIView *root) {
     [album willMoveToParentViewController:nil];[album.view removeFromSuperview];[album removeFromParentViewController];
 }
 
+static void RunLandscapeSeriesNavigationCheck(UIView *root) {
+    NSDictionary *saved=HGAppearanceValues();
+    UIWindow *window=HGPlaybackFixtureWindow(root,CGSizeMake(1180,820));
+    HGPlaybackTransitionOwner *owner=[HGPlaybackTransitionOwner new];
+    HGBackdropTransitionNavController *nav=[[HGBackdropTransitionNavController alloc] initWithRootViewController:owner];
+    nav.navigationBarHidden=YES;window.rootViewController=nav;
+    window.frame=CGRectMake(0,0,1180,820);nav.view.frame=window.bounds;Layout(nav.view);Layout(owner.view);
+    FQVShortVideoPlayerCellView *canvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:window.bounds];
+    TTPlayerView *render=[[TTPlayerView alloc] initWithFrame:CGRectMake(0,78,1180,664)];
+    [owner.view addSubview:canvas];[canvas addSubview:render];
+    @try {
+        HGAppearanceApply(@{@"enabled":@YES,@"player.fullscreen":@YES},nil);Layout(render);
+        CATransform3D filled=render.layer.sublayerTransform;
+        UIViewController *detail=[SSShortVideoDetailViewController new];
+        HGBackdropNavTransitionCoordinator *slide=[HGBackdropNavTransitionCoordinator new];
+        slide.style=UIModalPresentationCustom;slide.containerView=nav.view;
+        nav.fixtureTransition=slide;owner.fixtureTransition=slide;
+        for (NSNumber *isPush in @[@YES,@NO]) {
+            slide.fromVC=isPush.boolValue ? owner : detail;
+            slide.toVC=isPush.boolValue ? detail : owner;
+            Layout(render);
+            Check(filled.m11>1 && CATransform3DEqualToTransform(render.layer.sublayerTransform,filled),
+                isPush.boolValue ? @"a landscape series push keeps the attached picture filled during the slide" :
+                                   @"a landscape return keeps the attached picture filled before the slide finishes");
+        }
+        slide.style=UIModalPresentationPageSheet;Layout(render);
+        Check(CATransform3DIsIdentity(render.layer.sublayerTransform),
+            @"a modal coordinator still yields the landscape picture to its presenter");
+    } @finally {
+        owner.fixtureTransition=nil;nav.fixtureTransition=nil;window.hidden=YES;window.rootViewController=nil;
+        HGAppearanceApply(saved,nil);
+    }
+}
+
 static void RunDetailVideoBackdropChecks(UIView *root) {
+    RunLandscapeSeriesNavigationCheck(root);
     RunInnerAlbumBackdropChecks(root);
     FQVShortVideoPlayerCellView *canvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:root.bounds];
     canvas.clipsToBounds=YES;
@@ -762,6 +836,16 @@ static void RunDockVideoBackdropChecks(SSTabBarController *host) {
         Check(manager.feedUpdates>backdropPasses && CATransform3DEqualToTransform(cell.renderer.layer.sublayerTransform,fit),
             @"stable player layouts still reconcile the feed during the drag");
 
+        CGRect previousMetalBounds=cell.metal.bounds;
+        CGRect shorterPicture=previousMetalBounds;
+        shorterPicture.size.height-=40;
+        cell.metal.bounds=shorterPicture;
+        [cell.player layoutSubviews];
+        CGRect resizedPicture=[cell.metal.layer convertRect:cell.metal.layer.bounds toLayer:cell.canvas.layer];
+        Check(fabs(CGRectGetMinY(resizedPicture))<=0.75 && fabs(CGRectGetMaxY(resizedPicture)-height)<=0.75,
+            @"a changed Metal picture size refits in the same layout even if the previous transform was still installed");
+        cell.metal.bounds=previousMetalBounds;
+        [cell.player layoutSubviews];
         cell.renderer.layer.sublayerTransform=CATransform3DIdentity;
         [cell.player layoutSubviews];
         Check(CATransform3DEqualToTransform(cell.renderer.layer.sublayerTransform,fit),
@@ -780,9 +864,9 @@ static void RunDockVideoBackdropChecks(SSTabBarController *host) {
         dragCover.frame=cell.canvas.bounds;
         cell.canvas.coverImageView=dragCover;
         [cell.canvas insertSubview:dragCover belowSubview:hud];
-        [cell.canvas refreshCoverImageView];
+        [cell.canvas layoutSubviews];
         Check(!dragCover.hidden && fabs(CGRectGetHeight(dragCover.frame)-height)<=0.75,
-            @"the portrait cover reaches the Dock strip while dragging");
+            @"a newly mounted portrait poster reaches the Dock in its first layout during a drag");
         dragCover.frame=cell.canvas.bounds;
         dragCover.contentMode=UIViewContentModeScaleAspectFit;
         [cell.canvas layoutSubviews];

@@ -1,5 +1,6 @@
 #pragma once
 #import "AppearancePreferences.h"
+#import "RuntimeSupport.h"
 #import <UIKit/UIKit.h>
 void HGInstallAppearance(void);
 void HGAppearanceRefresh(void);
@@ -19,6 +20,28 @@ void HGRefreshVideoBackdropForFeedLayout(UIScrollView *feed);
 void HGRefreshVideoBackdropForCategoryPager(UIView *pager);
 void HGRefreshVideoBackdropForPlayer(UIView *view);
 void HGRefreshVideoBackdropForPlayerLayout(UIView *view);
+static inline UIView *HGPlayerPlaceholderPage(UIView *media) {
+    UIView *root=media.superview;
+    UIResponder *owner=root.nextResponder;
+    if (![owner isKindOfClass:NSClassFromString(@"FQVShortVideoPlayerPlaceholderViewController")] ||
+        ![media isKindOfClass:NSClassFromString(@"FQVPlayer")] ||
+        ((UIViewController *)owner).viewIfLoaded!=root || HGReadObjectGetter(owner,"playerView")!=media) return nil;
+    return root;
+}
+static inline BOOL HGVideoBackdropIsNavigationTransition(id<UIViewControllerTransitionCoordinator> tc,
+                                                         UIViewController *owner) {
+    UINavigationController *nav=owner.navigationController;
+    if (!tc || !nav || nav.transitionCoordinator!=tc) return NO;
+    for (UIViewController *node=owner; node; node=node.parentViewController) {
+        if (node.isBeingPresented || node.isBeingDismissed) return NO;
+        if (node==nav) break;
+    }
+    UIViewController *from=[tc viewControllerForKey:UITransitionContextFromViewControllerKey];
+    UIViewController *to=[tc viewControllerForKey:UITransitionContextToViewControllerKey];
+    for (UIViewController *node=owner; node; node=node.parentViewController)
+        if (node==from || node==to) return YES;
+    return !from && !to && tc.presentationStyle==UIModalPresentationNone;
+}
 static inline BOOL HGIsAlbumDetailControl(UIView *view) {
     // The multi-series base is also subclassed by the outer derivative feed
     // and profile controls; only the inner list and its album variant qualify.

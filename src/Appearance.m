@@ -226,7 +226,17 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
         [className isEqual:@"FQVShortVideoProgressView"] ||
         [className isEqual:@"SSShortVideoDerivateInfoView"] || [className isEqual:@"SSShortVideoOutterSeriesInfoView"];
     IMP replacement=NULL;
-    if (sharePresentation && !strcmp(encoding,"q16@0:8")) {
+    if (mediaPlayer && selector==@selector(willMoveToSuperview:) && !strcmp(encoding,"v24@0:8@16")) {
+        replacement=imp_implementationWithBlock(^(UIView *media,UIView *destination) {
+            if(NSThread.isMainThread && destination!=media.superview &&
+               [media.superview.nextResponder isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerPlaceholderViewController")]) {
+                HGVideoBackdropPrepareRendererTransfer(media);
+                for(UIView *child in media.subviews)
+                    if([child isKindOfClass:objc_lookUpClass("TTPlayerView")])HGARestorePlayerFill(child);
+            }
+            ((void(*)(id,SEL,id))original)(media,selector,destination);
+        });
+    } else if (sharePresentation && !strcmp(encoding,"q16@0:8")) {
         replacement=imp_implementationWithBlock(^NSInteger(id presenter) {
             NSInteger mode=((NSInteger(*)(id,SEL))original)(presenter,selector);
             return mode==2 && NSThread.isMainThread && HGAInsideFeedShareTap ? 1 : mode;
@@ -480,20 +490,20 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
         });
     } else if (firstPicture && !strcmp(encoding,"v24@0:8@16")) {
         replacement=imp_implementationWithBlock(^(UIView *cell,UIView *player) {
-            // This native delegate hides the series cover immediately.
-            // Commit real renderer geometry before that handoff.
-                if(NSThread.isMainThread && cell.window && !HGAApplying) {
-                    Class mediaClass=objc_lookUpClass("FQVPlayer");
-                    UIView *media=[player isKindOfClass:mediaClass] ? player : HGReadObjectGetter(cell,"vPlayer");
-                    UIView *target=[media isKindOfClass:mediaClass] && [media isDescendantOfView:cell] ? media : cell;
-                    if(HGAppearanceFlag(@"player.fullscreen") && HGAPlayerLandscapeSize(cell.window.bounds.size)) {
-                        for(UIView *sub in HGADescendants(target,16))
-                            if([NSStringFromClass(sub.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(sub))
-                                HGAApplyFullScreen(sub);
-                    }
-                    HGRefreshVideoBackdropForPlayer(target);
-                }
             ((void(*)(id,SEL,id))original)(cell,selector,player);
+            // Native code hides the cover and notifies its HUD. Fit the surface
+            // left visible by that handoff in the same display transaction.
+            if(NSThread.isMainThread && cell.window && !HGAApplying) {
+                Class mediaClass=objc_lookUpClass("FQVPlayer");
+                UIView *media=[player isKindOfClass:mediaClass] ? player : HGReadObjectGetter(cell,"vPlayer");
+                UIView *target=[media isKindOfClass:mediaClass] && [media isDescendantOfView:cell] ? media : cell;
+                if(HGAppearanceFlag(@"player.fullscreen") && HGAPlayerLandscapeSize(cell.window.bounds.size)) {
+                    for(UIView *sub in HGADescendants(target,16))
+                        if([NSStringFromClass(sub.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(sub))
+                            HGAApplyFullScreen(sub);
+                }
+                HGRefreshVideoBackdropForPlayer(target);
+            }
         });
     } else if (!strcmp(encoding,"v24@0:8@16")) {
         replacement=imp_implementationWithBlock(^(id object,id argument) {
@@ -1200,6 +1210,7 @@ void HGInstallAppearance(void) {
                 }
             }
             if([name isEqual:@"FQVPlayer"]) {
+                HGAHook(cls,@selector(willMoveToSuperview:),"v24@0:8@16",NO);
                 for(NSString *selName in @[@"rebindVideoEnginePlayerView",@"updatePlayerLayout",@"refreshPlayerViewLayout"]) {
                     SEL sel=NSSelectorFromString(selName);
                     if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v16@0:8",NO);
@@ -1287,6 +1298,10 @@ void HGInstallAppearance(void) {
             if(cls)HGAHook(cls,sel_registerName("refreshUIWhenApplayNewStyle"),"v16@0:8",NO);
         }
         Class scrollComponent=NSClassFromString(@"FQVShortVideoListVCScrollComponent");
+        Class uiComponent=objc_lookUpClass("FQVShortVideoListVCUIComponent");
+        if(uiComponent && !HGAPadOriginalVideoSize)
+            HGAPadOriginalVideoSize=(void *)HGInstallVerifiedHook(uiComponent,sel_registerName("videoSize"),
+                "{CGSize=dd}16@0:8",(IMP)HGAPadVideoSize,@"appearance");
         Class playerNavigation=NSClassFromString(@"FQVShortVideoListVCNavBarComponent");
         if(playerNavigation) {
             for(NSString *name in @[@"setupLayout:",@"updateNavgationBarRightViewWithRightItems:"])
