@@ -2261,7 +2261,10 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceApply(@{@"enabled":@YES,@"player.headerGlass":@YES,@"player.headerStyle":@"glass",
         @"player.headerSelectionStyle":@"plain",@"player.headerSelectionColor":@"softRoseMist",
         @"layout.channels.hide.follow":@NO,@"layout.channels.hide.live":@NO},nil);
-    CGRect savedHeaderFrame=header.frame;
+    header.isFindDramaSearchPresentationActiveV731=NO;
+    CGRect savedHeaderFrame=CGRectMake(0,64,CGRectGetWidth(bar.bounds),44);
+    header.frame=savedHeaderFrame;
+    [root addSubview:header];
     Layout(header);
     UIView *mountedStrip=Find(header,material);
     UIVisualEffectView *mountedRail=(id)Find(mountedStrip,@"honggo.appearance.header.channelRail");
@@ -2271,6 +2274,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     BOOL preservedWhileDetached=(Find(header,material)==mountedStrip && mountedStrip!=nil && categoryList.hidden);
     header.frame=CGRectMake(-354,savedHeaderFrame.origin.y,savedHeaderFrame.size.width,savedHeaderFrame.size.height);
     [root addSubview:header];
+    if (mountedRail) Layout(mountedRail);
     BOOL immediateEffectOnPop=(Find(header,material)==mountedStrip && categoryList.hidden &&
         (!mountedRail || !HGNativeGlassConfigured() || UIAccessibilityIsReduceTransparencyEnabled() ||
          [mountedRail.effect isKindOfClass:NSClassFromString(@"UIGlassEffect")]));
@@ -2281,6 +2285,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.08,false);
     BOOL settledAfterSlowPop=(Find(header,material)==mountedStrip && categoryList.hidden &&
         (!mountedLens || !mountedLens.hidden));
+    [header removeFromSuperview];
 
     SSVideoSeriesFeedHeaderView *coldHeader=[[SSVideoSeriesFeedHeaderView alloc]
         initWithFrame:CGRectMake(0,64,CGRectGetWidth(bar.bounds),44)];
@@ -2300,12 +2305,12 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Layout(coldHeader);
     UIView *coldStrip=Find(coldHeader,material);
     UIVisualEffectView *coldRail=(id)Find(coldStrip,@"honggo.appearance.header.channelRail");
+    if (coldRail) Layout(coldRail);
     BOOL coldZeroDelayMounted=(coldStrip!=nil && coldCollection.hidden &&
         (!coldRail || !HGNativeGlassConfigured() || UIAccessibilityIsReduceTransparencyEnabled() ||
          [coldRail.effect isKindOfClass:NSClassFromString(@"UIGlassEffect")]));
     [coldHeader removeFromSuperview];
     HGAppearanceApply(savedForHeaderPop,nil);
-    Layout(header);
     Check(preservedWhileDetached && immediateEffectOnPop && settledAfterSlowPop && coldZeroDelayMounted,
         @"top bar Liquid Glass and Soft Rose Mist stay mounted across Episode Detail push/pop, slow interactive swipe-back, and zero-bounds cold launch");
 

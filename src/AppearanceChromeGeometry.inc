@@ -1946,17 +1946,39 @@ static void HGAKeepCompactHeaderSideTools(UIView *header,HGAHeaderInsetState *st
     HGAKeepHomeHeaderToolVisible(state,HGAViewGetter(search,"searchButtonView",searchSlot),keepSearch,repairing);
 }
 
-static void HGAScheduleHeaderSlideSettlement(UIView *header) {
-    static char settleKey;
-    if (!header || !header.window || objc_getAssociatedObject(header,&settleKey)) return;
-    objc_setAssociatedObject(header,&settleKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+static char HGAHeaderSlideSettleKey;
+
+static void HGASettleHeaderSlideNow(UIView *header) {
+    if (!header) return;
+    objc_setAssociatedObject(header,&HGAHeaderSlideSettleKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (header.window && !header.hidden) HGAppearanceProcessView(header);
+}
+
+static void HGAPollHeaderSlideSettlement(UIView *header, NSUInteger remaining) {
+    if (!header || !header.window) {
+        if (header) objc_setAssociatedObject(header,&HGAHeaderSlideSettleKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    if (!objc_getAssociatedObject(header,&HGAHeaderSlideSettleKey)) return;
+    CGFloat minX=CGRectGetMinX([header convertRect:header.bounds toView:header.window]);
+    if (fabs(minX)<=24.0) {
+        HGASettleHeaderSlideNow(header);
+        return;
+    }
+    if (remaining==0) {
+        objc_setAssociatedObject(header,&HGAHeaderSlideSettleKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
     __weak UIView *weakHeader=header;
-    void (^settleNow)(void)=^{
-        UIView *h=weakHeader;
-        if (!h) return;
-        objc_setAssociatedObject(h,&settleKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if (h.window && !h.hidden) HGAppearanceProcessView(h);
-    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        HGAPollHeaderSlideSettlement(weakHeader,remaining-1);
+    });
+}
+
+static void HGAScheduleHeaderSlideSettlement(UIView *header) {
+    if (!header || !header.window || objc_getAssociatedObject(header,&HGAHeaderSlideSettleKey)) return;
+    objc_setAssociatedObject(header,&HGAHeaderSlideSettleKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIView *weakHeader=header;
     UIViewController *owner=HGAOwner(header);
     id<UIViewControllerTransitionCoordinator> tc=owner.transitionCoordinator ?: owner.navigationController.transitionCoordinator;
     if (!tc) {
@@ -1965,37 +1987,10 @@ static void HGAScheduleHeaderSlideSettlement(UIView *header) {
     }
     if (tc) {
         [tc animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> ctx) {
-            dispatch_async(dispatch_get_main_queue(),settleNow);
+            dispatch_async(dispatch_get_main_queue(),^{ HGASettleHeaderSlideNow(weakHeader); });
         }];
     }
-    __block void (^poll)(NSUInteger)=nil;
-    poll=^(NSUInteger remaining) {
-        UIView *h=weakHeader;
-        if (!h || !h.window) {
-            if (h) objc_setAssociatedObject(h,&settleKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            poll=nil;
-            return;
-        }
-        if (!objc_getAssociatedObject(h,&settleKey)) {
-            poll=nil;
-            return;
-        }
-        CGFloat minX=CGRectGetMinX([h convertRect:h.bounds toView:h.window]);
-        if (fabs(minX)<=24.0) {
-            poll=nil;
-            settleNow();
-            return;
-        }
-        if (remaining==0) {
-            objc_setAssociatedObject(h,&settleKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            poll=nil;
-            return;
-        }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-            if (poll) poll(remaining-1);
-        });
-    };
-    CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{ if (poll) poll(160); });
+    CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{ HGAPollHeaderSlideSettlement(weakHeader,160); });
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 

@@ -116,15 +116,7 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
 }
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    if(self.window) {
-        [self setNeedsLayout];
-        if(!CGRectIsEmpty(self.bounds)) {
-            [CATransaction begin];
-            [CATransaction setDisableActions:YES];
-            [self layoutIfNeeded];
-            [CATransaction commit];
-        }
-    }
+    if(self.window)[self setNeedsLayout];
 }
 - (uint64_t)currentMaterialKey {
     uint64_t styleBits=1;
