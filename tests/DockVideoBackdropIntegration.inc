@@ -24,8 +24,12 @@
 @interface HGBackdropFeedProbe : FQVCollectionView
 @property(nonatomic) BOOL countVisibleQueries;
 @property(nonatomic) NSUInteger visibleQueries;
+@property(nonatomic) BOOL simulatedDragging;
+@property(nonatomic) BOOL simulatedDeceleration;
 @end
 @implementation HGBackdropFeedProbe
+- (BOOL)isDragging { return self.simulatedDragging || [super isDragging]; }
+- (BOOL)isDecelerating { return self.simulatedDeceleration || [super isDecelerating]; }
 - (NSArray<UICollectionViewCell *> *)visibleCells {
     if (self.countVisibleQueries) self.visibleQueries++;
     return [super visibleCells];
@@ -34,11 +38,16 @@
 @interface FQVPlayer : UIView
 @property(nonatomic,strong) UIImageView *coverImageView;
 @property(nonatomic,strong) id model;
+@property(nonatomic) NSUInteger nativeLayoutPasses;
 - (void)rebindVideoEnginePlayerView;
 - (void)updatePlayerLayout;
 - (void)videoEngineReadyToDisPlay:(id)engine;
 @end
 @implementation FQVPlayer
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.nativeLayoutPasses++;
+}
 - (void)rebindVideoEnginePlayerView {
     for(UIView *renderer in self.subviews)
         if([renderer isKindOfClass:TTPlayerView.class])renderer.layer.sublayerTransform=CATransform3DIdentity;
@@ -729,6 +738,38 @@ static void RunDockVideoBackdropChecks(SSTabBarController *host) {
             @"the old HUD gradient no longer darkens the portrait or exposes a seam at the original tray edge");
 
         FQVShortVideoListVCScrollComponent *scrollDriver=[FQVShortVideoListVCScrollComponent new];
+        feed.simulatedDragging=YES;
+        cell.renderer.layer.sublayerTransform=CATransform3DIdentity;
+        NSUInteger nativeLayoutPasses=cell.player.nativeLayoutPasses;
+        [cell.player layoutSubviews];
+        [cell.player layoutSubviews];
+        Check(cell.player.nativeLayoutPasses==nativeLayoutPasses+2 &&
+            CATransform3DIsIdentity(cell.renderer.layer.sublayerTransform),
+            @"native player layouts run immediately during a drag while backdrop reconciliation is deferred");
+        HGBackdropFlushFrames(0.04);
+        Check(CATransform3DEqualToTransform(cell.renderer.layer.sublayerTransform,fit),
+            @"the deferred player layout restores portrait fill during the drag without waiting for settlement");
+
+        feed.simulatedDragging=NO;feed.simulatedDeceleration=YES;
+        cell.renderer.layer.sublayerTransform=CATransform3DIdentity;
+        [cell.player layoutSubviews];
+        Check(CATransform3DIsIdentity(cell.renderer.layer.sublayerTransform),
+            @"player layout also defers backdrop reconciliation during deceleration");
+        [scrollDriver scrollViewDidScroll:feed];
+        Check(CATransform3DEqualToTransform(cell.renderer.layer.sublayerTransform,fit),
+            @"the native scroll callback synchronously maintains the portrait fill during deceleration");
+        cell.renderer.layer.sublayerTransform=CATransform3DIdentity;
+        [cell.player videoEngineReadyToDisPlay:nil];
+        Check(CATransform3DEqualToTransform(cell.renderer.layer.sublayerTransform,fit),
+            @"the native first-frame callback restores portrait fill immediately during deceleration");
+
+        feed.simulatedDeceleration=NO;
+        cell.renderer.layer.sublayerTransform=CATransform3DIdentity;
+        [cell.player layoutSubviews];
+        Check(CATransform3DEqualToTransform(cell.renderer.layer.sublayerTransform,fit),
+            @"player layout restores portrait fill immediately when the feed is idle");
+        HGBackdropFlushFrames(0.04);
+
         [feed setContentOffset:CGPointMake(0,feedHeight+60) animated:NO];Layout(feed);
         HGBackdropVideoCell *nextPortrait=(id)[feed cellForItemAtIndexPath:[NSIndexPath indexPathForItem:2 inSection:0]];
         HGBackdropFrameModel *frameModel=[HGBackdropFrameModel new];

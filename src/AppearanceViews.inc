@@ -1139,6 +1139,10 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller) 
 }
 
 void HGAppearanceProcessView(UIView *view) {
+    HGAProcessView(view,NO);
+}
+
+static void HGAProcessView(UIView *view, BOOL fromLayout) {
     if(!NSThread.isMainThread || HGAApplying || ![view isKindOfClass:UIView.class] ||
        HGAOwnView(view) || HGFeedSidebarOwnsLayout(view.window))return;
     HGAApplying=YES;
@@ -1171,15 +1175,19 @@ void HGAppearanceProcessView(UIView *view) {
             else HGRefreshVideoBackdropForFeed(feed);
             return;
         }
+        void (*refreshPlayerBackdrop)(UIView *) = fromLayout ? HGRefreshVideoBackdropForPlayerLayout :
+            HGRefreshVideoBackdropForPlayer;
         if([name isEqual:@"TTMetalView"]){
             if([view.superview isKindOfClass:objc_lookUpClass("TTPlayerView")]) {
                 HGAApplyFullScreen(view.superview);
-                HGRefreshVideoBackdropForPlayer(view.superview);
+                refreshPlayerBackdrop(view.superview);
             }
             return;
         }
         if([name isEqual:@"TTPlayerView"]){
-            HGAApplyFullScreen(view);HGRefreshVideoBackdropForPlayer(view);return;
+            HGAApplyFullScreen(view);
+            refreshPlayerBackdrop(view);
+            return;
         }
         if([name isEqual:@"FQVShortVideoPlayerCellView"]){
             if(view.window && MIN(CGRectGetWidth(view.window.bounds),CGRectGetHeight(view.window.bounds))>=600.0)
@@ -1190,7 +1198,9 @@ void HGAppearanceProcessView(UIView *view) {
                 for(UIView *child in HGADescendants(view,100))
                     if([NSStringFromClass(child.class) isEqual:@"TTPlayerView"])HGAApplyFullScreen(child);
             }
-            HGAApplyTypography(view);HGRefreshVideoBackdropForPlayer(view);return;
+            HGAApplyTypography(view);
+            refreshPlayerBackdrop(view);
+            return;
         }
         if([name isEqual:@"FQVShortVideoLoadingView"]) {
             HGAApplyLoadingSpinner(view);return;

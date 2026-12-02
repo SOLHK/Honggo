@@ -1626,7 +1626,7 @@ static UIView *HGDetailVideoBackdropCanvas(UIView *view) {
     return nil;
 }
 
-void HGRefreshVideoBackdropForPlayer(UIView *view) {
+static void HGUpdateVideoBackdropForPlayer(UIView *view, BOOL fromLayout) {
     if (!NSThread.isMainThread) return;
     UIScrollView *feed = HGVideoBackdropPlayerFeed(view);
     UIView *canvas = HGDetailVideoBackdropCanvas(view);
@@ -1635,6 +1635,13 @@ void HGRefreshVideoBackdropForPlayer(UIView *view) {
     if (feedLink ||
         (feed.window && CGRectGetMaxY(feed.frame) < CGRectGetMaxY(feed.superview.bounds)-20)) {
         [detail restore];
+        BOOL moving = HGFeedScrollInMotion(feed);
+        // Native didScroll still updates the seam at the current offset. Merge
+        // routine layout callbacks, which can arrive in clusters during it.
+        if (fromLayout && moving) {
+            HGScheduleFeedLayoutRefresh(feed);
+            return;
+        }
         static Class rendererCache, playerCache, gradientCache, controlCache, outterControlCache;
         BOOL immediate = (view == canvas && HGVideoBackdropLooksPortrait(canvas)) ||
             [view isKindOfClass:HGBackdropResolveClass("TTPlayerView", &rendererCache)] ||
@@ -1642,9 +1649,10 @@ void HGRefreshVideoBackdropForPlayer(UIView *view) {
             [view isKindOfClass:HGBackdropResolveClass("FQVShortVideoGradientLayerView", &gradientCache)] ||
             [view isKindOfClass:HGBackdropResolveClass("FQVShortVideoVPlayerControlView", &controlCache)] ||
             [view isKindOfClass:HGBackdropResolveClass("FQVShortVideoVPlayerOutterMultiSeriesControlView", &outterControlCache)];
-        if (!HGAppearancePlayerIsTransferring(view) && immediate)
+        BOOL refreshNow = immediate && !HGAppearancePlayerIsTransferring(view);
+        if (refreshNow)
             HGRefreshVideoBackdropForFeed(feed);
-        HGScheduleFeedLayoutRefresh(feed);
+        if (!moving || !refreshNow) HGScheduleFeedLayoutRefresh(feed);
         return;
     }
     if (!canvas) return;
@@ -1657,6 +1665,14 @@ void HGRefreshVideoBackdropForPlayer(UIView *view) {
         objc_setAssociatedObject(canvas, &HGDetailVideoBackdropKey, detail, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [detail refreshDetail:canvas];
+}
+
+void HGRefreshVideoBackdropForPlayer(UIView *view) {
+    HGUpdateVideoBackdropForPlayer(view,NO);
+}
+
+void HGRefreshVideoBackdropForPlayerLayout(UIView *view) {
+    HGUpdateVideoBackdropForPlayer(view,YES);
 }
 
 void HGVideoBackdropPrepareRendererTransfer(UIView *view) {

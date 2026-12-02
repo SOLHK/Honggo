@@ -10,6 +10,8 @@
 #include <math.h>
 #include <string.h>
 
+#include "AppearanceFeedFrameDiagnostics.inc"
+
 // Original Honggo implementation. Adapter names are interoperability facts;
 // no reference-project implementation, graphics or fonts are incorporated.
 static BOOL HGAApplying;
@@ -18,6 +20,7 @@ static NSHashTable<UIView *> *HGAManaged;
 static NSHashTable<UIViewController *> *HGAControllers;
 static NSHashTable<UIView *> *HGABars;
 static void HGARefreshAssets(void);
+static void HGAProcessView(UIView *view, BOOL fromLayout);
 static void HGAApplyTypography(UIView *root);
 static void HGAObserveFeed(UIScrollView *feed);
 static void HGAEnsureFeedObserved(UIScrollView *feed, BOOL forwardActiveGesture);
@@ -46,10 +49,11 @@ void HGScheduleFeedLayoutRefresh(UIScrollView *feed) {
         UIScrollView *current = weakFeed;
         if (!current) return;
         @try {
-            if (current.window && !HGFeedSidebarOwnsLayout(current.window)) {
-                HGAResumeSettledHUDs(current);
-                HGRefreshVideoBackdropForFeed(current);
-            }
+            if (!current.window || !HGAppearanceEnabled() || HGFeedSidebarOwnsLayout(current.window)) return;
+            CFTimeInterval began = HGAFeedFramesBeginWork(current);
+            if (!HGFeedScrollInMotion(current)) HGAResumeSettledHUDs(current);
+            HGRefreshVideoBackdropForFeed(current);
+            HGAFeedFramesEndWork(current, began);
         } @finally {
             objc_setAssociatedObject(current, &scheduledKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
@@ -57,14 +61,12 @@ void HGScheduleFeedLayoutRefresh(UIScrollView *feed) {
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
-static void HGARefreshBackdropDuringScroll(id scroll) {
-    if ([scroll isKindOfClass:objc_lookUpClass("FQVCollectionView")] && [scroll isKindOfClass:UIScrollView.class]) {
-        HGAEnsureFeedObserved(scroll, YES);
-        HGRefreshVideoBackdropForFeed(scroll);
-    }
+static BOOL HGAIsNativeVideoFeed(id scroll) {
+    return [scroll isKindOfClass:objc_lookUpClass("FQVCollectionView")] &&
+        [scroll isKindOfClass:UIScrollView.class];
 }
 static void HGARefreshBackdropAfterScroll(id scroll) {
-    if ([scroll isKindOfClass:objc_lookUpClass("FQVCollectionView")] && [scroll isKindOfClass:UIScrollView.class]) {
+    if (HGAIsNativeVideoFeed(scroll)) {
         HGRefreshVideoBackdropForFeed(scroll);
         HGScheduleFeedLayoutRefresh(scroll);
     }
@@ -357,6 +359,20 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             if(s.sparkleIdentity) s.sparkleTapIdentity=s.sparkleSelected ? nil : s.sparkleIdentity;
             ((void(*)(id,SEL))original)(button,selector);
         });
+    } else if (scrollComponent && selector==@selector(scrollViewDidScroll:) && !strcmp(encoding,"v24@0:8@16")) {
+        replacement=imp_implementationWithBlock(^(id object,UIScrollView *feed) {
+            if (!NSThread.isMainThread || !HGAIsNativeVideoFeed(feed)) {
+                ((void(*)(id,SEL,id))original)(object,selector,feed);
+                return;
+            }
+            HGAFeedFramesObserve(feed);
+            CFTimeInterval started = HGAFeedFramesBeginWork(feed);
+            ((void(*)(id,SEL,id))original)(object,selector,feed);
+            CFTimeInterval nativeFinished = started ? CACurrentMediaTime() : 0;
+            HGAEnsureFeedObserved(feed,YES);
+            HGRefreshVideoBackdropForFeed(feed);
+            HGAFeedFramesEndScrollWork(feed,started,nativeFinished);
+        });
     } else if (!strcmp(encoding,"v16@0:8")) {
         BOOL viewLayout=!controller && selector==@selector(layoutSubviews);
         BOOL refreshFeedParts=(selector==sel_registerName("updateStyleVisibility") &&
@@ -400,7 +416,8 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                             if([NSStringFromClass(sub.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(sub))
                                 HGAApplyFullScreen(sub);
                     }
-                    HGRefreshVideoBackdropForPlayer(object);
+                    if (viewLayout) HGRefreshVideoBackdropForPlayerLayout(object);
+                    else HGRefreshVideoBackdropForPlayer(object);
                 }
                 return;
             }
@@ -410,7 +427,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                     if(HGAppearanceFlag(@"player.fullscreen") && HGAPlayerLandscapeSize(renderer.window.bounds.size) &&
                        !HGAppearancePlayerIsTransferring(renderer))
                         HGAApplyFullScreen(renderer);
-                    HGRefreshVideoBackdropForPlayer(renderer);
+                    HGRefreshVideoBackdropForPlayerLayout(renderer);
                 }
                 return;
             }
@@ -459,7 +476,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                     HGAppearanceProcessView(object);
                 else [(UIView *)object setNeedsLayout];
             }
-            else HGAppearanceProcessView(object);
+            else HGAProcessView(object,viewLayout);
         });
     } else if (firstPicture && !strcmp(encoding,"v24@0:8@16")) {
         replacement=imp_implementationWithBlock(^(UIView *cell,UIView *player) {
@@ -580,9 +597,18 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 }
             }
             else if(scrollComponent) {
-                if(selector==@selector(scrollViewWillBeginDragging:))HGAEnsureFeedObserved(argument,YES);
-                else if(selector==@selector(scrollViewDidScroll:))HGARefreshBackdropDuringScroll(argument);
-                else HGARefreshBackdropAfterScroll(argument);
+                if (selector==@selector(scrollViewWillBeginDragging:)) {
+                    HGAEnsureFeedObserved(argument,YES);
+                    if (NSThread.isMainThread && HGAIsNativeVideoFeed(argument)) {
+                        UIScrollView *feed = argument;
+                        HGAFeedFramesObserve(feed);
+                        if (feed.window && HGAppearanceEnabled() && !HGFeedSidebarOwnsLayout(feed.window)) {
+                            CFTimeInterval began = HGAFeedFramesBeginWork(feed);
+                            HGAResumeSettledHUDs(feed);
+                            HGAFeedFramesEndWork(feed,began);
+                        }
+                    }
+                } else HGARefreshBackdropAfterScroll(argument);
             }
             else if(controller)HGAppearanceProcessController(object);
             else if(!transfer && !episodeMove && !bottomMove && !sameSuperview && !sameWindow)HGAppearanceProcessView(object);

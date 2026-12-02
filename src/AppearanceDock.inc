@@ -4351,8 +4351,8 @@ static void HGAObserveFeed(UIScrollView *feed) {
             [pan removeTarget:HGADockScrollObserver.shared action:@selector(pan:)];
             [pan addTarget:HGADockScrollObserver.shared action:@selector(pan:)];
             objc_setAssociatedObject(pan,&HGAFeedPanAttachedKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(feed,&HGAFollowsFeed,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        objc_setAssociatedObject(feed,&HGAFollowsFeed,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } else if(panAttached || [objc_getAssociatedObject(feed,&HGAFollowsFeed) boolValue]) {
         [pan removeTarget:HGADockScrollObserver.shared action:@selector(pan:)];
         objc_setAssociatedObject(pan,&HGAFeedPanAttachedKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);

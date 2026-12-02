@@ -10,10 +10,14 @@ void HGAppearanceLayoutDock(UIView *bar, UIViewController *controller);
 void HGAppearanceRestoreDock(UIView *bar);
 BOOL HGAppearanceSuspendDockForSidebar(UIView *bar);
 void HGAppearanceUpdateSidebarLayout(UIWindow *window, BOOL suspended);
+static inline BOOL HGFeedScrollInMotion(UIScrollView *feed) {
+    return feed.dragging || feed.decelerating;
+}
 void HGScheduleFeedLayoutRefresh(UIScrollView *feed);
 void HGRefreshVideoBackdropForFeed(UIScrollView *feed);
 void HGRefreshVideoBackdropForCategoryPager(UIView *pager);
 void HGRefreshVideoBackdropForPlayer(UIView *view);
+void HGRefreshVideoBackdropForPlayerLayout(UIView *view);
 static inline BOOL HGIsAlbumDetailControl(UIView *view) {
     // The multi-series base is also subclassed by the outer derivative feed
     // and profile controls; only the inner list and its album variant qualify.
