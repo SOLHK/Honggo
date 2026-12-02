@@ -1170,7 +1170,7 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
             HGAObserveFeed(feed);
             if (feed.window) {
                 HGARegisterCategoryFeed(feed);
-                HGScheduleFeedLayoutRefresh(feed);
+                HGRefreshVideoBackdropForFeedLayout(feed);
             }
             else HGRefreshVideoBackdropForFeed(feed);
             return;

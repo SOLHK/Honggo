@@ -5,7 +5,18 @@
 
 @interface HGVideoBackdrop : NSObject
 - (void)refreshWithBranches:(NSArray<UIView *> *)branches root:(UIView *)root bar:(UIView *)bar active:(BOOL)active;
+- (void)updateFeed;
 - (void)restore;
+@end
+
+@interface HGBackdropRefreshProbe : HGVideoBackdrop
+@property(nonatomic) NSUInteger feedUpdates;
+@end
+@implementation HGBackdropRefreshProbe
+- (void)updateFeed {
+    self.feedUpdates++;
+    [super updateFeed];
+}
 @end
 
 @interface FQVShortVideoLockPlayRateTipsView : UIView @end
@@ -582,7 +593,7 @@ static void RunDockVideoBackdropChecks(SSTabBarController *host) {
     [page.view addSubview:leftCorner];[page.view addSubview:rightCorner];[page.view addSubview:otherImage];
     UIView *bar=[[UIView alloc] initWithFrame:CGRectMake(0,height-84,width,84)];
     bar.backgroundColor=UIColor.clearColor;bar.userInteractionEnabled=NO;[container.view addSubview:bar];
-    HGVideoBackdrop *manager=[HGVideoBackdrop new];
+    HGBackdropRefreshProbe *manager=[HGBackdropRefreshProbe new];
     NSArray *branches=@[page.view];
     @try {
         HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@NO},nil);
@@ -738,23 +749,55 @@ static void RunDockVideoBackdropChecks(SSTabBarController *host) {
             @"the old HUD gradient no longer darkens the portrait or exposes a seam at the original tray edge");
 
         FQVShortVideoListVCScrollComponent *scrollDriver=[FQVShortVideoListVCScrollComponent new];
+        HGBackdropFlushFrames(0.04);
         feed.simulatedDragging=YES;
-        cell.renderer.layer.sublayerTransform=CATransform3DIdentity;
         NSUInteger nativeLayoutPasses=cell.player.nativeLayoutPasses;
+        NSUInteger backdropPasses=manager.feedUpdates;
         [cell.player layoutSubviews];
         [cell.player layoutSubviews];
         Check(cell.player.nativeLayoutPasses==nativeLayoutPasses+2 &&
-            CATransform3DIsIdentity(cell.renderer.layer.sublayerTransform),
-            @"native player layouts run immediately during a drag while backdrop reconciliation is deferred");
+            manager.feedUpdates==backdropPasses && CATransform3DEqualToTransform(cell.renderer.layer.sublayerTransform,fit),
+            @"stable native player layouts defer the feed pass and keep the portrait transform intact during a drag");
         HGBackdropFlushFrames(0.04);
+        Check(manager.feedUpdates>backdropPasses && CATransform3DEqualToTransform(cell.renderer.layer.sublayerTransform,fit),
+            @"stable player layouts still reconcile the feed during the drag");
+
+        cell.renderer.layer.sublayerTransform=CATransform3DIdentity;
+        [cell.player layoutSubviews];
         Check(CATransform3DEqualToTransform(cell.renderer.layer.sublayerTransform,fit),
-            @"the deferred player layout restores portrait fill during the drag without waiting for settlement");
+            @"a native transform reset is repaired inside player layout during the drag");
+        feed.clipsToBounds=YES;
+        HGAppearanceProcessView(feed);
+        Check(!feed.clipsToBounds && !cell.canvas.clipsToBounds,
+            @"feed layout repairs native viewport clipping before the Dock strip can disappear during the drag");
+
+        cell.canvas.clipsToBounds=YES;
+        [cell.player layoutSubviews];
+        Check(!feed.clipsToBounds && !cell.canvas.clipsToBounds,
+            @"player layout independently repairs native canvas clipping before the Dock strip can disappear during the drag");
+
+        UIImageView *dragCover=[[UIImageView alloc] initWithImage:poster];
+        dragCover.frame=cell.canvas.bounds;
+        cell.canvas.coverImageView=dragCover;
+        [cell.canvas insertSubview:dragCover belowSubview:hud];
+        [cell.canvas refreshCoverImageView];
+        Check(!dragCover.hidden && fabs(CGRectGetHeight(dragCover.frame)-height)<=0.75,
+            @"the portrait cover reaches the Dock strip while dragging");
+        dragCover.frame=cell.canvas.bounds;
+        dragCover.contentMode=UIViewContentModeScaleAspectFit;
+        [cell.canvas layoutSubviews];
+        Check(!dragCover.hidden && fabs(CGRectGetHeight(dragCover.frame)-height)<=0.75 &&
+            dragCover.contentMode==UIViewContentModeScaleAspectFill,
+            @"a native cover resize is repaired inside canvas layout while the cover remains visible");
+        cell.canvas.coverImageView=nil;
+        [dragCover removeFromSuperview];
 
         feed.simulatedDragging=NO;feed.simulatedDeceleration=YES;
         cell.renderer.layer.sublayerTransform=CATransform3DIdentity;
         [cell.player layoutSubviews];
-        Check(CATransform3DIsIdentity(cell.renderer.layer.sublayerTransform),
-            @"player layout also defers backdrop reconciliation during deceleration");
+        Check(CATransform3DEqualToTransform(cell.renderer.layer.sublayerTransform,fit),
+            @"a native transform reset is repaired inside player layout during deceleration");
+        cell.renderer.layer.sublayerTransform=CATransform3DIdentity;
         [scrollDriver scrollViewDidScroll:feed];
         Check(CATransform3DEqualToTransform(cell.renderer.layer.sublayerTransform,fit),
             @"the native scroll callback synchronously maintains the portrait fill during deceleration");

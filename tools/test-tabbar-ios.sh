@@ -36,6 +36,7 @@ BOOL HGTabBarKeepsFallbackFill(UIView *bar, UIColor *color) { (void)bar; (void)c
 CGRect HGTabBarGlassRectInWindow(UIWindow *window) { (void)window; return CGRectNull; }
 UIColor *HGOriginalTabTitleColor(UILabel *label) { return label.textColor; }
 void HGRefreshVideoBackdropForFeed(UIScrollView *feed) { (void)feed; }
+void HGRefreshVideoBackdropForFeedLayout(UIScrollView *feed) { HGScheduleFeedLayoutRefresh(feed); }
 void HGRefreshVideoBackdropForCategoryPager(UIView *pager) { (void)pager; }
 void HGRefreshVideoBackdropForPlayer(UIView *view) { (void)view; }
 void HGRefreshVideoBackdropForPlayerLayout(UIView *view) { (void)view; }

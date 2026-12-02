@@ -15,6 +15,7 @@ static inline BOOL HGFeedScrollInMotion(UIScrollView *feed) {
 }
 void HGScheduleFeedLayoutRefresh(UIScrollView *feed);
 void HGRefreshVideoBackdropForFeed(UIScrollView *feed);
+void HGRefreshVideoBackdropForFeedLayout(UIScrollView *feed);
 void HGRefreshVideoBackdropForCategoryPager(UIView *pager);
 void HGRefreshVideoBackdropForPlayer(UIView *view);
 void HGRefreshVideoBackdropForPlayerLayout(UIView *view);

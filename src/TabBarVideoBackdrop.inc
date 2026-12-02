@@ -45,6 +45,7 @@ typedef struct {
 @property(nonatomic, strong) CALayer *topMatteLayer;
 @property(nonatomic, weak) UICollectionViewCell *topMatteCell;
 - (void)refreshFeed;
+- (BOOL)needsPortraitLayoutRepairInCanvas:(UIView *)canvas;
 - (void)prepareRendererTransfer:(UIView *)view;
 - (void)refreshDetail:(UIView *)canvas;
 @end
@@ -840,6 +841,33 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
     }
 }
 
+- (BOOL)needsPortraitLayoutRepairInCanvas:(UIView *)canvas {
+    if (self.refreshing) return NO;
+    if (self.ownsClipping && self.feed.clipsToBounds) return YES;
+    if (!canvas) return NO;
+    // Inspect only views whose placement this adapter manages. The full feed
+    // pass still revalidates the native geometry before restoring anything.
+    for (UIView *renderer in self.portraitRenderers) {
+        if (![renderer isDescendantOfView:canvas] || !CATransform3DIsIdentity(renderer.layer.sublayerTransform)) continue;
+        NSValue *applied = [self.portraitRenderers objectForKey:renderer];
+        if (applied && !CATransform3DIsIdentity(applied.CATransform3DValue)) return YES;
+    }
+    for (UIView *view in self.portraitClips) {
+        if (view.clipsToBounds && (view == canvas || [view isDescendantOfView:canvas] ||
+                                  [canvas isDescendantOfView:view])) return YES;
+    }
+    for (UIImageView *cover in self.portraitCovers) {
+        if (![cover isDescendantOfView:canvas] || !HGVideoBackdropCoverVisible(cover,canvas)) continue;
+        if (cover.contentMode != UIViewContentModeScaleAspectFill) return YES;
+        NSValue *record = [self.portraitCovers objectForKey:cover];
+        if (!record) continue;
+        HGVideoPortraitCover applied;
+        [record getValue:&applied size:sizeof(applied)];
+        if (!CGRectEqualToRect(cover.frame,applied.appliedFrame)) return YES;
+    }
+    return NO;
+}
+
 - (BOOL)fillPortraitInCanvas:(UIView *)canvas viewport:(CGRect)viewport full:(CGRect)full
                    boundary:(UIView *)boundary active:(NSMutableSet *)active {
     UIView *player=HGVideoBackdropPlayer(canvas);
@@ -1608,6 +1636,17 @@ BOOL HGVideoBackdropRefreshForFeed(UIScrollView *feed) {
     return owner.feed == feed;
 }
 
+void HGRefreshVideoBackdropForFeedLayout(UIScrollView *feed) {
+    if (feed.clipsToBounds && HGFeedScrollInMotion(feed)) {
+        HGVideoBackdropLink *link = objc_getAssociatedObject(feed,&HGVideoBackdropLinkKey);
+        if ([link.owner needsPortraitLayoutRepairInCanvas:nil]) {
+            HGRefreshVideoBackdropForFeed(feed);
+            return;
+        }
+    }
+    HGScheduleFeedLayoutRefresh(feed);
+}
+
 static UIScrollView *HGVideoBackdropPlayerFeed(UIView *view) {
     static Class feedCache;
     Class feedClass = HGBackdropResolveClass("FQVCollectionView", &feedCache);
@@ -1636,9 +1675,12 @@ static void HGUpdateVideoBackdropForPlayer(UIView *view, BOOL fromLayout) {
         (feed.window && CGRectGetMaxY(feed.frame) < CGRectGetMaxY(feed.superview.bounds)-20)) {
         [detail restore];
         BOOL moving = HGFeedScrollInMotion(feed);
+        HGVideoBackdrop *backdrop = feedLink.owner;
+        BOOL needsRepair = fromLayout && moving && [backdrop needsPortraitLayoutRepairInCanvas:canvas];
         // Native didScroll still updates the seam at the current offset. Merge
-        // routine layout callbacks, which can arrive in clusters during it.
-        if (fromLayout && moving) {
+        // unchanged layout callbacks, but repair a reset before this frame can
+        // show the native crop and expose the unpainted Dock strip.
+        if (fromLayout && moving && backdrop && !needsRepair) {
             HGScheduleFeedLayoutRefresh(feed);
             return;
         }
@@ -1649,7 +1691,7 @@ static void HGUpdateVideoBackdropForPlayer(UIView *view, BOOL fromLayout) {
             [view isKindOfClass:HGBackdropResolveClass("FQVShortVideoGradientLayerView", &gradientCache)] ||
             [view isKindOfClass:HGBackdropResolveClass("FQVShortVideoVPlayerControlView", &controlCache)] ||
             [view isKindOfClass:HGBackdropResolveClass("FQVShortVideoVPlayerOutterMultiSeriesControlView", &outterControlCache)];
-        BOOL refreshNow = immediate && !HGAppearancePlayerIsTransferring(view);
+        BOOL refreshNow = (needsRepair || immediate) && !HGAppearancePlayerIsTransferring(view);
         if (refreshNow)
             HGRefreshVideoBackdropForFeed(feed);
         if (!moving || !refreshNow) HGScheduleFeedLayoutRefresh(feed);
