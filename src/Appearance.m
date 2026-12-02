@@ -393,13 +393,25 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 HGAPrimeRightCommentCount(HGReadObjectGetter(object,"delegate"),object);
             }
             if(mediaPlayer) {
-                if([(UIView *)object window] && !HGAApplying)HGRefreshVideoBackdropForPlayer(object);
+                if([(UIView *)object window] && !HGAApplying) {
+                    if(selector==@selector(layoutSubviews) && HGAppearanceFlag(@"player.fullscreen") &&
+                       HGAPlayerLandscapeSize([(UIView *)object window].bounds.size)) {
+                        for(UIView *sub in [(UIView *)object subviews])
+                            if([NSStringFromClass(sub.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(sub))
+                                HGAApplyFullScreen(sub);
+                    }
+                    HGRefreshVideoBackdropForPlayer(object);
+                }
                 return;
             }
             if(metalLayout) {
                 UIView *renderer=[(UIView *)object superview];
-                if(renderer.window && HGAppearanceEnabled() && [renderer isKindOfClass:objc_lookUpClass("TTPlayerView")])
+                if(renderer.window && HGAppearanceEnabled() && !HGAApplying && [renderer isKindOfClass:objc_lookUpClass("TTPlayerView")]) {
+                    if(HGAppearanceFlag(@"player.fullscreen") && HGAPlayerLandscapeSize(renderer.window.bounds.size) &&
+                       !HGAppearancePlayerIsTransferring(renderer))
+                        HGAApplyFullScreen(renderer);
                     HGRefreshVideoBackdropForPlayer(renderer);
+                }
                 return;
             }
             if(pauseNext) {
@@ -443,7 +455,8 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             }
             else if ((selector==@selector(didMoveToWindow) || selector==@selector(didMoveToSuperview)) && [(UIView *)object window]) {
                 HGAApplyCleanView(object);
-                if(episode)HGAppearanceProcessView(object);
+                if(episode || HGAIsHeaderView(object) || [className isEqual:@"SSHGBookStoreCategoryTitleView"])
+                    HGAppearanceProcessView(object);
                 else [(UIView *)object setNeedsLayout];
             }
             else HGAppearanceProcessView(object);
@@ -452,11 +465,17 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
         replacement=imp_implementationWithBlock(^(UIView *cell,UIView *player) {
             // This native delegate hides the series cover immediately.
             // Commit real renderer geometry before that handoff.
-            if(NSThread.isMainThread && cell.window && !HGAApplying) {
-                Class mediaClass=objc_lookUpClass("FQVPlayer");
-                UIView *media=[player isKindOfClass:mediaClass] ? player : HGReadObjectGetter(cell,"vPlayer");
-                HGRefreshVideoBackdropForPlayer([media isKindOfClass:mediaClass] && [media isDescendantOfView:cell] ? media : cell);
-            }
+                if(NSThread.isMainThread && cell.window && !HGAApplying) {
+                    Class mediaClass=objc_lookUpClass("FQVPlayer");
+                    UIView *media=[player isKindOfClass:mediaClass] ? player : HGReadObjectGetter(cell,"vPlayer");
+                    UIView *target=[media isKindOfClass:mediaClass] && [media isDescendantOfView:cell] ? media : cell;
+                    if(HGAppearanceFlag(@"player.fullscreen") && HGAPlayerLandscapeSize(cell.window.bounds.size)) {
+                        for(UIView *sub in HGADescendants(target,16))
+                            if([NSStringFromClass(sub.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(sub))
+                                HGAApplyFullScreen(sub);
+                    }
+                    HGRefreshVideoBackdropForPlayer(target);
+                }
             ((void(*)(id,SEL,id))original)(cell,selector,player);
         });
     } else if (!strcmp(encoding,"v24@0:8@16")) {
@@ -509,21 +528,36 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 return;
             }
             if(mediaPlayer) {
-                if(NSThread.isMainThread && [(UIView *)object window] && !HGAApplying)
+                if(NSThread.isMainThread && [(UIView *)object window] && !HGAApplying) {
+                    if(HGAppearanceFlag(@"player.fullscreen") && HGAPlayerLandscapeSize([(UIView *)object window].bounds.size)) {
+                        for(UIView *sub in [(UIView *)object subviews])
+                            if([NSStringFromClass(sub.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(sub))
+                                HGAApplyFullScreen(sub);
+                    }
                     HGRefreshVideoBackdropForPlayer(object);
+                }
                 return;
             }
             if(playerBinding) {
                 if(NSThread.isMainThread && [(UIView *)object window] && !HGAApplying) {
                     Class mediaClass=objc_lookUpClass("FQVPlayer");
                     UIView *media=[argument isKindOfClass:mediaClass] ? argument : HGAViewGetter(object,"vPlayer",object);
-                    HGRefreshVideoBackdropForPlayer([media isKindOfClass:mediaClass] && [media isDescendantOfView:object] ? media : object);
+                    UIView *target=[media isKindOfClass:mediaClass] && [media isDescendantOfView:object] ? media : object;
+                    if(HGAppearanceFlag(@"player.fullscreen") && HGAPlayerLandscapeSize([(UIView *)object window].bounds.size)) {
+                        for(UIView *sub in HGADescendants(target,16))
+                            if([NSStringFromClass(sub.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(sub))
+                                HGAApplyFullScreen(sub);
+                    }
+                    HGRefreshVideoBackdropForPlayer(target);
                 }
                 return;
             }
             if(player && selector==@selector(didAddSubview:)) {
-                if([argument isKindOfClass:objc_lookUpClass("TTMetalView")])
+                if([argument isKindOfClass:objc_lookUpClass("TTMetalView")]) {
+                    if([(UIView *)object window] && !HGAppearancePlayerIsTransferring(object) && !HGAApplying)
+                        HGAApplyFullScreen(object);
                     HGRefreshVideoBackdropForPlayer(object);
+                }
                 return;
             }
             if(episodeAdd) {
@@ -854,21 +888,24 @@ static void HGAPadInstallWindowSceneReconciler(void) {
     });
 }
 static void HGAScanMountedViewsOnce(void) {
-    static BOOL scanned;
-    if(scanned)return;
+    static NSUInteger scanAttempts;
+    static BOOL foundMountedRole;
+    if(foundMountedRole || scanAttempts>=6)return;
     NSMutableArray<UIWindow *> *windows=[NSMutableArray array];
     for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if(![scene isKindOfClass:UIWindowScene.class])continue;
         for(UIWindow *w in ((UIWindowScene *)scene).windows)if(!w.hidden)[windows addObject:w];
     }
     if(!windows.count)return;
-    scanned=YES;
+    scanAttempts++;
     for(UIWindow *window in windows) {
         for(UIView *view in HGADescendants(window,384)) {
             NSString *clsName=NSStringFromClass(view.class);
             if(HGAViewRoles()[clsName] || [clsName isEqual:@"FQVShortVideoPlayerCellView"] ||
-               [clsName isEqual:@"FQVCollectionView"] || [clsName isEqual:@"SSTabBar"])
+               [clsName isEqual:@"FQVCollectionView"] || [clsName isEqual:@"SSTabBar"]) {
+                foundMountedRole=YES;
                 HGAppearanceProcessView(view);
+            }
         }
     }
 }
@@ -954,8 +991,11 @@ void HGInstallAppearance(void) {
                     CGRect previous=surface.frame;
                     ((void (*)(id,SEL,CGRect))originalMetalFrame)(surface,@selector(setFrame:),frame);
                     if (surface.window && !CGRectEqualToRect(previous,surface.frame) &&
-                        [surface.superview isKindOfClass:objc_lookUpClass("TTPlayerView")])
+                        [surface.superview isKindOfClass:objc_lookUpClass("TTPlayerView")]) {
+                        if (!HGAppearancePlayerIsTransferring(surface.superview) && !HGAApplying)
+                            HGAApplyFullScreen(surface.superview);
                         HGRefreshVideoBackdropForPlayer(surface.superview);
+                    }
                 });
                 originalMetalFrame=HGInstallVerifiedHook(metal,@selector(setFrame:),"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",update,@"appearance");
                 if (!originalMetalFrame) imp_removeBlock(update);
@@ -1298,8 +1338,11 @@ void HGInstallAppearance(void) {
             HGAHook(detailController,@selector(viewDidDisappear:),"v20@0:8B16",YES);
             HGAHook(detailController,@selector(viewDidLayoutSubviews),"v16@0:8",YES);
         }
-        if ([dockController isSubclassOfClass:UIViewController.class])
+        if ([dockController isSubclassOfClass:UIViewController.class]) {
+            HGAHook(dockController,@selector(viewWillAppear:),"v20@0:8B16",YES);
+            HGAHook(dockController,@selector(viewDidAppear:),"v20@0:8B16",YES);
             HGAHook(dockController,@selector(viewDidLayoutSubviews),"v16@0:8",YES);
+        }
         HGAPadInstallWindowSceneReconciler();
         if (HGAppearanceDockEnabled()) HGADockInstallBarColorHook();
         static dispatch_once_t scrollDockHooksOnce;

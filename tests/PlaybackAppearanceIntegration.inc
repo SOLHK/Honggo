@@ -474,6 +474,9 @@ static void HGPlaybackCheckLandscapeFill(UIView *root) {
         surface.frame=CGRectInset(render.bounds,0,-0.2);HGAppearanceProcessView(render);
         Check(render.layer.sublayerTransform.m11>1,
             @"pixel-aligned Metal overscan remains eligible for landscape fill");
+        surface.frame=CGRectInset(render.bounds,-0.65,-0.65);HGAppearanceProcessView(render);
+        Check(render.layer.sublayerTransform.m11>1,
+            @"iPad 0.65pt TTMetalView overscan remains eligible for immediate landscape fill");
         surface.frame=CGRectInset(render.bounds,4,4);HGAppearanceProcessView(render);
         Check(CATransform3DIsIdentity(render.layer.sublayerTransform) && render.clipsToBounds,
             @"a genuinely inset render surface retains native layout");

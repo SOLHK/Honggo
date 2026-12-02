@@ -77,7 +77,8 @@ static void HGARestorePlayerFill(UIView *render) {
     }
 }
 static BOOL HGAWaitForPlayerTransition(UIView *render,UIView *canvas) {
-    id<UIViewControllerTransitionCoordinator> transition=HGAOwner(canvas).transitionCoordinator;
+    UIViewController *owner=HGAOwner(canvas);
+    id<UIViewControllerTransitionCoordinator> transition=owner.transitionCoordinator;
     if(!transition)return NO;
     HGAPlayerFillState *state=HGAPlayerState(render,YES);
     if(state.transition!=transition) {
@@ -127,10 +128,10 @@ static BOOL HGAHasKnownPlayerSurface(UIView *render) {
     // compositor transform. Keeping native size is the safe compatibility path.
     if(render.subviews.count!=1 || render.layer.sublayers.count!=1 || render.layer.mask)return NO;
     UIView *surface=render.subviews.firstObject;
-    // The supplied R12 scene has a 0.192-point Metal overscan on each edge.
-    // Accept pixel alignment only; a genuinely inset/cropped surface remains
+    // The supplied R12/iPad scenes have up to ~0.65-point Metal overscan on edges.
+    // Accept sub-1.5pt edge alignment only; a genuinely inset/cropped surface remains
     // unknown instead of inferring a video aspect ratio from its container.
-    CGFloat pixel=1/MAX(1,render.traitCollection.displayScale)+0.01;
+    CGFloat pixel=MAX(1.5,1.0/MAX(1.0,render.traitCollection.displayScale)+0.01);
     CGRect a=surface.frame,b=render.bounds;
     BOOL aligned=fabs(CGRectGetMinX(a)-CGRectGetMinX(b))<=pixel &&
         fabs(CGRectGetMaxX(a)-CGRectGetMaxX(b))<=pixel &&
@@ -142,6 +143,44 @@ static BOOL HGAHasKnownPlayerSurface(UIView *render) {
 }
 static BOOL HGAPlayerLandscapeSize(CGSize size) {
     return isfinite(size.width) && isfinite(size.height) && size.height>0 && size.width>size.height;
+}
+static CGRect HGALandscapeFeedFullCanvasRect(UIView *canvas) {
+    CGRect base=canvas.bounds;
+    UIWindow *window=canvas.window;
+    if(!window || !HGAPlayerLandscapeSize(window.bounds.size) ||
+       MIN(window.bounds.size.width,window.bounds.size.height)<600.0 ||
+       !(HGIsEnabled(HGGlass) || HGAppearanceDockEnabled()))return base;
+    Class feedCls=objc_lookUpClass("FQVCollectionView");
+    UICollectionView *feed=nil;
+    for(UIView *node=canvas.superview;node && node!=window;node=node.superview) {
+        if(feedCls && [node isKindOfClass:feedCls] && [node isKindOfClass:UICollectionView.class]) {
+            feed=(UICollectionView *)node;
+            break;
+        }
+    }
+    UIView *parent=feed.superview;
+    if(!feed || !parent || feed.layer.mask)return base;
+    if(fabs(CGRectGetWidth(base)-CGRectGetWidth(feed.bounds))>0.75 ||
+       fabs(CGRectGetHeight(base)-CGRectGetHeight(feed.bounds))>0.75 ||
+       fabs(CGRectGetMinX(feed.frame)-CGRectGetMinX(parent.bounds))>0.75 ||
+       fabs(CGRectGetMinY(feed.frame)-CGRectGetMinY(parent.bounds))>0.75 ||
+       fabs(CGRectGetMaxX(feed.frame)-CGRectGetMaxX(parent.bounds))>0.75)return base;
+    CGFloat extra=CGRectGetMaxY(parent.bounds)-CGRectGetMaxY(feed.frame);
+    if(extra<=0.75 || extra>160.0)return base;
+    CGRect parentInWin=[parent convertRect:parent.bounds toView:window];
+    if(fabs(CGRectGetMinY(parentInWin)-CGRectGetMinY(window.bounds))>0.75 ||
+       fabs(CGRectGetMaxY(parentInWin)-CGRectGetMaxY(window.bounds))>0.75)return base;
+    Class tabCtrlCls=objc_lookUpClass("SSTabBarController");
+    BOOL inHomeTab=NO;
+    for(UIResponder *resp=feed.nextResponder;resp;resp=resp.nextResponder) {
+        if((tabCtrlCls && [resp isKindOfClass:tabCtrlCls]) || [resp isKindOfClass:UITabBarController.class]) {
+            inHomeTab=YES;
+            break;
+        }
+    }
+    if(!inHomeTab)return base;
+    base.size.height+=extra;
+    return base;
 }
 static void HGAApplyFullScreen(UIView *render) {
     HGAPlayerFillState *state=HGAPlayerState(render,NO);
@@ -190,7 +229,8 @@ static void HGAApplyFullScreen(UIView *render) {
     if(!CATransform3DIsIdentity(source)) {
         HGARestorePlayerFill(render);HGAPlayerFillStatus(render,@"native-host-compositor",1);return;
     }
-    CGRect rect=[canvas convertRect:canvas.bounds toView:render.superview];
+    CGRect targetCanvasRect=HGALandscapeFeedFullCanvasRect(canvas);
+    CGRect rect=[canvas convertRect:targetCanvasRect toView:render.superview];
     CGFloat zoom=MAX(rect.size.width/native.width,rect.size.height/native.height);
     CGFloat x=CGRectGetMidX(rect)-render.center.x,y=CGRectGetMidY(rect)-render.center.y;
     if(!isfinite(zoom)||!isfinite(x)||!isfinite(y)||zoom<1||zoom>6.0) {HGARestorePlayerFill(render);return;}
@@ -207,6 +247,13 @@ static void HGAApplyFullScreen(UIView *render) {
     }
     [CATransaction commit];
     HGAPlayerFillStatus(render,@"applied",zoom);
+}
+
+BOOL HGAppearancePlayerEnsureLandscapeFill(UIView *renderer) {
+    if(![renderer isKindOfClass:UIView.class] || ![NSStringFromClass(renderer.class) isEqual:@"TTPlayerView"])return NO;
+    HGAApplyFullScreen(renderer);
+    HGAPlayerFillState *state=HGAPlayerState(renderer,NO);
+    return state.ownsFill && !renderer.hidden && renderer.alpha>0.01;
 }
 
 static void HGAResetPlayerFillState(UIView *canvas) {

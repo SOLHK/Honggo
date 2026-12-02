@@ -116,7 +116,15 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
 }
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    if(self.window)[self setNeedsLayout];
+    if(self.window) {
+        [self setNeedsLayout];
+        if(!CGRectIsEmpty(self.bounds)) {
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            [self layoutIfNeeded];
+            [CATransaction commit];
+        }
+    }
 }
 - (uint64_t)currentMaterialKey {
     uint64_t styleBits=1;
@@ -966,6 +974,178 @@ static void HGAUpdateFictionNotice(UIView *canvas) {
     if(matched || previous)objc_setAssociatedObject(canvas,&hiddenLabelsKey,matched,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+static void HGAPadInvokeVoidIfPresent(id target,const char *selectorName) {
+    if(!target || !selectorName)return;
+    SEL sel=sel_registerName(selectorName);
+    Method m=class_getInstanceMethod(object_getClass(target),sel);
+    if(m && !strcmp(method_getTypeEncoding(m),"v16@0:8"))
+        ((void(*)(id,SEL))objc_msgSend)(target,sel);
+}
+
+static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
+    if(!cellOrCanvas)return NO;
+    Class cellViewCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
+    Class playerCls=objc_lookUpClass("FQVPlayer");
+    Class baseControlCls=objc_lookUpClass("FQVShortVideoVPlayerControlView");
+    if(!cellViewCls)return NO;
+    UICollectionViewCell *cell=[cellOrCanvas isKindOfClass:UICollectionViewCell.class] ? (UICollectionViewCell *)cellOrCanvas : nil;
+    UIView *canvas=[cellOrCanvas isKindOfClass:cellViewCls] ? cellOrCanvas : nil;
+    if(!cell && canvas) {
+        for(UIView *p=canvas.superview;p;p=p.superview) {
+            if([p isKindOfClass:UICollectionViewCell.class]){cell=(UICollectionViewCell *)p;break;}
+        }
+    }
+    CGRect targetBounds=cell ? cell.bounds : (canvas.superview ? canvas.superview.bounds : CGRectZero);
+    CGFloat targetW=CGRectGetWidth(targetBounds),targetH=CGRectGetHeight(targetBounds);
+    if(targetW<600.0 || targetH<500.0 || fabs(targetW-targetH)<=2.0)return NO;
+    BOOL changed=NO;
+    if(cell && !CGRectEqualToRect(cell.contentView.frame,cell.bounds)) {
+        cell.contentView.frame=cell.bounds;
+        changed=YES;
+    }
+    NSArray<UIView *> *candidates=canvas ? @[canvas] : HGADescendants(cell,12);
+    for(UIView *sub in candidates) {
+        if(![sub isKindOfClass:cellViewCls])continue;
+        if(fabs(sub.frame.origin.x)<1.0 && fabs(sub.frame.origin.y)<1.0 && CGRectGetWidth(sub.frame)>=600.0 &&
+           (fabs(CGRectGetWidth(sub.frame)-targetW)>2.0 || fabs(CGRectGetHeight(sub.frame)-targetH)>2.0)) {
+            sub.frame=CGRectMake(0,0,targetW,targetH);
+            changed=YES;
+        }
+        CGRect cvBounds=sub.bounds;
+        if(CGRectGetWidth(cvBounds)<600.0 || CGRectGetHeight(cvBounds)<500.0)continue;
+        BOOL cellChildrenChanged=NO;
+        for(UIView *child in sub.subviews) {
+            BOOL isControl=HGAIsBottomControl(child) || (baseControlCls && [child isKindOfClass:baseControlCls]);
+            BOOL isPlayer=playerCls && [child isKindOfClass:playerCls];
+            BOOL isPlainWrapper=(child.class==UIView.class);
+            if(!(isControl || isPlayer || isPlainWrapper))continue;
+            if(fabs(child.frame.origin.x)<1.0 && fabs(child.frame.origin.y)<1.0 && CGRectGetWidth(child.frame)>=600.0 &&
+               (fabs(CGRectGetWidth(child.frame)-CGRectGetWidth(cvBounds))>2.0 ||
+                fabs(CGRectGetHeight(child.frame)-CGRectGetHeight(cvBounds))>2.0)) {
+                child.frame=cvBounds;
+                [child setNeedsLayout];
+                if(isControl)[child layoutIfNeeded];
+                cellChildrenChanged=YES;
+            }
+            if(isPlayer) {
+                if(cellChildrenChanged) {
+                    HGAPadInvokeVoidIfPresent(child,"updatePlayerLayout");
+                    HGAPadInvokeVoidIfPresent(child,"refreshPlayerViewLayout");
+                    [child setNeedsLayout];
+                    [child layoutIfNeeded];
+                }
+            } else if(isPlainWrapper && playerCls) {
+                for(UIView *grand in child.subviews) {
+                    if(![grand isKindOfClass:playerCls])continue;
+                    if(fabs(grand.frame.origin.x)<1.0 && fabs(grand.frame.origin.y)<1.0 && CGRectGetWidth(grand.frame)>=600.0 &&
+                       (fabs(CGRectGetWidth(grand.frame)-CGRectGetWidth(cvBounds))>2.0 ||
+                        fabs(CGRectGetHeight(grand.frame)-CGRectGetHeight(cvBounds))>2.0)) {
+                        grand.frame=cvBounds;
+                        HGAPadInvokeVoidIfPresent(grand,"updatePlayerLayout");
+                        HGAPadInvokeVoidIfPresent(grand,"refreshPlayerViewLayout");
+                        [grand setNeedsLayout];
+                        [grand layoutIfNeeded];
+                        cellChildrenChanged=YES;
+                    }
+                }
+            }
+        }
+        if(changed || cellChildrenChanged) {
+            HGAPadInvokeVoidIfPresent(sub,"updatePlayerSuperViewLayout");
+            HGAPadInvokeVoidIfPresent(sub,"layoutVideoView");
+            HGAPadInvokeVoidIfPresent(sub,"refreshCellViewLayoutForResizing");
+            [sub setNeedsLayout];
+            changed=YES;
+        }
+    }
+    return changed;
+}
+
+static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller) {
+    UIView *listRoot=controller.viewIfLoaded;
+    if(!listRoot)return;
+    CGFloat targetW=CGRectGetWidth(listRoot.bounds),targetRootH=CGRectGetHeight(listRoot.bounds);
+    if(MIN(targetW,targetRootH)<600.0 || fabs(targetW-targetRootH)<=2.0)return;
+    Class colCls=objc_lookUpClass("FQVCollectionView");
+    Class touchIgnoreCls=objc_lookUpClass("FQVTouchIgoringView");
+    Class navBarCls=objc_lookUpClass("FQVNavigationBar");
+    [UIView performWithoutAnimation:^{
+        for(UIView *direct in listRoot.subviews) {
+            if(touchIgnoreCls && [direct isKindOfClass:touchIgnoreCls] &&
+               fabs(direct.frame.origin.x)<1.0 && fabs(direct.frame.origin.y)<1.0 &&
+               fabs(CGRectGetWidth(direct.frame)-targetRootH)<2.0 && fabs(CGRectGetHeight(direct.frame)-targetW)<2.0) {
+                direct.frame=listRoot.bounds;
+            } else if(navBarCls && [direct isKindOfClass:navBarCls] &&
+                      fabs(direct.frame.origin.x)<1.0 && fabs(CGRectGetWidth(direct.frame)-targetRootH)<2.0) {
+                CGRect nf=direct.frame;nf.size.width=targetW;direct.frame=nf;
+            }
+        }
+        for(UIView *node in HGADescendants(listRoot,24)) {
+            if(!colCls || ![node isKindOfClass:colCls] || ![node isKindOfClass:UICollectionView.class])continue;
+            UICollectionView *col=(UICollectionView *)node;
+            CGFloat oldW=CGRectGetWidth(col.frame),oldH=CGRectGetHeight(col.frame);
+            if(fabs(col.frame.origin.x)>=1.0 || fabs(col.frame.origin.y)>=1.0 || oldW<600.0 || oldH<500.0)continue;
+            CGFloat targetH=oldH;
+            if(targetW>targetRootH && oldH>targetRootH+2.0 && oldH<=targetW+2.0) {
+                CGFloat reserve=MAX(0.0,targetW-oldH);
+                if(reserve<=120.0)targetH=targetRootH-reserve;
+            } else if(targetRootH>targetW && fabs(oldW-targetRootH)<2.0 && oldH<=targetW+2.0) {
+                CGFloat reserve=MAX(0.0,targetW-oldH);
+                if(reserve<=120.0)targetH=targetRootH-reserve;
+            }
+            BOOL mutated=NO;
+            if([col.collectionViewLayout isKindOfClass:UICollectionViewFlowLayout.class]) {
+                UICollectionViewFlowLayout *flow=(UICollectionViewFlowLayout *)col.collectionViewLayout;
+                if(flow.itemSize.width>=600.0 && flow.itemSize.height>=500.0 &&
+                   (fabs(flow.itemSize.width-targetW)>2.0 || fabs(flow.itemSize.height-targetH)>2.0)) {
+                    flow.itemSize=CGSizeMake(targetW,targetH);
+                    [flow invalidateLayout];
+                    mutated=YES;
+                }
+            }
+            if(fabs(oldW-targetW)>2.0 || fabs(oldH-targetH)>2.0) {
+                for(UIView *sib in col.superview.subviews) {
+                    if(sib==col)continue;
+                    if(sib.class==UIView.class && fabs(sib.frame.origin.x)<1.0 && fabs(sib.frame.origin.y)<1.0 &&
+                       fabs(CGRectGetHeight(sib.frame)-oldH)<2.0) {
+                        sib.frame=CGRectMake(0,0,targetW,targetH);
+                    } else if([sib isKindOfClass:UIImageView.class] && !sib.userInteractionEnabled &&
+                              fabs(CGRectGetWidth(sib.frame)-12.0)<0.5 && fabs(CGRectGetHeight(sib.frame)-12.0)<0.5 &&
+                              fabs(CGRectGetMaxY(sib.frame)-oldH)<2.0) {
+                        CGRect imgF=sib.frame;
+                        imgF.origin.y=targetH-CGRectGetHeight(imgF);
+                        if(imgF.origin.x>100.0)imgF.origin.x=targetW-CGRectGetWidth(imgF);
+                        sib.frame=imgF;
+                    }
+                }
+                CGPoint oldOffset=col.contentOffset;
+                col.frame=CGRectMake(0,0,targetW,targetH);
+                [col.collectionViewLayout invalidateLayout];
+                if(fabs(oldH-targetH)>2.0 && oldH>1.0 && !col.dragging && !col.decelerating) {
+                    NSInteger pageIdx=MAX(0,(NSInteger)llround(oldOffset.y/oldH));
+                    [col setContentOffset:CGPointMake(0,(CGFloat)pageIdx*targetH) animated:NO];
+                }
+                mutated=YES;
+            }
+            for(UIView *sub in col.subviews) {
+                if(![sub isKindOfClass:UICollectionViewCell.class])continue;
+                UICollectionViewCell *cell=(UICollectionViewCell *)sub;
+                if(CGRectGetWidth(cell.frame)>=600.0 &&
+                   (fabs(CGRectGetWidth(cell.frame)-targetW)>2.0 || fabs(CGRectGetHeight(cell.frame)-targetH)>2.0)) {
+                    CGRect cellFrame=cell.frame;
+                    if(fabs(oldH-targetH)>2.0 && oldH>1.0)cellFrame.origin.y=round(cellFrame.origin.y/oldH)*targetH;
+                    cellFrame.origin.x=0;cellFrame.size.width=targetW;cellFrame.size.height=targetH;
+                    cell.frame=cellFrame;
+                    cell.contentView.frame=cell.bounds;
+                    mutated=YES;
+                }
+                if(HGAPadReconcileShortVideoCellSubtree(cell))mutated=YES;
+            }
+            if(mutated)HGRefreshVideoBackdropForFeed(col);
+        }
+    }];
+}
+
 void HGAppearanceProcessView(UIView *view) {
     if(!NSThread.isMainThread || HGAApplying || ![view isKindOfClass:UIView.class] ||
        HGAOwnView(view) || HGFeedSidebarOwnsLayout(view.window))return;
@@ -986,6 +1166,11 @@ void HGAppearanceProcessView(UIView *view) {
         if([name isEqual:@"SSTabBar"]){HGARefreshDock(view);return;}
         if ([view isKindOfClass:objc_lookUpClass("FQVCollectionView")] && [view isKindOfClass:UIScrollView.class]) {
             UIScrollView *feed = (UIScrollView *)view;
+            if (feed.window && MIN(CGRectGetWidth(feed.window.bounds),CGRectGetHeight(feed.window.bounds))>=600.0) {
+                UIViewController *listOwner=HGAOwner(feed);
+                if([listOwner isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")])
+                    HGAPadReconcileShortVideoListGeometry(listOwner);
+            }
             HGAObserveFeed(feed);
             if (feed.window) {
                 HGARegisterCategoryFeed(feed);
@@ -994,10 +1179,19 @@ void HGAppearanceProcessView(UIView *view) {
             else HGRefreshVideoBackdropForFeed(feed);
             return;
         }
+        if([name isEqual:@"TTMetalView"]){
+            if([view.superview isKindOfClass:objc_lookUpClass("TTPlayerView")]) {
+                HGAApplyFullScreen(view.superview);
+                HGRefreshVideoBackdropForPlayer(view.superview);
+            }
+            return;
+        }
         if([name isEqual:@"TTPlayerView"]){
             HGAApplyFullScreen(view);HGRefreshVideoBackdropForPlayer(view);return;
         }
         if([name isEqual:@"FQVShortVideoPlayerCellView"]){
+            if(view.window && MIN(CGRectGetWidth(view.window.bounds),CGRectGetHeight(view.window.bounds))>=600.0)
+                HGAPadReconcileShortVideoCellSubtree(view);
             HGAUpdateFictionNotice(view);
             if((HGAppearanceFlag(@"player.fullscreen") && view.window && HGAPlayerLandscapeSize(view.window.bounds.size)) ||
                HGAPlayerState(view,NO).hasChildFill) {
@@ -1008,6 +1202,11 @@ void HGAppearanceProcessView(UIView *view) {
         }
         if([name isEqual:@"FQVShortVideoLoadingView"]) {
             HGAApplyLoadingSpinner(view);return;
+        }
+        if(HGAIsBottomControl(view) && view.window &&
+           MIN(CGRectGetWidth(view.window.bounds),CGRectGetHeight(view.window.bounds))>=600.0 &&
+           [view.superview isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerCellView")]) {
+            HGAPadReconcileShortVideoCellSubtree(view.superview);
         }
         if([view isKindOfClass:objc_lookUpClass("SSShortVideoDistributionContentBaseView")] ||
            [view isKindOfClass:objc_lookUpClass("SSShortVideoDistributionContentView")]) {
@@ -1118,8 +1317,13 @@ void HGAppearanceProcessView(UIView *view) {
             [HGAppearanceString(@"player.collectGlyph") isEqual:@"sparkles"];
         HGAApplyIcon(view,role,flat,sparkles,NO);
         if(header) {
-            HGAApplyHeaderSeparatedGlass(view,glass,enabled && outer && !headerShowsFinder && !view.hidden,
-                HGAppearanceString(@"player.material"));
+            if(!view.window && HGAppearanceEnabled() && outer && !headerShowsFinder && !view.hidden &&
+               headerCustom && !HGAAllTopControlsHidden()) {
+                HGASuspendHeaderWindowlessState(view);
+            } else {
+                HGAApplyHeaderSeparatedGlass(view,glass,enabled && outer && !headerShowsFinder && !view.hidden,
+                    HGAppearanceString(@"player.material"));
+            }
         } else if(episodeStyled || (!sparkles && (glass || (flat && ![role isEqual:@"avatar"] && ![role isEqual:@"more"])) && !view.hidden)) {
             CGRect glassFrame=episode ? episodeFrame : view.bounds;
             CGFloat radius=episode ? MIN(episodeFrame.size.width,episodeFrame.size.height)/2 : 20;
@@ -1170,47 +1374,23 @@ void HGAppearanceProcessController(UIViewController *controller) {
     @try {
         if(!HGAControllers)HGAControllers=[NSHashTable weakObjectsHashTable];[HGAControllers addObject:controller];
         if([controller isKindOfClass:objc_lookUpClass("SSTabBarController")]) {
-            if(HGFeedSidebarOwnsLayout(controller.viewIfLoaded.window))return;
+            UIWindow *tabWin=controller.viewIfLoaded.window;
+            if(HGFeedSidebarOwnsLayout(tabWin))return;
             UIView *bar=HGAViewGetter(controller,"customTabBar",controller.view);
             if(bar)HGAppearanceLayoutDock(bar,controller);
+            if(tabWin) {
+                for(UIView *managed in HGAManaged.allObjects) {
+                    if(managed.window==tabWin && HGAIsHeaderView(managed) && !managed.hidden) {
+                        if(!deferredViews)deferredViews=[NSMutableArray array];
+                        [deferredViews addObject:managed];
+                    }
+                }
+            }
             return;
         }
         if([controller isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")]) {
             UIView *listRoot=controller.viewIfLoaded;
-            CGFloat targetW=CGRectGetWidth(listRoot.bounds);
-            if(targetW>=600.0) {
-                Class colCls=objc_lookUpClass("FQVCollectionView");
-                Class cellViewCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
-                for(UIView *node in HGADescendants(listRoot,24)) {
-                    if(colCls && [node isKindOfClass:colCls] && [node isKindOfClass:UICollectionView.class]) {
-                        UICollectionView *col=(UICollectionView *)node;
-                        CGFloat oldW=CGRectGetWidth(col.frame);
-                        if(fabs(col.frame.origin.x)<1.0 && oldW>=600.0 && fabs(oldW-targetW)>2.0) {
-                            CGRect cf=col.frame;cf.origin.x=0;cf.size.width=targetW;col.frame=cf;
-                            [col.collectionViewLayout invalidateLayout];
-                            for(UICollectionViewCell *cell in col.visibleCells) {
-                                if(fabs(CGRectGetWidth(cell.frame)-oldW)<2.0) {
-                                    CGRect cellFrame=cell.frame;cellFrame.size.width=targetW;cell.frame=cellFrame;
-                                    cell.contentView.frame=cell.bounds;
-                                }
-                                if(cellViewCls) {
-                                    for(UIView *sub in HGADescendants(cell,16)) {
-                                        if([sub isKindOfClass:cellViewCls] && fabs(CGRectGetWidth(sub.frame)-oldW)<2.0) {
-                                            CGRect sf=sub.frame;sf.size.width=targetW;sub.frame=sf;
-                                            [sub setNeedsLayout];
-                                            SEL resizeSel=sel_registerName("refreshCellViewLayoutForResizing");
-                                            Method m=class_getInstanceMethod(object_getClass(sub),resizeSel);
-                                            if(m && !strcmp(method_getTypeEncoding(m),"v16@0:8"))
-                                                ((void(*)(id,SEL))objc_msgSend)(sub,resizeSel);
-                                        }
-                                    }
-                                }
-                            }
-                            HGRefreshVideoBackdropForFeed(col);
-                        }
-                    }
-                }
-            }
+            HGAPadReconcileShortVideoListGeometry(controller);
             if(listRoot.window) {
                 for(UIView *managed in HGAManaged.allObjects) {
                     if(managed.window==listRoot.window && HGAIsHeaderView(managed) && !managed.hidden) {

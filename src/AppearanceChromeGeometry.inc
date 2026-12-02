@@ -75,6 +75,7 @@ API_AVAILABLE(ios(26.0))
     CGFloat radius=CGRectGetHeight(self.rail.bounds)/2;
     self.rail.materialCornerRadius=radius;
     if (self.rail.layer.cornerRadius!=radius) self.rail.layer.cornerRadius=radius;
+    if (self.window && !self.rail.effect && !CGRectIsEmpty(self.rail.bounds)) [self.rail layoutIfNeeded];
 }
 - (void)setSelectionColor:(HGASelectionColorMode)selectionColor {
     if (_selectionColor==selectionColor) return;
@@ -1286,12 +1287,23 @@ static BOOL HGAHeaderScrollInFlight(id categories, UIScrollView *collection) {
 static void HGAHeaderCategoryGeometryChanged(UIView *categories) {
     UIView *header = categories.superview;
     while (header && !HGAIsHeaderView(header)) header = header.superview;
-    HGAHeaderInsetState *state = objc_getAssociatedObject(header,&HGAHeaderInsetKey);
-    if (!state || !HGAHeaderAdaptersReady) return;
+    if (!header || !HGAHeaderAdaptersReady) return;
     UICollectionView *collection = HGReadObjectGetter(categories,"collectionView");
     if (![collection isKindOfClass:UICollectionView.class] || HGAHeaderScrollInFlight(categories,collection)) return;
     NSArray *titles = HGReadObjectGetter(categories,"titles");
     if (![titles isKindOfClass:NSArray.class] || titles.count > 32) return;
+    HGAHeaderInsetState *state = objc_getAssociatedObject(header,&HGAHeaderInsetKey);
+    if (!state) {
+        if (titles.count > 0) {
+            [header setNeedsLayout];
+            if (header.window && !header.hidden && !CGRectIsEmpty(header.bounds) && !HGAApplying &&
+                (HGAppearanceFlag(@"player.headerGlass") ||
+                 HGASelectionColorModeForKey(@"player.headerSelectionColor")!=HGASelectionColorDefault)) {
+                HGAppearanceProcessView(header);
+            }
+        }
+        return;
+    }
     CGSize size = collection.bounds.size;
     BOOL ready=collection.delegate==(id)categories && collection.numberOfSections==1 &&
         [collection numberOfItemsInSection:0]==(NSInteger)titles.count;
@@ -1302,6 +1314,12 @@ static void HGAHeaderCategoryGeometryChanged(UIView *categories) {
     state.observedTitles = titles;
     state.observedSize = size;
     [header setNeedsLayout];
+    if (!state.channelControl && titles.count > 0 && header.window && !header.hidden &&
+        !CGRectIsEmpty(header.bounds) && !HGAApplying &&
+        (HGAppearanceFlag(@"player.headerGlass") ||
+         HGASelectionColorModeForKey(@"player.headerSelectionColor")!=HGASelectionColorDefault)) {
+        HGAppearanceProcessView(header);
+    }
 }
 
 // Capture original sizes through the verified flow delegate, never by moving or
@@ -1703,7 +1721,7 @@ static BOOL HGAApplyHeaderChannelControl(UIView *header,HGAHeaderInsetState *sta
     if (!selected || strcmp(method_getTypeEncoding(selected),"q16@0:8") || !select ||
         strcmp(method_getTypeEncoding(select),"B28@0:8q16B24") || ![titles isKindOfClass:NSArray.class] ||
         ![collection isKindOfClass:UICollectionView.class] ||
-        (collection!=state.channelCollection && (!collection.window || collection.hidden || CGRectIsEmpty(collection.bounds)))) {
+        (collection!=state.channelCollection && (!collection.window || collection.hidden))) {
         HGARemoveHeaderChannelControl(state);
         return NO;
     }
@@ -1805,6 +1823,20 @@ static BOOL HGAApplyHeaderChannelControl(UIView *header,HGAHeaderInsetState *sta
     return YES;
 }
 
+static void HGASuspendHeaderWindowlessState(UIView *header) {
+    HGAHeaderInsetState *state=objc_getAssociatedObject(header,&HGAHeaderInsetKey);
+    if(!state)return;
+    [state.pageCoasting invalidate];
+    state.pageCoasting=nil;
+    [state.observedPagePan removeTarget:state action:@selector(followPagePan:)];
+    state.observedPagePan=nil;
+    state.channelLensTracking=NO;
+    state.channelLensSettling=NO;
+    HGASetChannelLayout(state.categories,nil);
+    state.observedCollection=nil;
+    state.observedChannelListReady=NO;
+}
+
 static void HGARemoveHeaderDetachedGlass(UIView *header) {
     HGAHeaderInsetState *state=objc_getAssociatedObject(header,&HGAHeaderInsetKey);
     if(!state)return;
@@ -1826,7 +1858,10 @@ static CGRect HGAHeaderVisibleChannelsRect(UIView *header) {
     if (plan.collection) return [plan.collection convertRect:plan.capsule toView:header];
     UIView *tabs=HGAViewGetter(header,"tabContainer",header);
     if(!tabs)return CGRectInset(header.bounds,8.0,0);
-    if(tabs.hidden || tabs.alpha<0.01 || CGRectIsEmpty(tabs.bounds))return CGRectNull;
+    if(tabs.hidden || tabs.alpha<0.01)return CGRectNull;
+    NSArray *titles=HGReadObjectGetter(state.categories,"titles");
+    BOOL hasModelTitles=[titles isKindOfClass:NSArray.class] && titles.count>0 && titles.count<=32;
+    if(CGRectIsEmpty(tabs.bounds))return hasModelTitles ? CGRectInset(header.bounds,8.0,0) : CGRectNull;
     UIView *collection=HGAViewGetter(state.categories,"collectionView",tabs);
     if (collection && !CGRectIsEmpty(collection.bounds))
         return [collection convertRect:collection.bounds toView:header];
@@ -1842,7 +1877,7 @@ static CGRect HGAHeaderVisibleChannelsRect(UIView *header) {
     }
     if(CGRectIsNull(unionRect)) {
         unionRect=[tabs convertRect:tabs.bounds toView:header];
-        if(CGRectIsEmpty(unionRect))return CGRectNull;
+        if(CGRectIsEmpty(unionRect))return hasModelTitles ? CGRectInset(header.bounds,8.0,0) : CGRectNull;
         return unionRect;
     }
     return CGRectInset(unionRect,-16.0,0);
@@ -1924,38 +1959,43 @@ static void HGAScheduleHeaderSlideSettlement(UIView *header) {
     };
     UIViewController *owner=HGAOwner(header);
     id<UIViewControllerTransitionCoordinator> tc=owner.transitionCoordinator ?: owner.navigationController.transitionCoordinator;
+    if (!tc) {
+        for (UIViewController *anc=owner.parentViewController; anc && !tc; anc=anc.parentViewController)
+            tc=anc.transitionCoordinator ?: anc.navigationController.transitionCoordinator;
+    }
     if (tc) {
         [tc animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> ctx) {
             dispatch_async(dispatch_get_main_queue(),settleNow);
         }];
     }
-    __block void (^ __weak weakPoll)(NSUInteger);
-    void (^poll)(NSUInteger);
+    __block void (^poll)(NSUInteger)=nil;
     poll=^(NSUInteger remaining) {
         UIView *h=weakHeader;
         if (!h || !h.window) {
             if (h) objc_setAssociatedObject(h,&settleKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            poll=nil;
             return;
         }
-        if (!objc_getAssociatedObject(h,&settleKey)) return;
+        if (!objc_getAssociatedObject(h,&settleKey)) {
+            poll=nil;
+            return;
+        }
         CGFloat minX=CGRectGetMinX([h convertRect:h.bounds toView:h.window]);
         if (fabs(minX)<=24.0) {
+            poll=nil;
             settleNow();
             return;
         }
         if (remaining==0) {
             objc_setAssociatedObject(h,&settleKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            poll=nil;
             return;
         }
-        void (^nextPoll)(NSUInteger)=weakPoll;
-        if (nextPoll) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-                nextPoll(remaining-1);
-            });
-        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            if (poll) poll(remaining-1);
+        });
     };
-    weakPoll=poll;
-    CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{ poll(24); });
+    CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{ if (poll) poll(160); });
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 

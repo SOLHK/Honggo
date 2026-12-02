@@ -861,11 +861,25 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
             !CATransform3DIsIdentity(node.layer.sublayerTransform)) return NO;
     static Class rendererCache;
     Class rendererClass=HGBackdropResolveClass("TTPlayerView",&rendererCache);
+    BOOL landscapeDockExtend = boundary == self.feed && extends &&
+        HGAppearanceFlag(@"player.fullscreen") && canvas.window &&
+        canvas.window.bounds.size.width > canvas.window.bounds.size.height &&
+        MIN(canvas.window.bounds.size.width, canvas.window.bounds.size.height) >= 600.0 &&
+        (HGTabBarGlassActive() || HGAppearanceDockEnabled());
     BOOL transferring=NO;
+    BOOL filled=NO, tx=NO;
     for (UIView *renderer in player.subviews) {
         if (![renderer isKindOfClass:rendererClass]) continue;
         if (HGAppearancePlayerIsTransferring(renderer)) {
             transferring=YES;
+            continue;
+        }
+        if (landscapeDockExtend && !renderer.hidden && renderer.alpha>0.01 && !player.hidden && player.alpha>0.01 &&
+            !CGRectIsEmpty(renderer.frame) && renderer.bounds.size.width > renderer.bounds.size.height + 0.75 &&
+            HGAppearancePlayerEnsureLandscapeFill(renderer)) {
+            if (renderer.superview)
+                [self releasePortraitClippingFrom:renderer.superview to:boundary active:active transaction:&tx];
+            filled=YES;
             continue;
         }
         // A decoded, visible landscape picture still owns its native crop.
@@ -875,12 +889,14 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
             static Class metalLandscapeCache;
             UIView *surface = renderer.subviews.firstObject;
             BOOL portraitMetal = [surface isKindOfClass:HGBackdropResolveClass("TTMetalView", &metalLandscapeCache)] &&
-                !surface.hidden && surface.alpha > 0.01 &&
+                !surface.hidden && !CGRectIsEmpty(surface.bounds) && surface.alpha > 0.01 &&
                 surface.bounds.size.width > 0 && surface.bounds.size.height > surface.bounds.size.width;
-            if (!portraitMetal) return NO;
+            if (!portraitMetal) {
+                if (tx) [CATransaction commit];
+                return NO;
+            }
         }
     }
-    BOOL filled=NO, tx=NO;
     for (UIView *renderer in player.subviews) {
         if (![renderer isKindOfClass:rendererClass]) continue;
         CGRect native=[renderer convertRect:renderer.bounds toView:player];
@@ -1260,6 +1276,14 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
         for (CAGradientLayer *layer in self.portraitGradients) {
             UIView *gradient=(id)layer.delegate;
             if ([gradient isKindOfClass:UIView.class] && [gradient isDescendantOfView:canvas]) [keep addObject:layer];
+        }
+    }
+    if (!moving && self.portraitClips.count) {
+        for (UIView *clipped in self.portraitClips.allObjects) {
+            if (clipped==view || [clipped isDescendantOfView:view] || [view isDescendantOfView:clipped]) {
+                moving=YES;
+                break;
+            }
         }
     }
     if (!moving) return;

@@ -329,6 +329,10 @@ static char HGAFixtureHeaderAnimationKey;
 @implementation HGASplashHeaderPadWindow
 - (UIEdgeInsets)safeAreaInsets { return self.mockSafeInsets; }
 @end
+@interface FQVShortVideoCell : UICollectionViewCell
+@end
+@implementation FQVShortVideoCell
+@end
 @interface HGAObservedHeaderFixture : SSVideoSeriesFeedHeaderView @end
 @implementation HGAObservedHeaderFixture @end
 @interface FQTheaterViewController : UIViewController
@@ -2125,29 +2129,185 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     padWin.frame=CGRectMake(0,0,820,1180);
     BOOL clampedLandscapeLaunch=CGRectEqualToRect(padWin.frame,CGRectMake(0,0,1180,820)) &&
         CGRectEqualToRect(padWin.bounds,CGRectMake(0,0,1180,820));
-    UIViewController *padList=[NSClassFromString(@"FQVShortVideoListViewController") new];
+    FQVShortVideoListViewController *padList=[FQVShortVideoListViewController new];
     [padRoot addChildViewController:padList];
     padList.view.frame=CGRectMake(0,0,1180,820);
     [padRoot.view addSubview:padList.view];
     [padList didMoveToParentViewController:padRoot];
-    FQVCollectionView *padCollection=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,1180,760)
-        collectionViewLayout:[UICollectionViewFlowLayout new]];
+    UICollectionViewFlowLayout *padFlow=[UICollectionViewFlowLayout new];
+    padFlow.itemSize=CGSizeMake(820,1120);
+    FQVCollectionView *padCollection=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,1180,1120)
+        collectionViewLayout:padFlow];
+    padCollection.contentSize=CGSizeMake(1180,3360);
+    padCollection.contentOffset=CGPointMake(0,1120);
     [padList.view addSubview:padCollection];
+    FQVShortVideoCell *padCell=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,1120,1180,1120)];
+    [padCollection addSubview:padCell];
+    FQVShortVideoPlayerCellView *padCellView=[[FQVShortVideoPlayerCellView alloc] initWithFrame:CGRectMake(0,0,1180,1120)];
+    [padCell.contentView addSubview:padCellView];
+    FQVShortVideoVPlayerOutterMultiSeriesControlView *padControl=[[FQVShortVideoVPlayerOutterMultiSeriesControlView alloc]
+        initWithFrame:CGRectMake(0,0,820,1120)];
+    UIView *padPlayerWrap=[[UIView alloc] initWithFrame:CGRectMake(0,0,1180,1120)];
+    FQVPlayer *padPlayer=[[FQVPlayer alloc] initWithFrame:CGRectMake(0,0,820,1120)];
+    [padPlayerWrap addSubview:padPlayer];
+    [padCellView addSubview:padPlayerWrap];
+    [padCellView addSubview:padControl];
+    [padList viewDidLayoutSubviews];
+    BOOL reconciledLandscapeCells=CGRectEqualToRect(padCollection.frame,CGRectMake(0,0,1180,760)) &&
+        CGSizeEqualToSize(padFlow.itemSize,CGSizeMake(1180,760)) &&
+        fabs(padCollection.contentOffset.y-760.0)<0.5 &&
+        CGRectEqualToRect(padCell.frame,CGRectMake(0,760,1180,760)) &&
+        CGRectEqualToRect(padCellView.frame,CGRectMake(0,0,1180,760)) &&
+        CGRectEqualToRect(padPlayerWrap.frame,CGRectMake(0,0,1180,760)) &&
+        CGRectEqualToRect(padControl.frame,CGRectMake(0,0,1180,760)) &&
+        CGRectEqualToRect(padPlayer.frame,CGRectMake(0,0,1180,760));
     padWin.mockSceneBounds=CGRectMake(0,0,820,1180);
     padWin.frame=CGRectMake(-360,0,1180,820);
     padList.view.frame=CGRectMake(0,0,820,1180);
     [padList viewDidLayoutSubviews];
     BOOL clampedPortraitRotation=CGRectEqualToRect(padWin.frame,CGRectMake(0,0,820,1180)) &&
         CGRectEqualToRect(padWin.bounds,CGRectMake(0,0,820,1180)) &&
-        fabs(CGRectGetWidth(padCollection.frame)-820.0)<0.5;
+        fabs(CGRectGetWidth(padCollection.frame)-820.0)<0.5 &&
+        fabs(CGRectGetHeight(padCollection.frame)-1120.0)<0.5;
     [padList willMoveToParentViewController:nil];
     [padList.view removeFromSuperview];
     [padList removeFromParentViewController];
     padWin.hidden=YES;
     padWin.rootViewController=nil;
     padWin.windowScene=nil;
-    Check(clampedLandscapeLaunch && clampedPortraitRotation,
-        @"iPad 7.4.7 transposed/offset main UIWindow frames reconcile to scene bounds and sync FQVCollectionView width on rotation");
+    Check(clampedLandscapeLaunch && reconciledLandscapeCells && clampedPortraitRotation,
+        @"iPad 7.4.7 landscape launch reconciles transposed 820x1120 collection/cell/HUD/player geometry to 1180x760 and restores on portrait rotation");
+
+    // iPad landscape Home feed (1180x735 above Clear Liquid Glass Dock in 1180x820 scene):
+    // Fullscreen video extends across the full 1180x820 window (matching Episode Detail zoom=820/663.75)
+    // so Clear Liquid Glass refracts continuous video without a y=735 black-edge jitter or push/pop jump.
+    NSDictionary *savedForPadBackdrop=[HGAppearanceValues() copy];
+    HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@YES},nil);
+    UIWindow *padFeedWin=[[UIWindow alloc] initWithWindowScene:root.window.windowScene];
+    padFeedWin.frame=CGRectMake(0,0,1180,820);
+    SSTabBarController *padTab=[SSTabBarController new];
+    padFeedWin.rootViewController=padTab;
+    padFeedWin.hidden=NO;
+    [padTab loadViewIfNeeded];
+    padTab.view.frame=padFeedWin.bounds;
+    SSTabBar *padBar=padTab.customTabBar;
+    padBar.frame=CGRectMake(0,766,1180,54);
+    FQVShortVideoListViewController *padHomeList=[FQVShortVideoListViewController new];
+    [padTab addChildViewController:padHomeList];
+    padHomeList.view.frame=padFeedWin.bounds;
+    [padTab.view insertSubview:padHomeList.view belowSubview:padBar];
+    [padHomeList didMoveToParentViewController:padTab];
+    UICollectionViewFlowLayout *padHomeFlow=[UICollectionViewFlowLayout new];
+    padHomeFlow.itemSize=CGSizeMake(1180,735);
+    FQVCollectionView *padHomeFeed=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,1180,735)
+        collectionViewLayout:padHomeFlow];
+    padHomeFeed.clipsToBounds=YES;
+    [padHomeList.view addSubview:padHomeFeed];
+    FQVShortVideoCell *padHomeCell=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,0,1180,735)];
+    padHomeCell.clipsToBounds=YES;
+    [padHomeCell.contentView setFrame:padHomeCell.bounds];
+    [padHomeFeed addSubview:padHomeCell];
+    FQVShortVideoPlayerCellView *padHomeCanvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:CGRectMake(0,0,1180,735)];
+    padHomeCanvas.clipsToBounds=YES;
+    [padHomeCell.contentView addSubview:padHomeCanvas];
+    UIView *padHomeWrapper=[[UIView alloc] initWithFrame:CGRectMake(0,0,1180,735)];
+    padHomeWrapper.clipsToBounds=YES;
+    FQVPlayer *padHomeMedia=[[FQVPlayer alloc] initWithFrame:CGRectMake(0,0,1180,735)];
+    padHomeMedia.clipsToBounds=YES;
+    [padHomeWrapper addSubview:padHomeMedia];
+    [padHomeCanvas addSubview:padHomeWrapper];
+    TTPlayerView *padHomeRender=[[TTPlayerView alloc] initWithFrame:CGRectMake(0,35.625,1180,663.75)];
+    padHomeRender.clipsToBounds=YES;
+    [padHomeMedia addSubview:padHomeRender];
+    FQVShortVideoVPlayerOutterMultiSeriesControlView *padHomeHud=[[FQVShortVideoVPlayerOutterMultiSeriesControlView alloc]
+        initWithFrame:padHomeCanvas.bounds];
+    FQVShortVideoGradientLayerView *padHomeGrad=[[FQVShortVideoGradientLayerView alloc] initWithFrame:CGRectMake(0,455,1180,280)];
+    ((CAGradientLayer *)padHomeGrad.layer).colors=@[(__bridge id)UIColor.clearColor.CGColor,
+        (__bridge id)[UIColor colorWithWhite:0 alpha:0.25].CGColor];
+    padHomeHud.bottomGradientView=padHomeGrad;
+    [padHomeHud addSubview:padHomeGrad];
+    [padHomeCanvas addSubview:padHomeHud];
+    Layout(padHomeCanvas);
+    Layout(padHomeRender);
+    UIView *padMetal=padHomeRender.subviews.firstObject;
+    padMetal.frame=CGRectInset(padHomeRender.bounds,-0.640625,-0.640625);
+    HGAppearanceProcessView(padHomeRender);
+    HGVideoBackdrop *padBackdrop=[HGVideoBackdrop new];
+    [padBackdrop refreshWithBranches:@[padHomeList.view] root:padTab.view bar:padBar active:YES];
+    CGFloat expectedPadZoom=820.0/663.75;
+    CGRect mappedVideo=[padMetal.layer convertRect:padMetal.layer.bounds toLayer:padFeedWin.layer];
+    BOOL extendedToFullWindow=fabs(padHomeRender.layer.sublayerTransform.m11-expectedPadZoom)<0.002 &&
+        CGRectGetMinY(mappedVideo)<=0.5 && CGRectGetMaxY(mappedVideo)>=819.5 &&
+        !padHomeFeed.clipsToBounds && !padHomeCanvas.clipsToBounds &&
+        !padHomeWrapper.clipsToBounds && !padHomeMedia.clipsToBounds && !padHomeRender.clipsToBounds &&
+        padHomeGrad.layer.opacity==0;
+    [padBackdrop restore];
+    HGAppearanceSet(@"player.fullscreen",@NO,nil);
+    BOOL restoredLandscapeClips=CATransform3DIsIdentity(padHomeRender.layer.sublayerTransform) &&
+        padHomeRender.clipsToBounds && padHomeFeed.clipsToBounds && padHomeCanvas.clipsToBounds && padHomeWrapper.clipsToBounds;
+    [padHomeList willMoveToParentViewController:nil];
+    [padHomeList.view removeFromSuperview];
+    [padHomeList removeFromParentViewController];
+    padFeedWin.hidden=YES;
+    padFeedWin.rootViewController=nil;
+    padFeedWin.windowScene=nil;
+    HGAppearanceApply(savedForPadBackdrop,nil);
+    Check(extendedToFullWindow && restoredLandscapeClips,
+        @"iPad landscape Home feed extends 16:9 fullscreen video to the full 1180x820 window under Clear Liquid Glass Dock and restores cleanly");
+
+    // Top bar Liquid Glass + Soft Rose Mist retention across Episode Detail push/pop
+    // (windowless detachment + slow >0.6s displaced interactive swipe-back) & cold-launch zero-bounds pass:
+    NSDictionary *savedForHeaderPop=[HGAppearanceValues() copy];
+    HGAppearanceApply(@{@"enabled":@YES,@"player.headerGlass":@YES,@"player.headerStyle":@"glass",
+        @"player.headerSelectionStyle":@"plain",@"player.headerSelectionColor":@"softRoseMist",
+        @"layout.channels.hide.follow":@NO,@"layout.channels.hide.live":@NO},nil);
+    CGRect savedHeaderFrame=header.frame;
+    Layout(header);
+    UIView *mountedStrip=Find(header,material);
+    UIVisualEffectView *mountedRail=(id)Find(mountedStrip,@"honggo.appearance.header.channelRail");
+    UIView *mountedLens=Find(mountedStrip,@"honggo.appearance.header.swipeLens");
+    [header removeFromSuperview];
+    HGAppearanceProcessView(header);
+    BOOL preservedWhileDetached=(Find(header,material)==mountedStrip && mountedStrip!=nil && categoryList.hidden);
+    header.frame=CGRectMake(-354,savedHeaderFrame.origin.y,savedHeaderFrame.size.width,savedHeaderFrame.size.height);
+    [root addSubview:header];
+    BOOL immediateEffectOnPop=(Find(header,material)==mountedStrip && categoryList.hidden &&
+        (!mountedRail || !HGNativeGlassConfigured() || UIAccessibilityIsReduceTransparencyEnabled() ||
+         [mountedRail.effect isKindOfClass:NSClassFromString(@"UIGlassEffect")]));
+    CFTimeInterval slowPopUntil=CACurrentMediaTime()+0.68;
+    while (CACurrentMediaTime()<slowPopUntil)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,false);
+    header.frame=savedHeaderFrame;
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.08,false);
+    BOOL settledAfterSlowPop=(Find(header,material)==mountedStrip && categoryList.hidden &&
+        (!mountedLens || !mountedLens.hidden));
+
+    SSVideoSeriesFeedHeaderView *coldHeader=[[SSVideoSeriesFeedHeaderView alloc]
+        initWithFrame:CGRectMake(0,64,CGRectGetWidth(bar.bounds),44)];
+    UIView *coldTabs=[[UIView alloc] initWithFrame:CGRectZero];
+    coldHeader.tabContainer=coldTabs;
+    [coldHeader addSubview:coldTabs];
+    SSHGBookStoreCategoryTitleView *coldCategories=[[SSHGBookStoreCategoryTitleView alloc] initWithFrame:CGRectZero];
+    coldCategories.titles=@[@"关注",@"漫剧",@"真人剧",@"推荐"];
+    coldCategories.selectedIndex=3;
+    UICollectionViewFlowLayout *coldFlow=[UICollectionViewFlowLayout new];
+    coldFlow.scrollDirection=UICollectionViewScrollDirectionHorizontal;
+    UICollectionView *coldCollection=[[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:coldFlow];
+    coldCategories.collectionView=coldCollection;
+    [coldCategories addSubview:coldCollection];
+    [coldTabs addSubview:coldCategories];
+    [root addSubview:coldHeader];
+    Layout(coldHeader);
+    UIView *coldStrip=Find(coldHeader,material);
+    UIVisualEffectView *coldRail=(id)Find(coldStrip,@"honggo.appearance.header.channelRail");
+    BOOL coldZeroDelayMounted=(coldStrip!=nil && coldCollection.hidden &&
+        (!coldRail || !HGNativeGlassConfigured() || UIAccessibilityIsReduceTransparencyEnabled() ||
+         [coldRail.effect isKindOfClass:NSClassFromString(@"UIGlassEffect")]));
+    [coldHeader removeFromSuperview];
+    HGAppearanceApply(savedForHeaderPop,nil);
+    Layout(header);
+    Check(preservedWhileDetached && immediateEffectOnPop && settledAfterSlowPop && coldZeroDelayMounted,
+        @"top bar Liquid Glass and Soft Rose Mist stay mounted across Episode Detail push/pop, slow interactive swipe-back, and zero-bounds cold launch");
 
     BOOL savedMasterForSplash=HGAppearanceEnabled();
     HGAppearanceApply(@{@"enabled":@YES,@"layout.channels.y":@0,@"layout.channels.scale":@1.0},nil);

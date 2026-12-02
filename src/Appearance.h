@@ -25,5 +25,6 @@ void HGAppearanceReclaimDockChrome(UIView *bar);
 void HGAppearanceNotifyTabBarGlassChanged(UIWindow *window);
 NSDictionary *HGAppearanceDockDiagnosticState(UIWindow *window);
 BOOL HGAppearancePlayerIsTransferring(UIView *view);
+BOOL HGAppearancePlayerEnsureLandscapeFill(UIView *renderer);
 void HGOpenAppearance(UIViewController *presenter, NSString *group);
 UIVisualEffect *HGAppearanceMaterial(NSString *style);
