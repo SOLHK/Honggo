@@ -2205,6 +2205,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     padHomeFlow.itemSize=CGSizeMake(1180,735);
     FQVCollectionView *padHomeFeed=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,1180,735)
         collectionViewLayout:padHomeFlow];
+    padHomeFeed.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
     padHomeFeed.clipsToBounds=YES;
     [padHomeList.view addSubview:padHomeFeed];
     FQVShortVideoCell *padHomeCell=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,0,1180,735)];
