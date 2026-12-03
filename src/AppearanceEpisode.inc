@@ -3,6 +3,8 @@
 static NSInteger (*HGAOriginalPortraitFinishAction)(id,SEL,id);
 static BOOL (*HGAOriginalLandscapeInflowBlocked)(id,SEL,id);
 static void (*HGAOriginalPrepareSeries)(id,SEL,id,id,NSInteger);
+static BOOL (*HGAOriginalShouldReuseSeriesPlaceholder)(id,SEL,id,id);
+static char HGAPreviewDifferentTargetKey;
 
 @protocol HGAPreviewArea <NSObject>
 - (NSUInteger)area;
@@ -109,10 +111,28 @@ static NSString *HGARepairPreviewTarget(id model,id context,id<HGAPreviewOpenPar
         [params setPlayFromStartGuideText:nil];
     }
     [params setForceInitModelUseProgress:NO];
+    BOOL switchedTarget=(sourceVid.length && target.length && ![target isEqual:sourceVid]);
+    objc_setAssociatedObject(params,&HGAPreviewDifferentTargetKey,switchedTarget ? @YES : nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (switchedTarget && HGReadObjectGetter(params,"playerPlaceholderContext")) {
+        SEL setPlaceholder=sel_registerName("setPlayerPlaceholderContext:");
+        Method m=class_getInstanceMethod(object_getClass(params),setPlaceholder);
+        if (m && !strcmp(method_getTypeEncoding(m),"v24@0:8@16"))
+            ((void(*)(id,SEL,id))objc_msgSend)(params,setPlaceholder,nil);
+    }
     id extra=HGReadObjectGetter(clip,"extraInfoModel");
     if ([extra isKindOfClass:objc_lookUpClass("SSShortVideoExtraInfoModel")] && HGReadObjectGetter(extra,"insertHighlightModel"))
         ((void(*)(id,SEL,id))objc_msgSend)(extra,sel_registerName("setInsertHighlightModel:"),nil);
     return resume ? @"resumed" : (isSegment ? @"segment" : @"episode");
+}
+
+static BOOL HGAShouldReuseSeriesPlaceholder(id component,SEL cmd,id params,id currentVideoDataModel) {
+    if (params && [objc_getAssociatedObject(params,&HGAPreviewDifferentTargetKey) boolValue]) return NO;
+    if (HGAppearanceFlag(@"player.homePreviewRepair")) {
+        NSString *requestedVid=HGReadObjectGetter(params,"vid");
+        NSString *currentVid=HGReadObjectGetter(HGReadObjectGetter(HGReadObjectGetter(currentVideoDataModel,"shortVideoModel"),"videoData"),"vid");
+        if (requestedVid.length && currentVid.length && ![requestedVid isEqual:currentVid]) return NO;
+    }
+    return HGAOriginalShouldReuseSeriesPlaceholder ? HGAOriginalShouldReuseSeriesPlaceholder(component,cmd,params,currentVideoDataModel) : NO;
 }
 
 static void HGAPrepareSeries(id manager,SEL cmd,id context,id<HGAPreviewOpenParams> params,NSInteger feedType) {
@@ -263,6 +283,11 @@ static void HGAInstallSeriesNavigation(void) {
         HGAOriginalPrepareSeries=(void *)HGInstallVerifiedHook(objc_lookUpClass("SSShortVideoManager"),
             sel_registerName("shortVideoListVCContext:willShowSingleShortVideoListVCWithParams:feedType:"),"v40@0:8@16@24q32",
             (IMP)HGAPrepareSeries,@"appearance");
+    Class placeholder=objc_lookUpClass("SSShortVideoPlayerPlaceholderComponent");
+    if (placeholder && !HGAOriginalShouldReuseSeriesPlaceholder)
+        HGAOriginalShouldReuseSeriesPlaceholder=(void *)HGInstallVerifiedHook(placeholder,
+            sel_registerName("shouldReuseCurrentSeriesPlayerAsPlaceholderWithParams:currentVideoDataModel:"),"B32@0:8@16@24",
+            (IMP)HGAShouldReuseSeriesPlaceholder,@"appearance");
     Class portrait=objc_lookUpClass("FQVShortVideoListVCPlayComponent");
     if (portrait && !HGAOriginalPortraitFinishAction)
         HGAOriginalPortraitFinishAction=(void *)HGInstallVerifiedHook(portrait,

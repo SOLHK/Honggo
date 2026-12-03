@@ -519,3 +519,201 @@ static void HGAInstallLandscapeLoadFailureDiagnostic(void) {
     Class toast=NSClassFromString(@"FQVShortVideoListVCToastComponent");
     if(toast)HGALandscapeToastOriginal=HGReplaceMethod(toast,sel_registerName("toast:"),"v24@0:8@16",(IMP)HGALandscapeToast);
 }
+
+// FQVPresentRotateScreen presents FQVShortVideoLandscapeViewController over
+// SSRootViewController without ByteDance's ttv_transientAutoHideHomeIndicator
+// coordination, and SSRootViewController omits childViewControllerForHomeIndicatorAutoHidden.
+// At 120Hz ProMotion (when ReplayKit screen recording is inactive), the window
+// orientation commit lands while SSRootViewController still reports a visible
+// Home Indicator, causing the bottom grabber to flash out and reappear.
+static char HGATransientHomeIndicatorHideKey;
+static char HGAFullscreenRotateActiveKey;
+
+static UIViewController *HGAResolveFullscreenRootController(id rotate, UIViewController *presenter) {
+    UIWindow *win=presenter.viewIfLoaded.window;
+    if(!win) {
+        UIView *rotated=(id)HGReadObjectGetter(rotate,"rotatedView");
+        if([rotated isKindOfClass:UIView.class])win=rotated.window;
+    }
+    return [win.rootViewController isKindOfClass:UIViewController.class] ? win.rootViewController : nil;
+}
+
+static void HGAArmTransientHomeIndicatorHide(id rotate) {
+    if(!NSThread.isMainThread || !HGAppearanceEnabled())return;
+    UIViewController *presenter=(id)HGReadObjectGetter(rotate,"topPresentedViewController");
+    if(![presenter isKindOfClass:UIViewController.class])presenter=nil;
+    UIViewController *rootVC=HGAResolveFullscreenRootController(rotate,presenter);
+    NSNumber *deadline=@(CFAbsoluteTimeGetCurrent()+1.25);
+    if(rootVC) {
+        objc_setAssociatedObject(rootVC,&HGATransientHomeIndicatorHideKey,deadline,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [rootVC setNeedsUpdateOfHomeIndicatorAutoHidden];
+    }
+    if(presenter && presenter!=rootVC) {
+        objc_setAssociatedObject(presenter,&HGATransientHomeIndicatorHideKey,deadline,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [presenter setNeedsUpdateOfHomeIndicatorAutoHidden];
+    }
+}
+
+static void HGAClearTransientHomeIndicatorHide(id rotate) {
+    if(!NSThread.isMainThread)return;
+    UIViewController *presenter=(id)HGReadObjectGetter(rotate,"topPresentedViewController");
+    if(![presenter isKindOfClass:UIViewController.class])presenter=nil;
+    UIViewController *rootVC=HGAResolveFullscreenRootController(rotate,presenter);
+    if(rootVC) {
+        objc_setAssociatedObject(rootVC,&HGATransientHomeIndicatorHideKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [rootVC setNeedsUpdateOfHomeIndicatorAutoHidden];
+    }
+    if(presenter && presenter!=rootVC) {
+        objc_setAssociatedObject(presenter,&HGATransientHomeIndicatorHideKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [presenter setNeedsUpdateOfHomeIndicatorAutoHidden];
+    }
+}
+
+static void HGAInstallLandscapeHomeIndicatorGuard(void) {
+    static BOOL installedRoot=NO,installedRotate=NO,installedLandscapeVC=NO;
+    Class rootCls=objc_lookUpClass("SSRootViewController");
+    if(!installedRoot && [rootCls isSubclassOfClass:UIViewController.class]) {
+        installedRoot=YES;
+        __block IMP origChild=NULL;
+        IMP childHook=imp_implementationWithBlock(^UIViewController *(UIViewController *self) {
+            if(HGAppearanceEnabled()) {
+                Class rotateBase=objc_lookUpClass("FQVRotateFullScreenViewController");
+                UIViewController *presented=self.presentedViewController;
+                if(rotateBase && [presented isKindOfClass:rotateBase] && !presented.isBeingDismissed) {
+                    return presented;
+                }
+            }
+            return origChild ? ((UIViewController *(*)(id,SEL))origChild)(self,@selector(childViewControllerForHomeIndicatorAutoHidden)) : nil;
+        });
+        origChild=HGInstallVerifiedHook(rootCls,@selector(childViewControllerForHomeIndicatorAutoHidden),
+            "@16@0:8",childHook,@"appearance");
+        if(!origChild)imp_removeBlock(childHook);
+
+        __block IMP origPrefers=NULL;
+        IMP prefersHook=imp_implementationWithBlock(^BOOL(UIViewController *self) {
+            if(HGAppearanceEnabled()) {
+                NSNumber *deadline=objc_getAssociatedObject(self,&HGATransientHomeIndicatorHideKey);
+                if(deadline && CFAbsoluteTimeGetCurrent()<deadline.doubleValue)return YES;
+                Class rotateBase=objc_lookUpClass("FQVRotateFullScreenViewController");
+                UIViewController *presented=self.presentedViewController;
+                if(rotateBase && [presented isKindOfClass:rotateBase] && !presented.isBeingDismissed) {
+                    return [presented prefersHomeIndicatorAutoHidden];
+                }
+            }
+            return origPrefers ? ((BOOL(*)(id,SEL))origPrefers)(self,@selector(prefersHomeIndicatorAutoHidden)) : NO;
+        });
+        origPrefers=HGInstallVerifiedHook(rootCls,@selector(prefersHomeIndicatorAutoHidden),
+            "B16@0:8",prefersHook,@"appearance");
+        if(!origPrefers)imp_removeBlock(prefersHook);
+    }
+
+    Class rotateCls=objc_lookUpClass("FQVPresentRotateScreen");
+    if(!installedRotate && rotateCls) {
+        installedRotate=YES;
+        for(NSString *selName in @[@"enterFullScreen:completion:",@"_enterFullScreen:completion:"]) {
+            SEL sel=NSSelectorFromString(selName);
+            if(!class_getInstanceMethod(rotateCls,sel))continue;
+            __block IMP origEnter=NULL;
+            IMP enterHook=imp_implementationWithBlock(^(id self,BOOL animated,void (^completion)(void)) {
+                if(!NSThread.isMainThread || !HGAppearanceEnabled() ||
+                   objc_getAssociatedObject(self,&HGAFullscreenRotateActiveKey)) {
+                    if(origEnter)((void(*)(id,SEL,BOOL,id))origEnter)(self,sel,animated,completion);
+                    return;
+                }
+                objc_setAssociatedObject(self,&HGAFullscreenRotateActiveKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                HGAArmTransientHomeIndicatorHide(self);
+                __weak id weakSelf=self;
+                UIViewController *presenter=(id)HGReadObjectGetter(self,"topPresentedViewController");
+                __weak UIViewController *weakRoot=HGAResolveFullscreenRootController(self,
+                    [presenter isKindOfClass:UIViewController.class] ? presenter : nil);
+                void (^wrapped)(void)=^{
+                    id strongSelf=weakSelf;
+                    if(strongSelf)objc_setAssociatedObject(strongSelf,&HGAFullscreenRotateActiveKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    if(completion)completion();
+                    if(NSThread.isMainThread && HGAppearanceEnabled()) {
+                        UIViewController *fsVC=strongSelf ? (id)HGReadObjectGetter(strongSelf,"fullScreenVC") : nil;
+                        if([fsVC isKindOfClass:UIViewController.class])[fsVC setNeedsUpdateOfHomeIndicatorAutoHidden];
+                        UIViewController *liveRoot=weakRoot;
+                        if(liveRoot)[liveRoot setNeedsUpdateOfHomeIndicatorAutoHidden];
+                        dispatch_async(dispatch_get_main_queue(),^{
+                            UIViewController *nextFS=weakSelf ? (id)HGReadObjectGetter(weakSelf,"fullScreenVC") : nil;
+                            if([nextFS isKindOfClass:UIViewController.class] && !nextFS.isBeingDismissed)
+                                [nextFS setNeedsUpdateOfHomeIndicatorAutoHidden];
+                            UIViewController *nextRoot=weakRoot;
+                            if(nextRoot) {
+                                objc_setAssociatedObject(nextRoot,&HGATransientHomeIndicatorHideKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                                [nextRoot setNeedsUpdateOfHomeIndicatorAutoHidden];
+                            }
+                        });
+                    }
+                };
+                if(origEnter)((void(*)(id,SEL,BOOL,id))origEnter)(self,sel,animated,wrapped);
+                else objc_setAssociatedObject(self,&HGAFullscreenRotateActiveKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            });
+            origEnter=HGInstallVerifiedHook(rotateCls,sel,"v28@0:8B16@?20",enterHook,@"appearance");
+            if(!origEnter)imp_removeBlock(enterHook);
+        }
+
+        SEL exitSel=sel_registerName("exitFullScreen:completion:");
+        if(class_getInstanceMethod(rotateCls,exitSel)) {
+            __block IMP origExit=NULL;
+            IMP exitHook=imp_implementationWithBlock(^(id self,BOOL animated,void (^completion)(void)) {
+                objc_setAssociatedObject(self,&HGAFullscreenRotateActiveKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                HGAClearTransientHomeIndicatorHide(self);
+                UIViewController *presenter=(id)HGReadObjectGetter(self,"topPresentedViewController");
+                __weak UIViewController *weakRoot=HGAResolveFullscreenRootController(self,
+                    [presenter isKindOfClass:UIViewController.class] ? presenter : nil);
+                void (^wrapped)(void)=^{
+                    if(completion)completion();
+                    if(NSThread.isMainThread) {
+                        UIViewController *liveRoot=weakRoot;
+                        if(liveRoot)[liveRoot setNeedsUpdateOfHomeIndicatorAutoHidden];
+                    }
+                };
+                if(origExit)((void(*)(id,SEL,BOOL,id))origExit)(self,exitSel,animated,wrapped);
+            });
+            origExit=HGInstallVerifiedHook(rotateCls,exitSel,"v28@0:8B16@?20",exitHook,@"appearance");
+            if(!origExit)imp_removeBlock(exitHook);
+        }
+    }
+
+    Class landscapeVC=objc_lookUpClass("FQVShortVideoLandscapeViewController");
+    if(!installedLandscapeVC && [landscapeVC isSubclassOfClass:UIViewController.class]) {
+        installedLandscapeVC=YES;
+        for(NSString *selName in @[@"viewWillAppear:",@"viewDidAppear:"]) {
+            SEL sel=NSSelectorFromString(selName);
+            if(!class_getInstanceMethod(landscapeVC,sel))continue;
+            BOOL isDidAppear=[selName isEqualToString:@"viewDidAppear:"];
+            __block IMP origAppear=NULL;
+            IMP appearHook=imp_implementationWithBlock(^(UIViewController *self,BOOL animated) {
+                if(origAppear)((void(*)(id,SEL,BOOL))origAppear)(self,sel,animated);
+                if(NSThread.isMainThread && HGAppearanceEnabled() && !self.isBeingDismissed) {
+                    [self setNeedsUpdateOfHomeIndicatorAutoHidden];
+                    if(isDidAppear) {
+                        __weak UIViewController *weakVC=self;
+                        dispatch_async(dispatch_get_main_queue(),^{
+                            UIViewController *live=weakVC;
+                            if(live && live.viewIfLoaded.window && !live.isBeingDismissed)
+                                [live setNeedsUpdateOfHomeIndicatorAutoHidden];
+                        });
+                    }
+                }
+            });
+            origAppear=HGInstallVerifiedHook(landscapeVC,sel,"v20@0:8B16",appearHook,@"appearance");
+            if(!origAppear)imp_removeBlock(appearHook);
+        }
+        SEL didAnimSel=sel_registerName("enterFullscreenDidAnimated");
+        if(class_getInstanceMethod(landscapeVC,didAnimSel)) {
+            __block IMP origDidAnim=NULL;
+            IMP didAnimHook=imp_implementationWithBlock(^(UIViewController *self) {
+                if(origDidAnim)((void(*)(id,SEL))origDidAnim)(self,didAnimSel);
+                if(NSThread.isMainThread && HGAppearanceEnabled() && !self.isBeingDismissed) {
+                    [self setNeedsUpdateOfHomeIndicatorAutoHidden];
+                    [self.presentingViewController setNeedsUpdateOfHomeIndicatorAutoHidden];
+                }
+            });
+            origDidAnim=HGInstallVerifiedHook(landscapeVC,didAnimSel,"v16@0:8",didAnimHook,@"appearance");
+            if(!origDidAnim)imp_removeBlock(didAnimHook);
+        }
+    }
+}

@@ -1369,7 +1369,13 @@ void HGInstallAppearance(void) {
             HGAHook(dockController,@selector(viewDidAppear:),"v20@0:8B16",YES);
             HGAHook(dockController,@selector(viewDidLayoutSubviews),"v16@0:8",YES);
         }
+        Class splitSecondary=NSClassFromString(@"FQVSplitSecondaryViewController");
+        if([splitSecondary isSubclassOfClass:UIViewController.class]) {
+            HGAHook(splitSecondary,@selector(viewDidAppear:),"v20@0:8B16",YES);
+            HGAHook(splitSecondary,@selector(viewDidLayoutSubviews),"v16@0:8",YES);
+        }
         HGAPadInstallWindowSceneReconciler();
+        HGAInstallLandscapeHomeIndicatorGuard();
         if (HGAppearanceDockEnabled()) HGADockInstallBarColorHook();
         static dispatch_once_t scrollDockHooksOnce;
         dispatch_once(&scrollDockHooksOnce, ^{

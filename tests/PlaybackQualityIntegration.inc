@@ -74,8 +74,22 @@
 @property(nonatomic,copy) NSString *playFromStartVideoId;
 @property(nonatomic,copy) NSString *playFromStartGuideText;
 @property(nonatomic) BOOL forceInitModelUseProgress;
+@property(nonatomic,strong) id playerPlaceholderContext;
 @end
 @implementation FQVShortVideoOpenParams @end
+@interface SSShortVideoPlayerPlaceholderComponent : NSObject
+- (BOOL)shouldReuseCurrentSeriesPlayerAsPlaceholderWithParams:(FQVShortVideoOpenParams *)params currentVideoDataModel:(id)currentVideoDataModel;
+@end
+@implementation SSShortVideoPlayerPlaceholderComponent
+- (BOOL)shouldReuseCurrentSeriesPlayerAsPlaceholderWithParams:(FQVShortVideoOpenParams *)params currentVideoDataModel:(HGPreviewRouteFixture *)currentVideoDataModel {
+    if (![params.seriesId isEqual:currentVideoDataModel.seriesId]) return NO;
+    if (params.episodeIndexNumber) return NO;
+    if (params.startModel.vid.length) return [params.startModel.vid isEqual:currentVideoDataModel.vid];
+    NSString *epVid=[params.episodeInfo respondsToSelector:@selector(vid)] ? [params.episodeInfo vid] : nil;
+    if (epVid.length) return [epVid isEqual:currentVideoDataModel.vid];
+    return YES;
+}
+@end
 @interface SSShortVideoRcmdHighlightVideoHandler : NSObject @end
 @implementation SSShortVideoRcmdHighlightVideoHandler
 + (id)identifyClipVideoHighlightWithVideoDataModel:(HGPreviewRouteFixture *)model identifyTimeType:(NSUInteger)mode {
@@ -114,11 +128,20 @@ static void RunPreviewEpisodeChecks(void) {
     void (^open)(FQVShortVideoOpenParams *)=^(FQVShortVideoOpenParams *params) {
         [manager shortVideoListVCContext:card willShowSingleShortVideoListVCWithParams:params feedType:0];
     };
-    FQVShortVideoOpenParams *mapped=make();open(mapped);
+    SSShortVideoPlayerPlaceholderComponent *placeholder=[SSShortVideoPlayerPlaceholderComponent new];
+    FQVShortVideoOpenParams *mapped=make();
+    mapped.playerPlaceholderContext=@"preview-placeholder";
+    open(mapped);
     Check([mapped.vid isEqual:@"107"] && !mapped.episodeIndexNumber && !mapped.startModel &&
         !mapped.playFromStartVideoId && !mapped.playFromStartGuideText && !mapped.forceInitModelUseProgress &&
+        !mapped.playerPlaceholderContext &&
+        ![placeholder shouldReuseCurrentSeriesPlayerAsPlaceholderWithParams:mapped currentVideoDataModel:card] &&
         !card.extraInfoModel.insertHighlightModel && manager.calls==1,
-        @"a manual series capsule resolves its active author's segment before the episode list loads, with the appearance master off");
+        @"a manual series capsule resolves its active author's segment before the episode list loads and blocks mismatched preview placeholder reuse, with the appearance master off");
+    FQVShortVideoOpenParams *sameVidPlaceholder=[FQVShortVideoOpenParams new];
+    sameVidPlaceholder.seriesId=@"series";sameVidPlaceholder.vid=@"editor-cut";
+    Check([placeholder shouldReuseCurrentSeriesPlayerAsPlaceholderWithParams:sameVidPlaceholder currentVideoDataModel:card],
+        @"series placeholder reuse remains enabled when opening the identical preview VID");
     HGPreviewRouteFixture *episode=[HGPreviewRouteFixture new];episode.vid=@"107";episode.seriesId=card.seriesId;
     card.videoList=@[episode];
     FQVShortVideoOpenParams *loaded=make();open(loaded);

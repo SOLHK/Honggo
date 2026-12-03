@@ -1053,19 +1053,43 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
     return changed;
 }
 
+static char HGAPadLastInvalidatedSizeKey;
+
 static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller) {
     UIView *listRoot=controller.viewIfLoaded;
     if(!listRoot)return;
+    UIView *rootParent=listRoot.superview;
+    if(rootParent) {
+        CGFloat supW=CGRectGetWidth(rootParent.bounds),supH=CGRectGetHeight(rootParent.bounds);
+        CGFloat curW=CGRectGetWidth(listRoot.frame),curH=CGRectGetHeight(listRoot.frame);
+        if(MIN(supW,supH)>=600.0 && fabs(supW-supH)>2.0 &&
+           fabs(listRoot.frame.origin.x)<1.0 && fabs(listRoot.frame.origin.y)<1.0 &&
+           curW>=600.0 && curH>=600.0 &&
+           ((fabs(curW-supH)<2.0 && fabs(curH-supW)<2.0) ||
+            (fabs(curW-supW)<2.0 && fabs(curH-supW)<2.0 && fabs(supH-supW)>2.0))) {
+            [UIView performWithoutAnimation:^{ listRoot.frame=rootParent.bounds; }];
+        }
+    }
     CGFloat targetW=CGRectGetWidth(listRoot.bounds),targetRootH=CGRectGetHeight(listRoot.bounds);
     if(MIN(targetW,targetRootH)<600.0 || fabs(targetW-targetRootH)<=2.0)return;
     Class colCls=objc_lookUpClass("FQVCollectionView");
     Class touchIgnoreCls=objc_lookUpClass("FQVTouchIgoringView");
     Class navBarCls=objc_lookUpClass("FQVNavigationBar");
+    Class tabCtrlCls=objc_lookUpClass("SSTabBarController");
+    BOOL inTabController=NO;
+    for(UIViewController *anc=controller.parentViewController;anc;anc=anc.parentViewController) {
+        if((tabCtrlCls && [anc isKindOfClass:tabCtrlCls]) || [anc isKindOfClass:UITabBarController.class]) {
+            inTabController=YES;
+            break;
+        }
+    }
     [UIView performWithoutAnimation:^{
         for(UIView *direct in listRoot.subviews) {
             if(touchIgnoreCls && [direct isKindOfClass:touchIgnoreCls] &&
                fabs(direct.frame.origin.x)<1.0 && fabs(direct.frame.origin.y)<1.0 &&
-               fabs(CGRectGetWidth(direct.frame)-targetRootH)<2.0 && fabs(CGRectGetHeight(direct.frame)-targetW)<2.0) {
+               CGRectGetHeight(direct.frame)>=600.0 &&
+               (fabs(CGRectGetWidth(direct.frame)-targetRootH)<2.0 || fabs(CGRectGetWidth(direct.frame)-targetW)<2.0) &&
+               fabs(CGRectGetHeight(direct.frame)-targetW)<2.0) {
                 direct.frame=listRoot.bounds;
             } else if(navBarCls && [direct isKindOfClass:navBarCls] &&
                       fabs(direct.frame.origin.x)<1.0 && fabs(CGRectGetWidth(direct.frame)-targetRootH)<2.0) {
@@ -1081,21 +1105,36 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller) 
             if(targetW>targetRootH && oldH>targetRootH+2.0 && oldH<=targetW+2.0) {
                 CGFloat reserve=MAX(0.0,targetW-oldH);
                 if(reserve<=120.0)targetH=targetRootH-reserve;
-            } else if(targetRootH>targetW && fabs(oldW-targetRootH)<2.0 && oldH<=targetW+2.0) {
+            } else if(targetRootH>targetW && oldH<=targetW+2.0 &&
+                      (fabs(oldW-targetRootH)<2.0 || fabs(oldW-targetW)<2.0)) {
+                // Flexible-width autoresizing may update col.frame.size.width to targetW
+                // before height reconciles (leaving 820x820 on pushed series or 820x735 on Home).
                 CGFloat reserve=MAX(0.0,targetW-oldH);
                 if(reserve<=120.0)targetH=targetRootH-reserve;
             }
-            BOOL mutated=NO;
-            if([col.collectionViewLayout isKindOfClass:UICollectionViewFlowLayout.class]) {
-                UICollectionViewFlowLayout *flow=(UICollectionViewFlowLayout *)col.collectionViewLayout;
-                if(flow.itemSize.width>=600.0 && flow.itemSize.height>=500.0 &&
-                   (fabs(flow.itemSize.width-targetW)>2.0 || fabs(flow.itemSize.height-targetH)>2.0)) {
-                    flow.itemSize=CGSizeMake(targetW,targetH);
-                    [flow invalidateLayout];
-                    mutated=YES;
-                }
+            UICollectionViewFlowLayout *flow=[col.collectionViewLayout isKindOfClass:UICollectionViewFlowLayout.class] ?
+                (UICollectionViewFlowLayout *)col.collectionViewLayout : nil;
+            if(!inTabController && flow && fabs(flow.itemSize.height-targetRootH)<2.0 && targetH<targetRootH-2.0) {
+                targetH=targetRootH;
             }
-            if(fabs(oldW-targetW)>2.0 || fabs(oldH-targetH)>2.0) {
+            CGSize targetSize=CGSizeMake(targetW,targetH);
+            NSValue *lastInvalidatedVal=objc_getAssociatedObject(col,&HGAPadLastInvalidatedSizeKey);
+            BOOL alreadyInvalidatedForTarget=lastInvalidatedVal &&
+                fabs(lastInvalidatedVal.CGSizeValue.width-targetSize.width)<1.0 &&
+                fabs(lastInvalidatedVal.CGSizeValue.height-targetSize.height)<1.0;
+            BOOL frameNeedsChange=(fabs(oldW-targetW)>2.0 || fabs(oldH-targetH)>2.0);
+            BOOL mutated=NO;
+            if(flow && flow.itemSize.width>=600.0 && flow.itemSize.height>=500.0 &&
+               (fabs(flow.itemSize.width-targetW)>2.0 || fabs(flow.itemSize.height-targetH)>2.0) &&
+               (frameNeedsChange || !alreadyInvalidatedForTarget)) {
+                flow.itemSize=targetSize;
+                [flow invalidateLayout];
+                objc_setAssociatedObject(col,&HGAPadLastInvalidatedSizeKey,[NSValue valueWithCGSize:targetSize],
+                    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                alreadyInvalidatedForTarget=YES;
+                mutated=YES;
+            }
+            if(frameNeedsChange) {
                 for(UIView *sib in col.superview.subviews) {
                     if(sib==col)continue;
                     if(sib.class==UIView.class && fabs(sib.frame.origin.x)<1.0 && fabs(sib.frame.origin.y)<1.0 &&
@@ -1112,7 +1151,11 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller) 
                 }
                 CGPoint oldOffset=col.contentOffset;
                 col.frame=CGRectMake(0,0,targetW,targetH);
-                [col.collectionViewLayout invalidateLayout];
+                if(!alreadyInvalidatedForTarget) {
+                    [col.collectionViewLayout invalidateLayout];
+                    objc_setAssociatedObject(col,&HGAPadLastInvalidatedSizeKey,[NSValue valueWithCGSize:targetSize],
+                        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                }
                 if(fabs(oldH-targetH)>2.0 && oldH>1.0 && !col.dragging && !col.decelerating) {
                     NSInteger pageIdx=MAX(0,(NSInteger)llround(oldOffset.y/oldH));
                     [col setContentOffset:CGPointMake(0,(CGFloat)pageIdx*targetH) animated:NO];
@@ -1434,6 +1477,16 @@ void HGAppearanceProcessController(UIViewController *controller) {
         }
         if(HGAIsFinderController(controller)){HGAApplyFinderChrome(controller);return;}
         if(HGAIsMineKMPController(controller)){HGAApplyMineKMPChrome(controller);return;}
+        if([controller isKindOfClass:objc_lookUpClass("FQVSplitSecondaryViewController")]) {
+            for(UIViewController *child in controller.childViewControllers) {
+                if(!child.isViewLoaded)continue;
+                NSString *childKind=HGAPanelKind(child);
+                if([childKind isEqual:@"episodes"])HGAApplyEpisodeController(child);
+                else if([childKind isEqual:@"episode-page"])HGARefreshEpisodePage(child);
+                else if(childKind){HGAApplyActionSheet(child.view,childKind);HGAApplyTypography(child.view);}
+            }
+            return;
+        }
         NSString *kind=HGAPanelKind(controller);
         if([kind isEqual:@"episodes"])HGAApplyEpisodeController(controller);
         else if([kind isEqual:@"episode-page"])HGARefreshEpisodePage(controller);

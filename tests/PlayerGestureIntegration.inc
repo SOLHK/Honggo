@@ -201,9 +201,23 @@ static void RunTransientPauseFlashChecks(UIView *root) {
     [tap controlView:hud singleTapPlay:NO model:cell.model];
     BOOL revealedOnUserPause=(![play.layer animationForKey:@"honggo.playback.grace.opacity"] &&
         fabs(play.alpha-1.0)<0.001 && Find(play,@"honggo.appearance.material")!=nil);
+    FQVShortVideoLoadingView *coldSpinner=[[FQVShortVideoLoadingView alloc] initWithFrame:CGRectMake(164,304,32,32)];
+    [hud addSubview:coldSpinner];
+    UIImageView *blankCover=[[UIImageView alloc] initWithFrame:cell.bounds];
+    cell.coverImageView=blankCover;
+    cell.isPlaying=NO;
+    [cell playWithType:0];
+    HGAppearanceProcessView(hud);
+    BOOL spinnerVisibleWithoutCover=(![coldSpinner.layer animationForKey:@"honggo.playback.grace.opacity"]);
+    blankCover.image=[UIImage systemImageNamed:@"photo"];
+    HGAppearanceProcessView(hud);
+    BOOL spinnerSuppressedWithCover=([coldSpinner.layer animationForKey:@"honggo.playback.grace.opacity"]!=nil);
+    cell.coverImageView=nil;
+    [coldSpinner removeFromSuperview];
     Check(suppressedTransientFlash && preservesHostZeroAlphaAfterGrace &&
-        suppressedOutgoingSwipePause && revealedOnUserPause,
-        @"playback grace covers transient/scroll playBtn flashes via presentation opacity, never overwrites host alpha=0 to 1, and reveals immediately on manual pause");
+        suppressedOutgoingSwipePause && revealedOnUserPause &&
+        spinnerVisibleWithoutCover && spinnerSuppressedWithCover,
+        @"playback grace covers transient/scroll playBtn flashes via presentation opacity, keeps loading spinner visible on cold coverless jumps, never overwrites host alpha=0 to 1, and reveals immediately on manual pause");
     [cell removeFromSuperview];
     [feed removeFromSuperview];
     HGAppearanceApply(saved,nil);

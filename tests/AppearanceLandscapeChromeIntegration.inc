@@ -123,6 +123,62 @@ static BOOL HGALandscapeFixtureIsCircle(UIView *glass) {
 - (void)toast:(NSString *)message { self.toastCount++;self.message=message; }
 @end
 
+@interface FQVRotateFullScreenViewController : UIViewController
+@property(nonatomic) BOOL autoHiddenHomeIndicator;
+@property(nonatomic) NSUInteger homeIndicatorRefreshCount;
+@end
+@implementation FQVRotateFullScreenViewController
+- (instancetype)init {
+    if((self=[super init])) { _autoHiddenHomeIndicator=YES; }
+    return self;
+}
+- (BOOL)prefersHomeIndicatorAutoHidden { return self.autoHiddenHomeIndicator; }
+- (void)setNeedsUpdateOfHomeIndicatorAutoHidden {
+    self.homeIndicatorRefreshCount++;
+    [super setNeedsUpdateOfHomeIndicatorAutoHidden];
+}
+@end
+
+@interface FQVShortVideoLandscapeViewController : FQVRotateFullScreenViewController
+- (void)enterFullscreenDidAnimated;
+@end
+@implementation FQVShortVideoLandscapeViewController
+- (void)enterFullscreenDidAnimated {}
+@end
+
+@interface FQVPresentRotateScreen : NSObject
+@property(nonatomic,weak) UIViewController *topPresentedViewController;
+@property(nonatomic,weak) UIView *rotatedView;
+@property(nonatomic,strong) UIViewController *fullScreenVC;
+@property(nonatomic) BOOL sawHiddenOnRootDuringTransition;
+- (void)enterFullScreen:(BOOL)animated completion:(void (^)(void))completion;
+- (void)_enterFullScreen:(BOOL)animated completion:(void (^)(void))completion;
+- (void)exitFullScreen:(BOOL)animated completion:(void (^)(void))completion;
+@end
+@implementation FQVPresentRotateScreen
+- (void)enterFullScreen:(BOOL)animated completion:(void (^)(void))completion {
+    [self _enterFullScreen:animated completion:completion];
+}
+- (void)_enterFullScreen:(BOOL)animated completion:(void (^)(void))completion {
+    UIViewController *rootVC=self.topPresentedViewController.viewIfLoaded.window.rootViewController;
+    self.sawHiddenOnRootDuringTransition=[rootVC prefersHomeIndicatorAutoHidden];
+    if(!self.fullScreenVC)self.fullScreenVC=[FQVShortVideoLandscapeViewController new];
+    self.fullScreenVC.modalPresentationStyle=UIModalPresentationFullScreen;
+    [self.topPresentedViewController presentViewController:self.fullScreenVC animated:NO completion:^{
+        if([self.fullScreenVC respondsToSelector:@selector(enterFullscreenDidAnimated)])
+            [(FQVShortVideoLandscapeViewController *)self.fullScreenVC enterFullscreenDidAnimated];
+        if(completion)completion();
+    }];
+}
+- (void)exitFullScreen:(BOOL)animated completion:(void (^)(void))completion {
+    UIViewController *presenting=self.fullScreenVC.presentingViewController ?: self.topPresentedViewController;
+    [presenting dismissViewControllerAnimated:NO completion:^{
+        self.fullScreenVC=nil;
+        if(completion)completion();
+    }];
+}
+@end
+
 static void RunLandscapeChromeChecks(SSTabBarController *host) {
     FQVShortVideoListVCToastComponent *toast=[FQVShortVideoListVCToastComponent new];
     NSString *failure=@"加载失败，请稍后重试";
@@ -345,6 +401,48 @@ static void RunLandscapeChromeChecks(SSTabBarController *host) {
         CGRectEqualToRect(interactions.likeIcon.frame,originalIconFrame) &&
         controls.screenLockBtn.clipsToBounds && [inflow.backgroundColor isEqual:UIColor.darkGrayColor],
         @"turning off landscape glass restores original foreground geometry, paint, native stack and actions");
+
+    // iPhone Fullscreen Watch (FQVPresentRotateScreen -> FQVShortVideoLandscapeViewController over SSRootViewController):
+    // SSRootViewController transiently hides Home Indicator before rotation starts, forwards childViewControllerForHomeIndicatorAutoHidden
+    // to the presented FQVRotateFullScreenViewController, refreshes auto-hide after animation, and restores portrait NO on exit.
+    HGAppearanceSet(@"enabled",@YES,nil);
+    UIWindow *fsWin=[[UIWindow alloc] initWithWindowScene:host.view.window.windowScene];
+    fsWin.frame=CGRectMake(0,0,402,874);
+    UIViewController *fsRoot=[NSClassFromString(@"SSRootViewController") new];
+    fsWin.rootViewController=fsRoot;
+    fsWin.hidden=NO;
+    [fsRoot loadViewIfNeeded];
+    BOOL defaultPortraitVisible=![fsRoot prefersHomeIndicatorAutoHidden] &&
+        ![fsRoot childViewControllerForHomeIndicatorAutoHidden];
+    FQVPresentRotateScreen *rotator=[FQVPresentRotateScreen new];
+    rotator.topPresentedViewController=fsRoot;
+    rotator.rotatedView=fsRoot.view;
+    __block BOOL enteredFullscreen=NO;
+    [rotator enterFullScreen:NO completion:^{ enteredFullscreen=YES; }];
+    NSDate *enterDeadline=[NSDate dateWithTimeIntervalSinceNow:1.5];
+    while(!enteredFullscreen && enterDeadline.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+    FQVShortVideoLandscapeViewController *presentedFS=(id)rotator.fullScreenVC;
+    BOOL delegatedDuringFullscreen=enteredFullscreen && rotator.sawHiddenOnRootDuringTransition &&
+        fsRoot.presentedViewController==presentedFS &&
+        [fsRoot childViewControllerForHomeIndicatorAutoHidden]==presentedFS &&
+        [fsRoot prefersHomeIndicatorAutoHidden] &&
+        presentedFS.homeIndicatorRefreshCount>=2;
+    __block BOOL exitedFullscreen=NO;
+    [rotator exitFullScreen:NO completion:^{ exitedFullscreen=YES; }];
+    NSDate *exitDeadline=[NSDate dateWithTimeIntervalSinceNow:1.5];
+    while(!exitedFullscreen && exitDeadline.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    BOOL restoredAfterExit=exitedFullscreen && !fsRoot.presentedViewController &&
+        ![fsRoot childViewControllerForHomeIndicatorAutoHidden] &&
+        ![fsRoot prefersHomeIndicatorAutoHidden];
+    fsWin.hidden=YES;
+    fsWin.rootViewController=nil;
+    fsWin.windowScene=nil;
+    Check(defaultPortraitVisible && delegatedDuringFullscreen && restoredAfterExit,
+        @"fullscreen watch pre-arms Home Indicator auto-hide on SSRootViewController before rotation, delegates to FQVShortVideoLandscapeViewController, and restores portrait visibility on exit");
+
     window.hidden=YES;
     HGAppearanceApply(saved,nil);
 }

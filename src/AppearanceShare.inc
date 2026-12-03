@@ -89,6 +89,21 @@ static UIView *HGASheetTransition(UIView *surface) {
     return nil;
 }
 
+static UIView *HGASplitSheetContainer(UIView *surface) {
+    if(!surface)return nil;
+    Class splitSecondary=objc_lookUpClass("FQVSplitSecondaryViewController");
+    Class splitBg=objc_lookUpClass("FQVSplitViewBackgroundViewController");
+    for(UIViewController *vc=HGAOwner(surface);vc;vc=vc.parentViewController) {
+        if(splitBg && [vc isKindOfClass:splitBg])return vc.viewIfLoaded;
+        if(splitSecondary && [vc isKindOfClass:splitSecondary]) {
+            UIViewController *bg=vc.parentViewController;
+            if(splitBg && [bg isKindOfClass:splitBg] && bg.viewIfLoaded)return bg.viewIfLoaded;
+            return vc.viewIfLoaded.superview ?: vc.viewIfLoaded;
+        }
+    }
+    return nil;
+}
+
 static void HGARestoreSheetDimmer(HGAActionSheetState *state) {
     if([state.dimmer.backgroundColor isEqual:UIColor.clearColor])state.dimmer.backgroundColor=state.dimmerPaint;
     state.dimmer=nil;state.dimmerPaint=nil;
@@ -493,7 +508,7 @@ static void HGARestoreSheetOptics(HGAActionSheetState *state) {
 
 static void HGAApplySheetAppearanceStyle(HGAActionSheetState *state,BOOL clear) {
     UIView *surface=state.surface;
-    UIView *transition=HGASheetTransition(surface);
+    UIView *transition=HGASheetTransition(surface) ?: HGASplitSheetContainer(surface);
 
     BOOL hostDark=NO;
     BOOL hasHostTheme=HGAHostExplicitDarkMode(surface,&hostDark);
@@ -583,8 +598,9 @@ static UIView *HGAActionSheetSurface(UIView *root) {
     UIWindow *window=root.window;
     if(!window || CGRectIsEmpty(root.bounds))return nil;
     CGRect frame=[root convertRect:root.bounds toView:window];
-    CGFloat windowHeight=CGRectGetHeight(window.bounds);
+    CGFloat windowWidth=CGRectGetWidth(window.bounds),windowHeight=CGRectGetHeight(window.bounds);
     if(frame.size.height<windowHeight*0.94)return root;
+    if(HGASplitSheetContainer(root) && frame.size.width>=240 && frame.size.width<windowWidth*0.78)return root;
     // Some share implementations use a full-screen controller for their dim
     // and dismissal region. Only decorate a validated content getter there.
     UIViewController *owner=HGAOwner(root);
@@ -592,7 +608,7 @@ static UIView *HGAActionSheetSurface(UIView *root) {
         UIView *candidate=HGAViewGetter(owner,name.UTF8String,root);
         if(!candidate || candidate==root || [candidate isKindOfClass:UIScrollView.class])continue;
         CGRect rect=[candidate convertRect:candidate.bounds toView:window];
-        if(rect.size.width>=window.bounds.size.width*0.8 && rect.size.height>=120 &&
+        if(rect.size.width>=windowWidth*0.8 && rect.size.height>=120 &&
             rect.size.height<windowHeight*0.94 && CGRectGetMaxY(rect)>=windowHeight-60 &&
             CGRectGetMaxY(rect)<=windowHeight+2)return candidate;
     }
@@ -1507,11 +1523,13 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
     HGAInstallGlass(surface,renderStyle,clear?0:radius,opacity);
     HGAAppearanceMaterial *glass=HGAState(surface,NO).glass;
     glass.panelSurface=YES;
-    UIView *sheetTransition=HGASheetTransition(surface);
-    if((share || comment || episodes) && sheetTransition) {
-        // Clear opaque modal navigation wrappers (e.g. FQVModalNavigationController)
-        // between the bounded sheet and FQVTransitionView so real underlying views show through.
-        for(UIView *anc=surface.superview;anc && anc!=sheetTransition;anc=anc.superview) {
+    UIView *splitContainer=HGASplitSheetContainer(surface);
+    UIView *sheetBoundary=HGASheetTransition(surface) ?: splitContainer;
+    if((share || comment || episodes) && sheetBoundary) {
+        // Clear opaque modal/split navigation wrappers (e.g. FQVModalNavigationController,
+        // FQVSplitSecondaryViewController) between the bounded sheet and the outer container
+        // so real underlying video pixels refract through the glass.
+        for(UIView *anc=surface.superview;anc && anc!=sheetBoundary;anc=anc.superview) {
             UIColor *src=anc.backgroundColor;
             CGFloat r=0,g=0,b=0,a=0;
             if(src && ![src isEqual:UIColor.clearColor] &&
@@ -1566,8 +1584,9 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
     } else if(!surface.layer.mask) {
         if(!state.rounding || fabs(surface.layer.cornerRadius-state.appliedRadius)>=0.01)state.sourceRadius=surface.layer.cornerRadius;
         if(!state.rounding || ![surface.layer.cornerCurve isEqual:kCACornerCurveContinuous])state.sourceCurve=surface.layer.cornerCurve;
-        CACornerMask corners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner;
-        if(share)corners|=kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
+        CACornerMask corners=splitContainer ? (kCALayerMinXMinYCorner|kCALayerMinXMaxYCorner) :
+            (kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner);
+        if(share && !splitContainer)corners|=kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
         if(!state.rounding || surface.layer.maskedCorners!=state.appliedCorners)state.sourceCorners=surface.layer.maskedCorners;
         if(!state.rounding || !surface.clipsToBounds)state.sourceClips=surface.clipsToBounds;
         state.rounding=YES;state.appliedRadius=radius;state.appliedCorners=corners;

@@ -342,6 +342,12 @@ static BOOL HGAPlaybackShouldCoverButton(UIView *root,NSTimeInterval *outGrace) 
     }
     return NO;
 }
+static BOOL HGAPlaybackCanvasHasVisibleCover(UIView *cell) {
+    if(!cell)return NO;
+    UIView *cover=HGAViewGetter(cell,"coverImageView",cell);
+    if(![cover isKindOfClass:UIImageView.class] || cover.hidden || cover.alpha<0.05)return NO;
+    return ((UIImageView *)cover).image!=nil;
+}
 static BOOL HGAPlaybackShouldSuppressLoadingSpinner(UIView *spinner,NSTimeInterval *outGrace) {
     if(outGrace)*outGrace=0;
     if(!HGAppearanceEnabled() || !spinner.window)return NO;
@@ -350,6 +356,9 @@ static BOOL HGAPlaybackShouldSuppressLoadingSpinner(UIView *spinner,NSTimeInterv
     BOOL playing=NO;
     if(HGABoolGetter(cell,@"isPlaying",&playing) && playing)return YES;
     if(HGAPlaybackCanvasIsScrollingOrDisplaced(cell))return YES;
+    // Do not hide the loading indicator over a blank black canvas (e.g. cold segment jump
+    // where episodeInfo is uncached and no coverImageView image is available yet).
+    if(HGReadObjectGetter(cell,"coverImageView") && !HGAPlaybackCanvasHasVisibleCover(cell))return NO;
     CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
     NSTimeInterval remaining=0;
     NSNumber *cellStart=objc_getAssociatedObject(cell,&HGACellPlayStartKey);

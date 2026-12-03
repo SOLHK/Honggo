@@ -323,6 +323,16 @@ static char HGAFixtureHeaderAnimationKey;
 - (CGRect)hga_effectiveSceneBounds { return self.mockSceneBounds; }
 @end
 
+@interface HGAPadInvalidateCountingFlowLayout : UICollectionViewFlowLayout
+@property(nonatomic) NSUInteger invalidationCount;
+@end
+@implementation HGAPadInvalidateCountingFlowLayout
+- (void)invalidateLayout {
+    self.invalidationCount++;
+    [super invalidateLayout];
+}
+@end
+
 @interface HGASplashHeaderPadWindow : UIWindow
 @property(nonatomic) UIEdgeInsets mockSafeInsets;
 @end
@@ -2177,6 +2187,67 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     padWin.windowScene=nil;
     Check(clampedLandscapeLaunch && reconciledLandscapeCells && clampedPortraitRotation,
         @"iPad 7.4.7 landscape launch reconciles transposed 820x1120 collection/cell/HUD/player geometry to 1180x760 and restores on portrait rotation");
+
+    // iPad pushed Single-Series detail (landscape 1180x820 -> portrait 820x1180 where flexible-width
+    // autoresizing already resized FQVCollectionView to 820x820 while flow.itemSize became 820x1180):
+    // must stretch FQVCollectionView + cell to full 820x1180 without 360pt bottom black gap or layout spin.
+    HGAPadSceneWindowFixture *detailWin=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
+    detailWin.mockSceneBounds=CGRectMake(0,0,1180,820);
+    SSRootViewController *detailRoot=[SSRootViewController new];
+    detailWin.rootViewController=detailRoot;
+    detailWin.hidden=NO;
+    [detailRoot loadViewIfNeeded];
+    detailWin.frame=CGRectMake(0,0,1180,820);
+    FQVShortVideoListViewController *detailList=[FQVShortVideoListViewController new];
+    [detailRoot addChildViewController:detailList];
+    detailList.view.frame=CGRectMake(0,0,1180,820);
+    [detailRoot.view addSubview:detailList.view];
+    [detailList didMoveToParentViewController:detailRoot];
+    FQVTouchIgoringView *detailTouchOverlay=[[FQVTouchIgoringView alloc] initWithFrame:CGRectMake(0,0,1180,820)];
+    [detailList.view addSubview:detailTouchOverlay];
+    HGAPadInvalidateCountingFlowLayout *detailFlow=[HGAPadInvalidateCountingFlowLayout new];
+    detailFlow.itemSize=CGSizeMake(1180,820);
+    FQVCollectionView *detailCol=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,1180,820)
+        collectionViewLayout:detailFlow];
+    detailCol.contentSize=CGSizeMake(1180,2460);
+    detailCol.contentOffset=CGPointMake(0,820);
+    [detailList.view addSubview:detailCol];
+    FQVShortVideoCell *detailCell=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,820,1180,820)];
+    [detailCol addSubview:detailCell];
+    FQVShortVideoPlayerCellView *detailCellView=[[FQVShortVideoPlayerCellView alloc] initWithFrame:CGRectMake(0,0,1180,820)];
+    [detailCell.contentView addSubview:detailCellView];
+    FQVPlayer *detailPlayer=[[FQVPlayer alloc] initWithFrame:CGRectMake(0,0,1180,820)];
+    [detailCellView addSubview:detailPlayer];
+    // Simulate rotating iPad from landscape (1180x820) to portrait (820x1180) where flexible-width
+    // autoresizing already shrank col.frame.width & overlay.width to 820, leaving height stuck at 820.
+    detailWin.mockSceneBounds=CGRectMake(0,0,820,1180);
+    detailWin.frame=CGRectMake(0,0,820,1180);
+    detailList.view.frame=CGRectMake(0,0,820,1180);
+    detailTouchOverlay.frame=CGRectMake(0,0,820,820);
+    detailCol.frame=CGRectMake(0,0,820,820);
+    detailFlow.itemSize=CGSizeMake(820,1180);
+    detailCell.frame=CGRectMake(0,1180,820,1180);
+    detailFlow.invalidationCount=0;
+    Layout(detailCol);
+    NSUInteger invalidationsAfterFirstReconcile=detailFlow.invalidationCount;
+    for(NSUInteger pass=0;pass<8;pass++)Layout(detailCol);
+    BOOL reconciledPushedPortrait=CGRectEqualToRect(detailCol.frame,CGRectMake(0,0,820,1180)) &&
+        CGRectEqualToRect(detailTouchOverlay.frame,CGRectMake(0,0,820,1180)) &&
+        CGSizeEqualToSize(detailFlow.itemSize,CGSizeMake(820,1180)) &&
+        fabs(detailCol.contentOffset.y-1180.0)<0.5 &&
+        CGRectEqualToRect(detailCell.frame,CGRectMake(0,1180,820,1180)) &&
+        CGRectEqualToRect(detailCellView.frame,CGRectMake(0,0,820,1180)) &&
+        CGRectEqualToRect(detailPlayer.frame,CGRectMake(0,0,820,1180)) &&
+        detailFlow.invalidationCount==invalidationsAfterFirstReconcile &&
+        detailFlow.invalidationCount<=2;
+    [detailList willMoveToParentViewController:nil];
+    [detailList.view removeFromSuperview];
+    [detailList removeFromParentViewController];
+    detailWin.hidden=YES;
+    detailWin.rootViewController=nil;
+    detailWin.windowScene=nil;
+    Check(reconciledPushedPortrait,
+        @"iPad pushed full-episodes rotation from landscape to portrait stretches half-resized 820x820 collection/cell to 820x1180 without bottom black gap or layout invalidation loops");
 
     // iPad landscape Home feed (1180x735 above Clear Liquid Glass Dock in 1180x820 scene):
     // Fullscreen video extends across the full 1180x820 window (matching Episode Detail zoom=820/663.75)

@@ -69,6 +69,10 @@
 @implementation FQCShortVideoCommentListViewController @end
 @interface FQCShortVideoCommentListViewController_hmd_subfix_ : FQCShortVideoCommentListViewController @end
 @implementation FQCShortVideoCommentListViewController_hmd_subfix_ @end
+@interface FQVSplitViewBackgroundViewController : UIViewController @end
+@implementation FQVSplitViewBackgroundViewController @end
+@interface FQVSplitSecondaryViewController : UINavigationController @end
+@implementation FQVSplitSecondaryViewController @end
 @interface FQCShortVideoCommentListCollectionView : UICollectionView @end
 @implementation FQCShortVideoCommentListCollectionView @end
 @interface FQCShortVideoBottomToolBar : UIView @end
@@ -489,6 +493,69 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
         @"comment child surface layout attaches sheet material and clears opaque modal nav wrapper even when controller layout did not rerun");
     [lateComment.view removeFromSuperview];[lateComment removeFromParentViewController];
     [lateTransition removeFromSuperview];
+
+    // iPad landscape split-view comment panel ([790, 0, 390, 820] inside 1180x820 window,
+    // hosted by FQVSplitViewBackgroundViewController -> FQVSplitSecondaryViewController without FQVTransitionView):
+    UIWindow *splitWin=HGPlaybackFixtureWindow(root,CGSizeMake(1180,820));
+    FQVSplitViewBackgroundViewController *splitBg=[FQVSplitViewBackgroundViewController new];
+    splitBg.view=[[UIView alloc] initWithFrame:splitWin.bounds];
+    splitBg.view.backgroundColor=UIColor.clearColor;
+    [splitWin.rootViewController addChildViewController:splitBg];
+    [splitWin.rootViewController.view addSubview:splitBg.view];
+    [splitBg didMoveToParentViewController:splitWin.rootViewController];
+    FQCShortVideoCommentListViewController *splitComment=[FQCShortVideoCommentListViewController_hmd_subfix_ new];
+    [splitComment loadViewIfNeeded];
+    splitComment.view.frame=CGRectMake(0,0,390,820);
+    splitComment.view.backgroundColor=UIColor.whiteColor;
+    UILabel *splitCommentText=[[UILabel alloc] initWithFrame:CGRectMake(69,42,305,31)];
+    splitCommentText.text=@"这个剧一看就是制作精良";
+    splitCommentText.textColor=[UIColor colorWithWhite:0.10 alpha:1.0];
+    [splitComment.view addSubview:splitCommentText];
+    FQCShortVideoBottomToolBar *splitToolbar=[[FQCShortVideoBottomToolBar alloc] initWithFrame:CGRectMake(0,739,390,81)];
+    splitToolbar.backgroundColor=UIColor.whiteColor;
+    UIControl *splitTapBox=[[UIControl alloc] initWithFrame:CGRectMake(16,10,256,36)];
+    splitTapBox.backgroundColor=UIColor.secondarySystemBackgroundColor;
+    [splitToolbar addSubview:splitTapBox];
+    [splitComment.view addSubview:splitToolbar];
+    FQVSplitSecondaryViewController *splitSecondary=[[FQVSplitSecondaryViewController alloc] initWithRootViewController:splitComment];
+    splitSecondary.navigationBarHidden=YES;
+    [splitBg addChildViewController:splitSecondary];
+    [splitSecondary loadViewIfNeeded];
+    splitSecondary.view.frame=CGRectMake(790,0,390,820);
+    splitSecondary.view.backgroundColor=UIColor.whiteColor;
+    [splitBg.view addSubview:splitSecondary.view];
+    [splitSecondary didMoveToParentViewController:splitBg];
+    Layout(splitSecondary.view);
+    [splitSecondary viewDidLayoutSubviews];
+    [splitComment viewDidLayoutSubviews];
+    Layout(splitToolbar);
+    CGFloat splitR=0,splitG=0,splitB=0,splitA=0;
+    [[splitCommentText.textColor resolvedColorWithTraitCollection:splitComment.view.traitCollection]
+        getRed:&splitR green:&splitG blue:&splitB alpha:&splitA];
+    BOOL splitExpectsDarkClear=HGNativeGlassConfigured() && !UIAccessibilityIsReduceTransparencyEnabled();
+    BOOL splitGlassInstalled=Find(splitComment.view,@"honggo.appearance.material")!=nil &&
+        Find(splitToolbar,@"honggo.appearance.comment.bar")!=nil &&
+        [splitSecondary.view.backgroundColor isEqual:UIColor.clearColor] &&
+        (!splitExpectsDarkClear || (splitComment.view.overrideUserInterfaceStyle==UIUserInterfaceStyleDark &&
+            (0.2126*splitR+0.7152*splitG+0.0722*splitB)>0.75));
+    HGAppearanceSet(@"panels.comment",@NO,nil);
+    CGFloat restoredR=0,restoredG=0,restoredB=0,restoredA=0;
+    [[splitCommentText.textColor resolvedColorWithTraitCollection:splitComment.view.traitCollection]
+        getRed:&restoredR green:&restoredG blue:&restoredB alpha:&restoredA];
+    BOOL splitGlassRestored=Find(splitComment.view,@"honggo.appearance.material")==nil &&
+        [splitSecondary.view.backgroundColor isEqual:UIColor.whiteColor] &&
+        [splitComment.view.backgroundColor isEqual:UIColor.whiteColor] &&
+        (0.2126*restoredR+0.7152*restoredG+0.0722*restoredB)<0.20;
+    HGAppearanceSet(@"panels.comment",@YES,nil);
+    [splitSecondary willMoveToParentViewController:nil];
+    [splitSecondary.view removeFromSuperview];
+    [splitSecondary removeFromParentViewController];
+    [splitBg willMoveToParentViewController:nil];
+    [splitBg.view removeFromSuperview];
+    [splitBg removeFromParentViewController];
+    splitWin.hidden=YES;
+    Check(splitGlassInstalled && splitGlassRestored,
+        @"iPad landscape split-view comment pane installs full-height Liquid Glass, clears FQVSplitSecondaryViewController wrappers, converts dark text to light ink, and restores cleanly");
 }
 static void RunFeedShareRouteChecks(void) {
     SSShortVideoRightInteractionShareViewManager *manager=[SSShortVideoRightInteractionShareViewManager new];
