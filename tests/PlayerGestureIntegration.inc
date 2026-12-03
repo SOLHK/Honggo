@@ -63,6 +63,7 @@ static BOOL HGAGestureChromeCovered(UIView *view) {
 @end
 
 @interface HGAAutoCleanCellFixture : FQVShortVideoPlayerCellView
+@property(nonatomic,strong) UIImageView *coverImageView;
 @property(nonatomic,strong) HGAAutoCleanContextFixture *listVCContext;
 @property(nonatomic,strong) UIView *vPlayerControlView;
 @property(nonatomic) BOOL isPlaying;

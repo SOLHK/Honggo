@@ -85,7 +85,8 @@
     if (![params.seriesId isEqual:currentVideoDataModel.seriesId]) return NO;
     if (params.episodeIndexNumber) return NO;
     if (params.startModel.vid.length) return [params.startModel.vid isEqual:currentVideoDataModel.vid];
-    NSString *epVid=[params.episodeInfo respondsToSelector:@selector(vid)] ? [params.episodeInfo vid] : nil;
+    NSString *epVid=[params.episodeInfo isKindOfClass:HGPreviewRouteFixture.class] ?
+        [(HGPreviewRouteFixture *)params.episodeInfo vid] : nil;
     if (epVid.length) return [epVid isEqual:currentVideoDataModel.vid];
     return YES;
 }
