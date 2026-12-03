@@ -160,6 +160,8 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
         visibility(@"player.hideFeedShareCaption",@"player",@"显示分享按钮下方文字");
         buttonStyle(@"player.actionStyle",@"player",@"播放动作按钮风格",@"glass");
         choice(@"player.collectGlyph",@"player",@"收藏按钮图标",@[@"star",@"sparkles"],@[@"五角星",@"闪光星"]);
+        [a addObject:HGADef(@"chrome.hideStatusBar",@"chrome",@"隐藏系统顶部状态栏",@"bool",@NO,
+            @{@"keywords":@"状态栏 时间 信号 Wi-Fi 无线网络 电量 电池 全屏"})];
         flag(@"player.headerGlass",@"chrome",@"自定义顶部按钮");
         buttonStyle(@"player.headerStyle",@"chrome",@"顶部按钮风格",@"flat");
         choice(@"player.headerSelectionStyle",@"chrome",@"顶部频道选中效果",@[@"plain",@"glass"],@[@"普通选中",@"液态玻璃选中"]);
@@ -517,6 +519,7 @@ NSDictionary *HGAppearancePreset(NSString *name) {
     NSMutableDictionary *d=[NSMutableDictionary dictionary]; for(NSDictionary *def in HGAppearanceCatalog()) d[def[@"key"]]=def[@"default"];
     d[@"video.blockedKeywords"]=HGVideoBlockedKeywords();
     d[@"player.homePreviewRepair"]=HGAppearanceValue(@"player.homePreviewRepair");
+    d[@"chrome.hideStatusBar"]=HGAppearanceValue(@"chrome.hideStatusBar");
     if([name isEqual:@"glass"] || [name isEqual:@"focus"]) {
         d[@"dock.haptics"]=@(HGAppearanceFlag(@"dock.haptics"));
         for(NSString *key in @[@"enabled",@"dock.enabled",@"dock.extra",@"player.rightGlass",@"player.headerGlass",@"player.episodeGlass",@"player.controlsGlass",@"panels.episodes",@"panels.comment",@"panels.commentFloatingBar",@"panels.commentDetachedInput",@"panels.share",@"panels.longpress",@"panels.speed"])d[key]=@YES;

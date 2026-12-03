@@ -2,7 +2,19 @@
 // rectangular host fills in the fixture so a rounded material alone cannot pass.
 @interface FQVShortVideoBaseInsertView : UIView @end
 @implementation FQVShortVideoBaseInsertView @end
-@interface SSShortVideoDistributionContentView : UIView @end
+@interface SSShortVideoBottomDistributionTextView : UIView
+@property(nonatomic,strong) UILabel *textLabel;
+@end
+@implementation SSShortVideoBottomDistributionTextView @end
+@interface SSShortVideoDistributionContentBaseView : UIView
+@property(nonatomic,strong) UIImageView *imageView;
+@property(nonatomic,strong) UIStackView *leftStackView;
+@property(nonatomic,strong) UIStackView *centerStackView;
+@property(nonatomic,strong) UIStackView *rightStackView;
+@property(nonatomic,strong) SSShortVideoBottomDistributionTextView *titleView;
+@end
+@implementation SSShortVideoDistributionContentBaseView @end
+@interface SSShortVideoDistributionContentView : SSShortVideoDistributionContentBaseView @end
 @implementation SSShortVideoDistributionContentView @end
 @interface HGAEpisodeTapFixture : NSObject
 @property(nonatomic) NSUInteger taps;
@@ -11,6 +23,110 @@
 @implementation HGAEpisodeTapFixture
 - (void)open:(id)sender {self.taps++;}
 @end
+
+static CGRect HGATestEpisodeInk(UILabel *label,UIView *capsule) {
+    CGRect text=[label textRectForBounds:label.bounds limitedToNumberOfLines:1];
+    CGFloat width=MIN(text.size.width,[label sizeThatFits:CGSizeMake(CGFLOAT_MAX,text.size.height)].width);
+    if(label.textAlignment==NSTextAlignmentRight)text.origin.x+=text.size.width-width;
+    if(label.textAlignment==NSTextAlignmentCenter)text.origin.x+=(text.size.width-width)/2;
+    text.size.width=width;
+    return [label convertRect:text toView:capsule];
+}
+static BOOL HGATestEpisodeStartsAtLeft(UIView *icon,UILabel *label,UIView *capsule) {
+    CGRect iconRect=[icon convertRect:icon.bounds toView:capsule];
+    CGRect textRect=HGATestEpisodeInk(label,capsule);
+    CGFloat leading=CGRectGetMinX(iconRect),gap=CGRectGetMinX(textRect)-CGRectGetMaxX(iconRect);
+    if(label.text.length==0 || CGRectIsEmpty(textRect))return NO;
+    for(UIView *node=label;node && node!=capsule.superview;node=node.superview) {
+        if(node.hidden || node.alpha<=0.01)return NO;
+        CGRect local=[capsule convertRect:textRect toView:node];
+        if(node.clipsToBounds && !CGRectContainsRect(CGRectInset(node.bounds,-1,-1),local))return NO;
+        if([node.layer.mask isKindOfClass:CAShapeLayer.class]) {
+            CAShapeLayer *mask=(CAShapeLayer *)node.layer.mask;
+            CGRect inMask=CGRectOffset(local,mask.bounds.origin.x-mask.frame.origin.x,mask.bounds.origin.y-mask.frame.origin.y);
+            if(mask.path && !CGRectContainsRect(CGRectInset(CGPathGetBoundingBox(mask.path),-1,-1),inMask))return NO;
+        }
+    }
+    return leading>=12 && leading<=26 && gap>=3 && gap<=10;
+}
+
+static void HGATestReusedPadEpisodeTitle(SSShortVideoBottomDistributionView *entry,SSShortVideoDistributionContentView *content) {
+    UIView *glass=Find(entry,@"honggo.appearance.material");
+    UIStackView *icons=[[UIStackView alloc] initWithFrame:CGRectMake(145,13,18,18)];
+    UIImageView *play=[[UIImageView alloc] initWithFrame:icons.bounds];
+    play.image=[UIImage systemImageNamed:@"play.rectangle.fill"];
+    [icons addSubview:play];content.imageView=play;content.leftStackView=icons;[content addSubview:icons];
+    UIStackView *center=[[UIStackView alloc] initWithFrame:CGRectMake(305,10,178,24)];
+    center.clipsToBounds=YES;content.centerStackView=center;[content addSubview:center];
+    SSShortVideoBottomDistributionTextView *title=[[SSShortVideoBottomDistributionTextView alloc] initWithFrame:center.bounds];
+    title.clipsToBounds=YES;content.titleView=title;[center addSubview:title];
+    content.userInteractionEnabled=YES;
+    Layout(content);Layout(entry);
+    CGRect firstGlyph=[play convertRect:play.bounds toView:glass];
+    Check(glass && !play.hidden && !icons.hidden && title.subviews.count==0 &&
+        fabs(CGRectGetMinX(firstGlyph)-16)<=0.5 && CGRectContainsRect(glass.bounds,firstGlyph),
+        @"the host's mounted leading glyph is visible at 16pt on the first frame before any title label arrives");
+    NSString *watch=@"观看完整漫剧 · 全80集";
+    UILabel *label=[[UILabel alloc] initWithFrame:title.bounds];
+    label.font=[UIFont systemFontOfSize:14];label.text=watch;title.textLabel=label;[title addSubview:label];
+    Layout(content);
+    Check(HGATestEpisodeStartsAtLeft(play,label,glass) && [label.text isEqualToString:watch],
+        @"the iPad watch title arriving after an icon-only layout is fully visible beside the leading icon");
+
+    NSMutableString *longAlbum=[NSMutableString stringWithString:@"合集 · 以平视视角看世界"];
+    for(NSUInteger i=0;i<10;i++)[longAlbum appendString:@"记录平凡生活里的故事"];
+    NSAttributedString *full=[[NSAttributedString alloc] initWithString:longAlbum
+        attributes:@{NSFontAttributeName:label.font,NSForegroundColorAttributeName:UIColor.whiteColor}];
+    CGRect hostCenter=CGRectMake(305,10,CGRectGetWidth(content.bounds)-20,24);
+    center.bounds=(CGRect){CGPointZero,hostCenter.size};
+    center.center=CGPointMake(CGRectGetMidX(hostCenter),CGRectGetMidY(hostCenter));
+    title.frame=center.bounds;label.frame=title.bounds;
+    label.attributedText=full;
+    Layout(content);
+    CGRect left=[play convertRect:play.bounds toView:glass],ink=HGATestEpisodeInk(label,glass);
+    CGFloat leading=CGRectGetMinX(left),trailing=CGRectGetWidth(glass.bounds)-CGRectGetMaxX(ink);
+    NSString *clipped=label.attributedText.string;
+    Check(HGATestEpisodeStartsAtLeft(play,label,glass) && clipped.length>0 && clipped.length<full.length &&
+        [full.string hasPrefix:clipped] && trailing>=leading-1 && trailing-leading<=label.font.pointSize+2,
+        @"the reused album label shows the longest fitting prefix between matching content insets");
+    HGAppearanceSet(@"player.episodeGlass",@NO,nil);Layout(entry);
+    Check([label.attributedText isEqual:full] && CGRectEqualToRect(center.frame,hostCenter) &&
+        CGAffineTransformIsIdentity(label.transform) && CGAffineTransformIsIdentity(icons.transform),
+        @"disabling episode glass returns the latest native album title and stack geometry");
+
+    HGAppearanceSet(@"player.episodeGlass",@YES,nil);Layout(entry);
+    glass=Find(entry,@"honggo.appearance.material");
+    NSString *shortAlbum=@"合集 · 以平视视角";
+    label.text=shortAlbum;Layout(content);
+    Check([label.text isEqualToString:shortAlbum] && HGATestEpisodeStartsAtLeft(play,label,glass),
+        @"a short replacement on the same label does not inherit the preceding album's trim");
+    [label removeFromSuperview];
+    UILabel *replacement=[[UILabel alloc] initWithFrame:CGRectMake(130,0,170,24)];
+    replacement.text=shortAlbum;replacement.font=label.font;
+    [title addSubview:replacement];title.textLabel=replacement;
+    for(NSUInteger pass=0;pass<2;pass++) {
+        // The host can lay out the same model again without updating its string.
+        center.center=CGPointMake(CGRectGetWidth(content.bounds)-40,22);
+        Layout(content);
+        Check(HGATestEpisodeStartsAtLeft(play,replacement,glass),
+            @"a replaced label and a later geometry-only stack change retain the complete leading title");
+    }
+    [icons removeFromSuperview];[center removeFromSuperview];
+    UIStackView *row=[[UIStackView alloc] initWithFrame:CGRectMake(130,10,500,24)];
+    row.clipsToBounds=YES;
+    UIImageView *albumIcon=[[UIImageView alloc] initWithFrame:CGRectMake(0,3,18,18)];
+    albumIcon.image=[UIImage systemImageNamed:@"square.stack.3d.up.fill"];
+    SSShortVideoBottomDistributionTextView *clippedTitle=[[SSShortVideoBottomDistributionTextView alloc]
+        initWithFrame:CGRectMake(165,0,200,24)];
+    clippedTitle.clipsToBounds=YES;
+    UILabel *sharedLabel=[[UILabel alloc] initWithFrame:clippedTitle.bounds];sharedLabel.text=shortAlbum;
+    clippedTitle.textLabel=sharedLabel;[clippedTitle addSubview:sharedLabel];
+    [row addSubview:albumIcon];[row addSubview:clippedTitle];[content addSubview:row];
+    content.imageView=albumIcon;content.leftStackView=nil;content.centerStackView=row;content.titleView=clippedTitle;
+    Layout(content);
+    Check(HGATestEpisodeStartsAtLeft(albumIcon,sharedLabel,glass) && [sharedLabel.text isEqual:shortAlbum],
+        @"a shared stack keeps the complete label inside its independently clipping title wrapper after moving it beside the icon");
+}
 
 static BOOL HGAEpisodeRenderedCornersAreClear(UIView *view) {
     UIGraphicsImageRendererFormat *format=[UIGraphicsImageRendererFormat defaultFormat];
@@ -128,8 +244,9 @@ static void RunEpisodeGlassChecks(UIView *root) {
     Check(fabs(CGRectGetMinX(reusedGlass)-CGRectGetMinX(currentDock))<0.5 &&
         fabs(CGRectGetMaxX(reusedGlass)-CGRectGetMaxX(currentDock))<0.5 &&
         (!innerPlate.layer.backgroundColor || CGColorGetAlpha(innerPlate.layer.backgroundColor)==0) &&
-        leftPad>=10 && rightPad>=10 && fabs(rightPad-leftPad)<=2.5,
-        @"reused collection entry stays Dock-width without double-capsule paint and keeps symmetric left and right text padding");
+        HGATestEpisodeStartsAtLeft(leadIcon,albumTitle,wideGlass) && rightPad>leftPad+10 &&
+        CGRectGetMinX(HGATestEpisodeInk(albumCount,wideGlass))>=CGRectGetMaxX(HGATestEpisodeInk(albumTitle,wideGlass))-0.5,
+        @"a short collection title and episode count start beside the icon and leave the unused space on the right");
     // Simulate host SSShortVideoDistributionContentView relayout colliding leadIcon
     // with the label and slicing the trailing character against the capsule border.
     [albumCount removeFromSuperview];
@@ -149,8 +266,9 @@ static void RunEpisodeGlassChecks(UIView *root) {
         albumTitle.attributedText.length>0 &&
         albumTitle.attributedText.length<overflowingAlbum.length &&
         ![albumTitle.attributedText.string containsString:@"…"] &&
-        symLeft>=10 && symRight>=10 && fabs(symRight-symLeft)<=2.0,
-        @"content relayout separates overlapping lead icon from text, hides overflowing trailing characters cleanly, and equalizes left/right capsule margins");
+        [overflowingAlbum hasPrefix:albumTitle.attributedText.string] &&
+        symLeft>=12 && symLeft<=26 && symRight>=symLeft-1 && symRight-symLeft<=albumTitle.font.pointSize+2,
+        @"a long collection title keeps whole leading characters inside the same left and right padding budget");
     // Reproduce 7.4.5.33 centered multi-episode drama capsule: "观看完整短剧  [▶]  全20集"
     // inside 396pt wideGlass where the play icon sits BETWEEN two labels.
     [leadIcon removeFromSuperview];[albumTitle removeFromSuperview];
@@ -163,14 +281,12 @@ static void RunEpisodeGlassChecks(UIView *root) {
     epTotal.font=[UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
     epTotal.text=@"全20集";
     [wideContent addSubview:watchPrefix];[wideContent addSubview:midPlayIcon];[wideContent addSubview:epTotal];
-    CGRect origPrefix=watchPrefix.frame,origPlay=midPlayIcon.frame,origTotal=epTotal.frame;
     Layout(wideContent);Layout(wideEntry);
-    Check(CGRectEqualToRect(watchPrefix.frame,origPrefix) &&
-        CGRectEqualToRect(midPlayIcon.frame,origPlay) &&
-        CGRectEqualToRect(epTotal.frame,origTotal) &&
-        !CGRectIntersectsRect(watchPrefix.frame,midPlayIcon.frame) &&
-        !CGRectIntersectsRect(midPlayIcon.frame,epTotal.frame),
-        @"centered 观看完整短剧 [▶] 全20集 capsule preserves native non-overlapping order without colliding play icon into 剧");
+    CGRect prefixInk=HGATestEpisodeInk(watchPrefix,wideGlass),totalInk=HGATestEpisodeInk(epTotal,wideGlass);
+    Check(HGATestEpisodeStartsAtLeft(midPlayIcon,watchPrefix,wideGlass) &&
+        [watchPrefix.text isEqualToString:@"观看完整短剧"] && [epTotal.text isEqualToString:@"全20集"] &&
+        CGRectGetMinX(totalInk)>=CGRectGetMaxX(prefixInk)-0.5 && CGRectGetMinX(totalInk)-CGRectGetMaxX(prefixInk)<=10,
+        @"a centered host title with a play icon between two labels becomes one leading icon followed by both complete labels");
     [watchPrefix removeFromSuperview];[midPlayIcon removeFromSuperview];[epTotal removeFromSuperview];
     [innerPlate removeFromSuperview];
     [wideContent addSubview:trailing];
@@ -336,8 +452,9 @@ static void RunEpisodeGlassChecks(UIView *root) {
         CGFloat splitGap=CGRectGetMinX(splitTitleInk)-CGRectGetMaxX(splitPlayRect);
         CGFloat splitLeftPad=CGRectGetMinX(splitPlayRect);
         CGFloat splitRightPad=CGRectGetWidth(splitEntry.bounds)-CGRectGetMaxX(splitTitleInk);
-        Check(splitGap>=0.0 && splitGap<=10.0 && fabs(splitLeftPad-splitRightPad)<=3.0,
-            @"split-gap 观看完整短剧 episode pill compacts the huge icon-to-text gap and centers content symmetrically");
+        Check(splitGap>=3.0 && splitGap<=10.0 && splitLeftPad>=12 && splitLeftPad<=26 &&
+            splitRightPad>splitLeftPad+20 && [splitTitle.text isEqualToString:@"观看完整短剧 · 全96集"],
+            @"a short watch entry keeps the complete title next to the leading play icon after a right-aligned host layout");
         [splitEntry removeFromSuperview];
 
         // Transiently hiding or restoring the Dock (comment/longpress sheet open,
@@ -401,9 +518,9 @@ static void RunEpisodeGlassChecks(UIView *root) {
         Check(!alTextStack.hidden && !alTitle.hidden &&
             [alTitle.text isEqualToString:@"观看完整短剧 · 全96集"] &&
             fabs(CGRectGetWidth(alTextStack.bounds)-154.0)<0.5 &&
-            alTextStack.layer.mask!=nil &&
             alGap>=0.0 && alGap<=10.0 &&
-            CGRectGetMinX(alPlayVisual)>=10.0 && CGRectGetMaxX(alTitleVisual)<=CGRectGetWidth(alEntry.bounds)-10.0,
+            CGRectGetMinX(alPlayVisual)>=12.0 && CGRectGetMinX(alPlayVisual)<=26.0 &&
+            CGRectGetMaxX(alTitleVisual)<=CGRectGetWidth(alEntry.bounds)-10.0,
             @"AutoLayout split-gap episode stack stays stable without frame-fighting, keeps full text visible, and compacts cleanly inside 276pt");
         [alEntry removeFromSuperview];
 
@@ -444,6 +561,8 @@ static void RunEpisodeGlassChecks(UIView *root) {
         [ipadLandEntry addSubview:ipadLandContent];[ipadLandWrapper addSubview:ipadLandEntry];[ipadLandVC.view addSubview:ipadLandWrapper];
         Layout(ipadLandEntry);
         CGFloat ipadLandscapeWidth=CGRectGetWidth(ipadLandEntry.bounds);
+        ipadLandEntry.defaultContentView=ipadLandContent;
+        HGATestReusedPadEpisodeTitle(ipadLandEntry,ipadLandContent);
         [ipadLandWrapper removeFromSuperview];[ipadLandBar removeFromSuperview];
         ipadLandWindow.hidden=YES;ipadLandWindow.rootViewController=nil;ipadLandWindow.windowScene=nil;
         HGAppearanceApply(@{@"dock.enabled":savedDockEnabled ?: @YES,@"player.episodeDockWidth":@NO},nil);

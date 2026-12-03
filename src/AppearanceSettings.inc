@@ -444,6 +444,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     } else if([self.group isEqual:@"dock.hide"]) {
         HGAAddDefs(rows,@[@"dock.hide.home",@"dock.hide.theater",@"dock.hide.store",@"dock.hide.mine"]);
     } else if([self.group isEqual:@"chrome"]) {
+        HGAAddDefs(rows,@[@"chrome.hideStatusBar"]);
         section(@"顶部导航");
         HGAAddDefs(rows,@[@"player.headerGlass",@"player.headerStyle",@"player.headerSelectionStyle",@"player.headerSelectionColor",@"player.hideFollowRecommendUsers"]);
         [rows addObject:HGASubpage(@"@group.chrome.hide",@"顶部按钮与频道显示",@"菜单、频道与搜索")];
@@ -610,6 +611,8 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         toggle.accessibilityLabel=row[@"title"];
         [toggle addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView=toggle;
+        if([key isEqual:@"chrome.hideStatusBar"])
+            cell.detailTextLabel.text=@"在红果内隐藏系统时间、网络信号和电量图标。";
         if([key isEqual:@"player.fullscreen"])
             cell.detailTextLabel.text=@"横屏播放宽画幅视频时铺满。竖屏短剧已默认等比铺满。";
         if([key isEqual:@"player.disableAutoEnterSeries"])
@@ -671,7 +674,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
 }
 - (void)save:(NSString *)key value:(id)value {
     NSError *error=nil;
-    BOOL autoEnableMaster=!HGAppearanceEnabled() && ![key isEqual:@"enabled"] &&
+    BOOL autoEnableMaster=!HGAppearanceEnabled() && ![key isEqual:@"enabled"] && ![key isEqual:@"chrome.hideStatusBar"] &&
         ![key isEqual:@"player.homePreviewRepair"] && ![key isEqual:@"player.hideExitCollectPopup"] &&
         (![self.group hasPrefix:@"setting."] || [key hasPrefix:@"mine.settings.show."]);
     NSString *area=@{@"dock.style":@"dock.enabled",@"player.headerStyle":@"player.headerGlass",
@@ -908,7 +911,7 @@ void HGOpenAppearance(UIViewController *presenter,NSString *group) {
     if(insideSettingsNav && current.navigationController)
         [current.navigationController pushViewController:panel animated:YES];
     else {
-        UINavigationController *navigation=[[UINavigationController alloc] initWithRootViewController:panel];
+        UINavigationController *navigation=[[HGSettingsNavigationController alloc] initWithRootViewController:panel];
         [current presentViewController:navigation animated:YES completion:nil];
     }
 }

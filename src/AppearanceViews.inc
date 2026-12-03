@@ -1270,13 +1270,14 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
            [view.superview isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerCellView")]) {
             HGAPadReconcileShortVideoCellSubtree(view.superview);
         }
-        if([view isKindOfClass:objc_lookUpClass("SSShortVideoDistributionContentBaseView")] ||
+        BOOL episodeTitle=[view isKindOfClass:objc_lookUpClass("SSShortVideoBottomDistributionTextView")];
+        if(episodeTitle || [view isKindOfClass:objc_lookUpClass("SSShortVideoDistributionContentBaseView")] ||
            [view isKindOfClass:objc_lookUpClass("SSShortVideoDistributionContentView")]) {
             for(UIView *parent=view.superview;parent;parent=parent.superview) {
                 if([HGARole(parent) isEqual:@"episodes"] && !HGAHasRoleAncestor(parent,@"episodes")) {
                     BOOL epStyled=HGAppearanceEnabled() && parent.window && HGAppearanceFlag(@"player.episodeGlass") &&
                         (!parent.hidden || (!CGRectIsEmpty(parent.bounds) && !HGAppearanceFlag(@"layout.episodes.hidden")));
-                    if(epStyled) {
+                    if(epStyled && !episodeTitle) {
                         HGASetGeometry(parent,HGAppearanceNumber(@"layout.episodes.x"),
                             HGAppearanceNumber(@"layout.episodes.y"),HGAppearanceNumber(@"layout.episodes.scale"));
                         CGFloat prevW=CGRectGetWidth(parent.bounds);

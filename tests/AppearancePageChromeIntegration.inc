@@ -311,8 +311,11 @@ static char HGAFixtureHeaderAnimationKey;
 }
 @end
 @interface SSRootViewController : UIViewController
+@property(nonatomic,strong) UIViewController *nativeStatusBarChild;
 @end
 @implementation SSRootViewController
+- (UIViewController *)childViewControllerForStatusBarHidden { return self.nativeStatusBarChild; }
+- (BOOL)prefersStatusBarHidden { return YES; }
 @end
 
 @interface HGAPadSceneWindowFixture : UIWindow

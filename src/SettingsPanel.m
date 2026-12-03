@@ -41,6 +41,14 @@ static NSArray<NSDictionary *> *HGDiagnosticActions(void) {
 }
 
 
+// A settings sheet may adapt to full screen and become the status bar owner.
+@implementation HGSettingsNavigationController
+- (BOOL)prefersStatusBarHidden { return HGAppearanceFlag(@"chrome.hideStatusBar") || super.prefersStatusBarHidden; }
+- (UIViewController *)childViewControllerForStatusBarHidden {
+    return HGAppearanceFlag(@"chrome.hideStatusBar") ? nil : super.childViewControllerForStatusBarHidden;
+}
+@end
+
 @interface HGDiagnosticSessionsController : UITableViewController
 @property(nonatomic, copy) NSArray<NSDictionary *> *sessions;
 @property(nonatomic, copy) NSArray<NSDictionary *> *events;
@@ -600,7 +608,7 @@ BOOL HGConfigurationBackupApply(NSDictionary *backup, NSError **error) {
         if (self.navigationController) {
             [self.navigationController pushViewController:all animated:YES];
         } else {
-            UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:all];
+            UINavigationController *nav = [[HGSettingsNavigationController alloc] initWithRootViewController:all];
             [self presentViewController:nav animated:YES completion:nil];
         }
     } else if ([kind isEqual:@"action"]) {
@@ -730,7 +738,7 @@ static NSAttributedString *HGFormattedReleaseNotesBody(NSString *raw) {
     if (presenter.presentedViewController) return;
     HGReleaseNotesController *all = [[HGReleaseNotesController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     all.currentOnly = NO;
-    UINavigationController *level3 = [[UINavigationController alloc] initWithRootViewController:all];
+    UINavigationController *level3 = [[HGSettingsNavigationController alloc] initWithRootViewController:all];
     level3.modalPresentationStyle = UIModalPresentationPageSheet;
     UISheetPresentationController *sheet = level3.sheetPresentationController;
     sheet.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
@@ -780,7 +788,7 @@ static UIBarButtonItem *HGSettingsCapsuleItem(UIButton *button,CGSize size) {
     if(self.presentedViewController && !self.presentedViewController.isBeingDismissed)return;
     HGReleaseNotesController *notes=[[HGReleaseNotesController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     notes.currentOnly=YES;
-    UINavigationController *card=[[UINavigationController alloc] initWithRootViewController:notes];
+    UINavigationController *card=[[HGSettingsNavigationController alloc] initWithRootViewController:notes];
     card.modalPresentationStyle=UIModalPresentationPageSheet;
     UISheetPresentationController *sheet=card.sheetPresentationController;
     sheet.detents=@[UISheetPresentationControllerDetent.mediumDetent,UISheetPresentationControllerDetent.largeDetent];
@@ -1255,7 +1263,7 @@ static UIBarButtonItem *HGSettingsCapsuleItem(UIButton *button,CGSize size) {
 + (void)openFromController:(UIViewController *)presenter {
     if (!presenter || (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed)) return;
     HGSettingsController *settings = [[self alloc] initWithStyle:UITableViewStyleInsetGrouped];
-    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:settings];
+    UINavigationController *navigation = [[HGSettingsNavigationController alloc] initWithRootViewController:settings];
     HGPresentModalWhenReady(presenter, navigation, 20);
 }
 + (void)openFromTabBar:(UILongPressGestureRecognizer *)gesture {
