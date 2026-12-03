@@ -205,6 +205,7 @@ static void RunTransientPauseFlashChecks(UIView *root) {
     FQVShortVideoLoadingView *coldSpinner=[[FQVShortVideoLoadingView alloc] initWithFrame:CGRectMake(164,304,32,32)];
     [hud addSubview:coldSpinner];
     UIImageView *blankCover=[[UIImageView alloc] initWithFrame:cell.bounds];
+    [cell insertSubview:blankCover atIndex:0];
     cell.coverImageView=blankCover;
     cell.isPlaying=NO;
     [cell playWithType:0];
@@ -214,6 +215,7 @@ static void RunTransientPauseFlashChecks(UIView *root) {
     HGAppearanceProcessView(hud);
     BOOL spinnerSuppressedWithCover=([coldSpinner.layer animationForKey:@"honggo.playback.grace.opacity"]!=nil);
     cell.coverImageView=nil;
+    [blankCover removeFromSuperview];
     [coldSpinner removeFromSuperview];
     Check(suppressedTransientFlash && preservesHostZeroAlphaAfterGrace &&
         suppressedOutgoingSwipePause && revealedOnUserPause &&

@@ -522,10 +522,13 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     [splitBg addChildViewController:splitSecondary];
     [splitSecondary loadViewIfNeeded];
     splitSecondary.view.frame=CGRectMake(790,0,390,820);
-    splitSecondary.view.backgroundColor=UIColor.whiteColor;
     [splitBg.view addSubview:splitSecondary.view];
     [splitSecondary didMoveToParentViewController:splitBg];
+    [splitSecondary beginAppearanceTransition:YES animated:NO];
+    [splitSecondary endAppearanceTransition];
+    [splitWin layoutIfNeeded];
     Layout(splitSecondary.view);
+    splitSecondary.view.backgroundColor=UIColor.whiteColor;
     [splitSecondary viewDidLayoutSubviews];
     [splitComment viewDidLayoutSubviews];
     Layout(splitToolbar);
@@ -546,6 +549,13 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
         [splitSecondary.view.backgroundColor isEqual:UIColor.whiteColor] &&
         [splitComment.view.backgroundColor isEqual:UIColor.whiteColor] &&
         (0.2126*restoredR+0.7152*restoredG+0.0722*restoredB)<0.20;
+    if(!(splitGlassInstalled && splitGlassRestored))
+        NSLog(@"SPLIT_DIAG win=%@ frame=%@ mat=%@ bar=%@ secBg=%@ comBg=%@ style=%ld lum=%.3f/%.3f",
+            splitComment.view.window,NSStringFromCGRect([splitComment.view convertRect:splitComment.view.bounds toView:splitWin]),
+            Find(splitComment.view,@"honggo.appearance.material"),Find(splitToolbar,@"honggo.appearance.comment.bar"),
+            splitSecondary.view.backgroundColor,splitComment.view.backgroundColor,
+            (long)splitComment.view.overrideUserInterfaceStyle,
+            0.2126*splitR+0.7152*splitG+0.0722*splitB,0.2126*restoredR+0.7152*restoredG+0.0722*restoredB);
     HGAppearanceSet(@"panels.comment",@YES,nil);
     [splitSecondary willMoveToParentViewController:nil];
     [splitSecondary.view removeFromSuperview];
