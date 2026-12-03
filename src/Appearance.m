@@ -291,17 +291,30 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             }
             HGAStartAutomaticCleanForCell(cell,NO);
         });
+    } else if (selector==sel_registerName("setIsDragingProgress:") && !strcmp(encoding,"v20@0:8B16")) {
+        replacement=imp_implementationWithBlock(^(UIView *hud,BOOL dragging) {
+            ((void(*)(id,SEL,BOOL))original)(hud,selector,dragging);
+            if (!NSThread.isMainThread || !HGACleanPages.count || !hud.window) return;
+            UIView *page=[HGACleanPages objectForKey:hud.window].page;
+            if (!page || ![hud isDescendantOfView:page]) return;
+            UIView *rail=HGALazyControlSubview(hud,"_progressContainer","progressContainer");
+            if (rail) {
+                for (UIView *parent=rail.superview; parent && parent!=hud; parent=parent.superview) {
+                    if ([parent isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerBottomView")] ||
+                        [parent isKindOfClass:objc_lookUpClass("SSShortVideoBottomInsertView")])
+                        HGAApplyCleanView(parent);
+                }
+                HGAApplyCleanView(rail);
+                if (dragging) HGARestoreFeedRailDrawing(rail);
+            }
+        });
     } else if (progressStyle && !strcmp(encoding,"v24@0:8Q16")) {
         replacement=imp_implementationWithBlock(^(UIView *progress,NSUInteger state) {
-            BOOL scrubbing=(state==1);
-            BOOL cleanScrub=scrubbing && NSThread.isMainThread && HGAProgressInManualClean(progress);
-            if(NSThread.isMainThread)HGAProgressScrubStateChanged(progress,scrubbing);
             ((void(*)(id,SEL,NSUInteger))original)(progress,selector,state);
-            if(NSThread.isMainThread)HGAReconcileProgressScrubTargets(progress,scrubbing);
             if(!HGAApplying && NSThread.isMainThread && progress.window && !HGFeedSidebarOwnsLayout(progress.window)) {
                 HGAApplying=YES;
                 @try {
-                    if(cleanScrub) {
+                    if(HGAProgressInCleanScrub(progress)) {
                         HGARestoreFeedRailDrawing(progress);
                     } else {
                         HGAUpdateFeedProgressWidth(progress);
@@ -1143,6 +1156,7 @@ void HGInstallAppearance(void) {
             if([name isEqual:@"FQVShortVideoVPlayerControlView"]) {
                 HGAHook(cls,sel_registerName("setPlayerViewFrame:"),"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",NO);
                 HGAHook(cls,sel_registerName("handleOutterFeedClipBounds:"),"v20@0:8B16",NO);
+                HGAHook(cls,sel_registerName("setIsDragingProgress:"),"v20@0:8B16",NO);
                 for(NSString *phase in @[@"beginFastPlay",@"endFastPlay",@"cancelFastPlay"]) {
                     SEL phaseSelector=NSSelectorFromString(phase);
                     if(class_getInstanceMethod(cls,phaseSelector))HGAHook(cls,phaseSelector,"v16@0:8",NO);

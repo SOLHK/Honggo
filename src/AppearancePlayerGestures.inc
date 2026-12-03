@@ -49,7 +49,6 @@ static BOOL HGACleanTapInstalled;
 static NSHashTable *HGAPlayerNavigations;
 static UIView *HGAPlayerDetailNavigationTitle(UIView *bar);
 static NSString * const HGACleanOpacity = @"honggo.clean.opacity";
-static char HGAProgressScrubbingKey;
 
 static BOOL HGAWindowInManualClean(UIWindow *window) {
     if (!window || !HGACleanPages.count) return NO;
@@ -57,68 +56,16 @@ static BOOL HGAWindowInManualClean(UIWindow *window) {
     return state && !state.automatic && state.page != nil;
 }
 
-static BOOL HGAProgressInManualClean(UIView *view) {
-    if (!view || !HGACleanPages.count || !view.window) return NO;
-    HGACleanPlayback *state = [HGACleanPages objectForKey:view.window];
-    return state && !state.automatic && state.page && [view isDescendantOfView:state.page];
+static BOOL HGAProgressInCleanScrub(UIView *rail) {
+    if (!HGACleanPages.count || !rail.window) return NO;
+    UIView *page=[HGACleanPages objectForKey:rail.window].page;
+    if (!page || ![rail isDescendantOfView:page]) return NO;
+    UIView *hud=HGAAncestorNamed(rail,@"FQVShortVideoVPlayerControlView");
+    BOOL dragging=NO;
+    return HGABoolGetter(hud,@"isDragingProgress",&dragging) && dragging;
 }
 
-static UIView *HGAProgressControlScope(UIView *view) {
-    Class ctrlCls = objc_lookUpClass("FQVShortVideoVPlayerControlView");
-    UIView *cur = view.superview;
-    for (NSUInteger depth = 0; cur && depth < 8; depth++, cur = cur.superview) {
-        if (ctrlCls && [cur isKindOfClass:ctrlCls]) return cur;
-    }
-    return view.superview;
-}
-
-static BOOL HGAProgressIsScrubbing(UIView *view) {
-    if (!view) return NO;
-    if ([objc_getAssociatedObject(view, &HGAProgressScrubbingKey) boolValue]) return YES;
-    if ([view isKindOfClass:objc_lookUpClass("FQVShortVideoProgressFloatView")]) {
-        Class progCls = objc_lookUpClass("FQVShortVideoProgressView");
-        UIView *scope = HGAProgressControlScope(view);
-        if (progCls && scope) {
-            for (UIView *desc in HGADescendants(scope, 64)) {
-                if ([desc isKindOfClass:progCls] &&
-                    [objc_getAssociatedObject(desc, &HGAProgressScrubbingKey) boolValue]) return YES;
-            }
-        }
-    }
-    return NO;
-}
-
-static void HGACleanRestore(HGACleanPlayback *state,UIView *target);
 static void HGAApplyCleanView(UIView *view);
-
-static void HGAReconcileProgressScrubTargets(UIView *progress, BOOL active) {
-    if (!progress || !HGACleanPages.count || !progress.window) return;
-    HGACleanPlayback *state = [HGACleanPages objectForKey:progress.window];
-    if (!state || state.automatic || !state.page || ![progress isDescendantOfView:state.page]) return;
-    Class floatCls = objc_lookUpClass("FQVShortVideoProgressFloatView");
-    NSMutableArray<UIView *> *targets = [NSMutableArray arrayWithObject:progress];
-    UIView *scope = HGAProgressControlScope(progress);
-    if (floatCls && scope) {
-        for (UIView *desc in HGADescendants(scope, 64)) {
-            if ([desc isKindOfClass:floatCls] && ![targets containsObject:desc]) [targets addObject:desc];
-        }
-    }
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    for (UIView *v in targets) {
-        if (active) HGACleanRestore(state, v);
-        else HGAApplyCleanView(v);
-    }
-    [CATransaction commit];
-}
-
-static void HGAProgressScrubStateChanged(UIView *progress, BOOL active) {
-    if (!progress) return;
-    BOOL prev = [objc_getAssociatedObject(progress, &HGAProgressScrubbingKey) boolValue];
-    if (prev == active) return;
-    objc_setAssociatedObject(progress, &HGAProgressScrubbingKey, active ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    HGAReconcileProgressScrubTargets(progress, active);
-}
 
 static void HGACleanCoverWithInteraction(HGACleanPlayback *state,UIView *target,BOOL disableInteraction) {
     if(!state || !target)return;
@@ -199,32 +146,24 @@ static void HGAEndCleanPlayback(UIWindow *window) {
     if(window)[HGACleanPages removeObjectForKey:window];
 }
 static BOOL HGAContainerHasScrubManagedDescendant(UIView *view,Class progCls,Class floatCls) {
-    if(!view)return NO;
-    for(UIView *desc in HGADescendants(view,48)) {
-        if((progCls && [desc isKindOfClass:progCls]) || (floatCls && [desc isKindOfClass:floatCls]))
-            return YES;
-    }
+    if ([view isKindOfClass:progCls] || [view isKindOfClass:floatCls]) return YES;
+    for (UIView *child in view.subviews)
+        if (HGAContainerHasScrubManagedDescendant(child,progCls,floatCls)) return YES;
     return NO;
 }
 static void HGACleanCoverContainerPreservingProgress(HGACleanPlayback *state,UIView *container,Class progCls,Class floatCls) {
     if(!state || !container)return;
-    if(state.automatic || !HGAContainerHasScrubManagedDescendant(container,progCls,floatCls)) {
-        HGACleanCoverChrome(state,container);
-        return;
-    }
-    if((progCls && [container isKindOfClass:progCls]) || (floatCls && [container isKindOfClass:floatCls])) {
+    if([container isKindOfClass:progCls] || [container isKindOfClass:floatCls]) {
         HGAApplyCleanView(container);
         return;
     }
-    for(UIView *sub in container.subviews) {
-        if((progCls && [sub isKindOfClass:progCls]) || (floatCls && [sub isKindOfClass:floatCls])) {
-            HGAApplyCleanView(sub);
-        } else if(HGAContainerHasScrubManagedDescendant(sub,progCls,floatCls)) {
-            HGACleanCoverContainerPreservingProgress(state,sub,progCls,floatCls);
-        } else {
-            HGACleanCoverChrome(state,sub);
-        }
+    if(!HGAContainerHasScrubManagedDescendant(container,progCls,floatCls)) {
+        HGACleanCoverChrome(state,container);
+        return;
     }
+    HGACleanRestore(state,container);
+    for(UIView *sub in container.subviews)
+        HGACleanCoverContainerPreservingProgress(state,sub,progCls,floatCls);
 }
 static NSArray<NSString *> *HGACleanControlClasses(void) {
     static NSArray *names;
@@ -255,10 +194,10 @@ static void HGAApplyCleanView(UIView *view) {
             if([child isKindOfClass:UIView.class] && [child isDescendantOfView:view])HGACleanCoverChrome(state,child);
         }
         for(UIView *child in view.subviews) {
-            if([child isKindOfClass:objc_lookUpClass("FQVShortVideoProgressView")]) {
-                if(!state.automatic && HGAProgressIsScrubbing(child))HGACleanRestore(state,child);
-                else HGACleanCoverInkWithInteraction(state,child,state.automatic);
-            } else if(state.automatic && [child isKindOfClass:UIControl.class])HGACleanCoverInk(state,child);
+            if([child isKindOfClass:objc_lookUpClass("FQVShortVideoProgressView")] ||
+               [child isKindOfClass:objc_lookUpClass("FQVShortVideoProgressFloatView")])
+                HGAApplyCleanView(child);
+            else if(state.automatic && [child isKindOfClass:UIControl.class])HGACleanCoverInk(state,child);
         }
         UIView *info=HGAViewGetter(view,"baseInfoView",view);
         HGACleanCoverInk(state,HGAViewGetter(info,"leftContainer",info));
@@ -279,8 +218,10 @@ static void HGAApplyCleanView(UIView *view) {
             HGACleanCoverChrome(state,view);
         return;
     }
-    if(!state.automatic && ([role isEqual:@"progress"] || [view isKindOfClass:objc_lookUpClass("FQVShortVideoProgressFloatView")]) &&
-       HGAProgressIsScrubbing(view)) {
+    // The native float starts with alpha zero. The HUD animates its preview and
+    // time label through the entire seek, including its end-of-drag fade.
+    if([view isKindOfClass:objc_lookUpClass("FQVShortVideoProgressFloatView")] ||
+       ([role isEqual:@"progress"] && HGAProgressInCleanScrub(view))) {
         HGACleanRestore(state,view);
         return;
     }
@@ -290,7 +231,7 @@ static void HGAApplyCleanView(UIView *view) {
         HGACleanCoverInk(state,view);
     else if([view isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerBottomView")] ||
             [view isKindOfClass:objc_lookUpClass("SSShortVideoBottomInsertView")]) {
-        Class progCls=objc_lookUpClass("FQVShortVideoProgressView");
+        Class progCls=(!state.automatic || HGAProgressInCleanScrub(view)) ? objc_lookUpClass("FQVShortVideoProgressView") : Nil;
         Class floatCls=objc_lookUpClass("FQVShortVideoProgressFloatView");
         HGACleanCoverContainerPreservingProgress(state,view,progCls,floatCls);
     }

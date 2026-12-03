@@ -86,6 +86,66 @@ static BOOL HGAGestureChromeCovered(UIView *view) {
 @interface FQVShortVideoProgressFloatView : UIView @end
 @implementation FQVShortVideoProgressFloatView @end
 
+typedef NS_ENUM(NSUInteger,HGATestSeekMode) { HGATestSeekNormal,HGATestSeekManualClean,HGATestSeekAutomaticClean };
+static void HGATestSeekThumbnail(FQVShortVideoVPlayerControlView *hud,FQVShortVideoProgressView *rail,
+                                 CALayer *nativeMask,HGATestSeekMode mode) {
+    BOOL clean=mode!=HGATestSeekNormal,automatic=mode==HGATestSeekAutomaticClean;
+    FQVShortVideoProgressFloatView *preview=[[FQVShortVideoProgressFloatView alloc] initWithFrame:CGRectMake(20,220,66,96)];
+    UIImageView *thumbnail=[[UIImageView alloc] initWithFrame:preview.bounds];
+    [preview addSubview:thumbnail];preview.alpha=0.83;preview.hidden=YES;
+    hud.progressContainer=rail;hud.progressFloatView=preview;[hud addSubview:preview];
+    Layout(preview);
+    FQVShortVideoVPlayerControlView *neighbor=[FQVShortVideoVPlayerControlView new];
+    FQVShortVideoProgressFloatView *other=[FQVShortVideoProgressFloatView new];
+    FQVShortVideoProgressView *otherRail=[[FQVShortVideoProgressView alloc] initWithFrame:rail.frame];
+    other.hidden=YES;other.alpha=0.25;neighbor.progressFloatView=other;neighbor.progressContainer=otherRail;
+    [neighbor addSubview:other];[neighbor addSubview:otherRail];[hud.superview addSubview:neighbor];
+    Layout(other);Layout(otherRail);
+    CALayer *otherMask=otherRail.layer.mask;
+    [rail updateProgressViewWithActivatedState:1];
+    BOOL atRest=preview.hidden && !preview.layer.mask && ![preview.layer animationForKey:@"honggo.clean.opacity"] &&
+        (rail.userInteractionEnabled==!automatic) && ((rail.layer.mask!=nativeMask)==clean);
+    [hud beginSlideProgressBar];
+    preview.hidden=NO;
+    BOOL visible=hud.isDragingProgress && ![preview.layer animationForKey:@"honggo.clean.opacity"] &&
+        !preview.layer.mask && rail.layer.mask==nativeMask && rail.userInteractionEnabled;
+    UIImage *first=[UIImage systemImageNamed:@"photo"],*second=[UIImage systemImageNamed:@"film"];
+    for(NSNumber *style in @[@2,@0,@1,@2]) {
+        double value=0.25+style.doubleValue*0.1;
+        [hud changeSlideProgressBarWithProgress:value];
+        thumbnail.image=style.integerValue==1 ? first : second;
+        [rail updateProgressViewWithActivatedState:style.unsignedIntegerValue];
+        Layout(rail);Layout(preview);
+        visible=visible && !preview.hidden && !preview.layer.mask && fabs(preview.alpha-0.83)<0.001 &&
+            thumbnail.image && ![preview.layer animationForKey:@"honggo.clean.opacity"] &&
+            rail.layer.mask==nativeMask && hud.lastNativeSeek==value &&
+            other.hidden && fabs(other.alpha-0.25)<0.001 && otherRail.layer.mask==otherMask;
+    }
+    // A preview produced late in the same drag receives its own native layout.
+    [preview removeFromSuperview];
+    FQVShortVideoProgressFloatView *late=[[FQVShortVideoProgressFloatView alloc] initWithFrame:preview.frame];
+    hud.progressFloatView=late;[late addSubview:thumbnail];[hud addSubview:late];Layout(late);
+    visible=visible && thumbnail.image && !late.hidden && !late.layer.mask && ![late.layer animationForKey:@"honggo.clean.opacity"];
+    late.alpha=0.65;
+    [hud endSlideProgressBar];
+    BOOL released=!hud.isDragingProgress && fabs(late.alpha-0.65)<0.001 && (rail.userInteractionEnabled==!automatic) &&
+        !late.hidden && !late.layer.mask && ![late.layer animationForKey:@"honggo.clean.opacity"] &&
+        ((rail.layer.mask!=nativeMask)==clean);
+    late.alpha=0.12;Layout(late);
+    released=released && !late.hidden && fabs(late.alpha-0.12)<0.001 && !late.layer.mask &&
+        ![late.layer animationForKey:@"honggo.clean.opacity"];
+    late.hidden=YES;
+    [rail updateProgressViewWithActivatedState:1];Layout(late);
+    released=released && late.hidden && fabs(late.alpha-0.12)<0.001 && !late.layer.mask &&
+        ![late.layer animationForKey:@"honggo.clean.opacity"];
+    NSArray *expectations=@[@"normal playback preserves the native thumbnail, rail mask and seek callbacks",
+        @"manual clean-screen keeps just the active HUD's thumbnail visible across rail repaints and delayed attachment",
+        @"automatic clean-screen honors a host-accepted drag and restores the hidden rail and disabled interaction after release"];
+    Check(atRest && visible && released,expectations[mode]);
+    hud.progressFloatView=nil;
+    [late removeFromSuperview];[neighbor removeFromSuperview];
+}
+
 static void RunAutomaticCleanChecks(UIView *root) {
     HGAppearanceApply(@{@"enabled":@NO,@"gestures.cleanWhilePlaying":@YES,@"gestures.pinchClean":@YES,
         @"player.highestQuality":@NO},nil);
@@ -123,6 +183,7 @@ static void RunAutomaticCleanChecks(UIView *root) {
         @"host animation resets cannot flash the episode entry during clean playback");
     [tap controlView:hud singleTapPlay:NO model:[NSObject new]];
     Check(HGAGestureChromeCovered(progress),@"a stale tap from another episode cannot expose the active HUD");
+    HGATestSeekThumbnail(hud,progress,nil,HGATestSeekAutomaticClean);
     [tap controlView:hud singleTapPlay:NO model:hud];
     Check(!HGAGestureChromeCovered(dock) && !entry.layer.mask && !progress.layer.mask && play.userInteractionEnabled &&
         !play.accessibilityElementsHidden && tap.taps==2,@"the native tap pause restores controls and accessibility immediately");
@@ -284,17 +345,7 @@ static void RunPlayerGestureChecks(UIView *root) {
     Check(titleColumn.layer.mask && progress.layer.mask && progress.layer.mask!=nativeMask && !info.layer.mask &&
         progress.userInteractionEnabled,
         @"a host fade reset cannot reveal the real progress rail or title column, while the progress bar stays interactive during manual pinch clean-screen");
-    FQVShortVideoProgressFloatView *floatView=[[FQVShortVideoProgressFloatView alloc] initWithFrame:CGRectMake(20,260,220,30)];
-    [player addSubview:floatView];HGAppearanceProcessView(floatView);
-    [progress updateProgressViewWithActivatedState:1];
-    BOOL revealedScrub=(progress.layer.mask==nativeMask && progress.userInteractionEnabled &&
-        !HGAGestureChromeCovered(floatView));
-    [progress updateProgressViewWithActivatedState:2];
-    BOOL rehidScrub=(progress.layer.mask && progress.layer.mask!=nativeMask && progress.userInteractionEnabled &&
-        HGAGestureChromeCovered(floatView));
-    Check(revealedScrub && rehidScrub,
-        @"scrubbing in manual pinch clean-screen reveals progress and time float cleanly and re-hides without breaking interactivity");
-    [floatView removeFromSuperview];
+    HGATestSeekThumbnail(player,progress,nativeMask,HGATestSeekManualClean);
     [player removeFromSuperview];
     HGAGesturePlayerFixture *nextPlayer=[[HGAGesturePlayerFixture alloc] initWithFrame:player.frame];
     nextPlayer.isSeriesType=YES;[list.view addSubview:nextPlayer];HGAppearanceProcessView(nextPlayer);
@@ -340,6 +391,7 @@ static void RunPlayerGestureChecks(UIView *root) {
     Check(!HGAGestureChromeCovered(dock) && !HGAGestureChromeCovered(header),
         @"leaving the list releases shared navigation even when its last episode was clean");
     [list.view addSubview:player];HGAppearanceProcessView(player);
+    HGATestSeekThumbnail(player,progress,nativeMask,HGATestSeekNormal);
     for(UIGestureRecognizer *g in player.gestureRecognizers) {
         if([g.name isEqual:@"Honggo.PlayerCommentDoubleTap"])tap=(id)g;
         if([g.name isEqual:@"Honggo.PlayerCleanPinch"])pinch=(id)g;
