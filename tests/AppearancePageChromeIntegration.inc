@@ -443,15 +443,21 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
     BOOL startedOnPage=CGPointEqualToPoint(feed.contentOffset,CGPointMake(0,pageIndex*oldHeight)) &&
         [feed cellForItemAtIndexPath:current]!=nil;
 
-    window.mockSceneBounds=portrait;
+    FQVShortVideoListVCUIComponent *component=[FQVShortVideoListVCUIComponent new];
+    component.viewController=page;
+    component.nativeVideoSize=portrait.size;
+    rotation.isTransitioning=YES;
+    BOOL preservedNativeRotationTarget=CGSizeEqualToSize(component.videoSize,portrait.size);
+    // UIKit may write the destination window rect before publishing scene geometry.
     window.frame=portrait;
+    BOOL forwardedNativeWindowFrame=CGRectEqualToRect(window.frame,portrait) &&
+        CGSizeEqualToSize(window.bounds.size,portrait.size);
     page.view.frame=portrait;
     feed.frame=CGRectMake(0,0,820,viewportAlreadyResized ? newHeight : oldHeight);
     // Recreate the last landscape layout transaction arriving after the resize.
     layout.pageSize=attributesAlreadyResized ? CGSizeMake(820,newHeight) : CGSizeMake(1180,oldHeight);
     feed.contentOffset=CGPointMake(0,pageIndex*oldHeight);
     CGRect nativeTransitionFrame=feed.frame;
-    rotation.isTransitioning=YES;
     [page viewDidLayoutSubviews];
     BOOL deferredDuringNativeRotation=CGRectEqualToRect(feed.frame,nativeTransitionFrame) &&
         fabs(feed.contentOffset.y-pageIndex*oldHeight)<0.5;
@@ -459,11 +465,15 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
     [page viewDidLayoutSubviews];
     BOOL waitedForCollectionLayout=fabs(feed.contentOffset.y-pageIndex*oldHeight)<0.5;
     CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,false);
+    [window layoutSubviews];
+    BOOL keptNativeWindowWhileSceneCatchesUp=CGRectEqualToRect(window.frame,portrait) &&
+        CGSizeEqualToSize(window.bounds.size,portrait.size);
+    window.mockSceneBounds=portrait;
+    [window layoutSubviews];
+    [page viewDidLayoutSubviews];
     Layout(feed);
     CGRect expectedPage=CGRectMake(0,pageIndex*newHeight,820,newHeight);
     UICollectionViewCell *visible=[feed cellForItemAtIndexPath:current];
-    FQVShortVideoListVCUIComponent *component=[FQVShortVideoListVCUIComponent new];
-    component.viewController=page;
     component.nativeVideoSize=CGSizeMake(1180,oldHeight);
     BOOL correctedNativeStride=CGSizeEqualToSize(component.videoSize,expectedPage.size);
     component.nativeVideoSize=CGSizeMake(820,newHeight-12);
@@ -483,6 +493,8 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
         @"iPad portrait return preserves page %ld after the collection layout and scrolls to the next page with %.0f pt reservation and %@ viewport",
         (long)pageIndex,reservedHeight,attributesAlreadyResized ? @"resized with current attributes" :
             (viewportAlreadyResized ? @"resized" : @"width-first")]);
+    Check(preservedNativeRotationTarget && forwardedNativeWindowFrame && keptNativeWindowWhileSceneCatchesUp,
+        @"iPad portrait rotation preserves the native future stride and window geometry while the scene still reports landscape");
     window.mockSceneBounds=landscape;
     window.frame=landscape;
     page.view.frame=landscape;

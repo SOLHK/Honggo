@@ -826,16 +826,52 @@ static BOOL HGAPadIsMainContentWindow(UIWindow *window) {
     return (ssRoot && [rootVC isKindOfClass:ssRoot]) || (ssTab && [rootVC isKindOfClass:ssTab]);
 }
 
+static char HGAPadWindowRotationComponentsKey, HGAPadWindowAwaitingSceneSizeKey, HGAPadPreRotationWindowSizeKey;
+
+static BOOL HGAPadWindowHasNativeRotation(UIWindow *window) {
+    NSHashTable *components=objc_getAssociatedObject(window,&HGAPadWindowRotationComponentsKey);
+    for(id component in components) {
+        UIViewController *controller=HGReadObjectGetter(component,"viewController");
+        if(controller.viewIfLoaded.window!=window)continue;
+        if(HGAPadNativeListRotation(controller))return YES;
+    }
+    NSValue *awaited=objc_getAssociatedObject(window,&HGAPadWindowAwaitingSceneSizeKey);
+    if(awaited) {
+        CGSize target=awaited.CGSizeValue, scene=HGAPadEffectiveSceneBounds(window).size;
+        CGSize previous=CGSizeMake(target.height,target.width);
+        if(CGSizeEqualToSize(window.bounds.size,target) && CGSizeEqualToSize(scene,previous))return YES;
+        objc_setAssociatedObject(window,&HGAPadWindowAwaitingSceneSizeKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return NO;
+}
+
 static void (*HGAPadOriginalSetTransitioning)(id,SEL,BOOL);
 static void HGAPadSetTransitioning(id component,SEL selector,BOOL transitioning) {
+    if(!NSThread.isMainThread) {
+        HGAPadOriginalSetTransitioning(component,selector,transitioning);
+        return;
+    }
     BOOL wasTransitioning=NO;
-    if(!transitioning && NSThread.isMainThread)
-        HGABoolGetter(component,@"isTransitioning",&wasTransitioning);
-    UIViewController *controller=wasTransitioning ? HGReadObjectGetter(component,"viewController") : nil;
+    if(!transitioning)HGABoolGetter(component,@"isTransitioning",&wasTransitioning);
+    UIViewController *controller=(transitioning || wasTransitioning) ? HGReadObjectGetter(component,"viewController") : nil;
     if(![controller isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")])controller=nil;
     UIView *view=controller.viewIfLoaded;
-    BOOL mountedPad=view.window && MIN(view.bounds.size.width,view.bounds.size.height)>=600;
-    NSObject *settlement=mountedPad ? [NSObject new] : nil;
+    UIWindow *window=view.window;
+    BOOL mountedPad=window && MIN(view.bounds.size.width,view.bounds.size.height)>=600;
+    if(transitioning && mountedPad) {
+        objc_setAssociatedObject(component,&HGAPadNativeSettlementKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(component,&HGAPadPreRotationWindowSizeKey,[NSValue valueWithCGSize:window.bounds.size],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(window,&HGAPadWindowAwaitingSceneSizeKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSHashTable *components=objc_getAssociatedObject(window,&HGAPadWindowRotationComponentsKey);
+        if(!components) {
+            components=[NSHashTable weakObjectsHashTable];
+            objc_setAssociatedObject(window,&HGAPadWindowRotationComponentsKey,components,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        [components addObject:component];
+    }
+    NSObject *settlement=(!transitioning && mountedPad) ? [NSObject new] : nil;
+    NSValue *previousSize=settlement ? objc_getAssociatedObject(component,&HGAPadPreRotationWindowSizeKey) : nil;
     if(settlement)objc_setAssociatedObject(component,&HGAPadNativeSettlementKey,settlement,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     HGAPadOriginalSetTransitioning(component,selector,transitioning);
     if(!settlement)return;
@@ -844,16 +880,35 @@ static void HGAPadSetTransitioning(id component,SEL selector,BOOL transitioning)
     // and player layout. Reconcile after the whole completion has returned.
     __weak UIViewController *weakController=controller;
     __weak id weakComponent=component;
+    __weak UIWindow *weakWindow=window;
     dispatch_async(dispatch_get_main_queue(),^{
         UIViewController *live=weakController;
         id current=weakComponent;
         if(!current || objc_getAssociatedObject(current,&HGAPadNativeSettlementKey)!=settlement)return;
         objc_setAssociatedObject(current,&HGAPadNativeSettlementKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(current,&HGAPadPreRotationWindowSizeKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UIWindow *finishedWindow=weakWindow;
+        NSHashTable *components=objc_getAssociatedObject(finishedWindow,&HGAPadWindowRotationComponentsKey);
+        [components removeObject:current];
         if(!live.viewIfLoaded.window ||
            HGReadObjectGetter(HGReadObjectGetter(live,"listPlayer"),"vcComponent")!=current)return;
         BOOL moving=NO;
-        if(HGABoolGetter(current,@"isTransitioning",&moving) && !moving)
+        if(!HGABoolGetter(current,@"isTransitioning",&moving) || moving)return;
+        UIWindow *liveWindow=live.viewIfLoaded.window;
+        CGRect sceneBounds=HGAPadEffectiveSceneBounds(liveWindow);
+        // If the native window has already turned while the scene still reports
+        // the former size, let UIKit publish the scene before correcting either.
+        CGSize previous=previousSize.CGSizeValue;
+        CGSize rotated=CGSizeMake(previous.height,previous.width);
+        if(finishedWindow==liveWindow && fabs(previous.width-previous.height)>2 &&
+           CGSizeEqualToSize(sceneBounds.size,previous) && CGSizeEqualToSize(liveWindow.bounds.size,rotated)) {
+            objc_setAssociatedObject(liveWindow,&HGAPadWindowAwaitingSceneSizeKey,[NSValue valueWithCGSize:rotated],
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            return;
+        }
+        if(CGRectIsNull(sceneBounds) || CGSizeEqualToSize(liveWindow.bounds.size,sceneBounds.size)) {
             HGAppearanceProcessController(live);
+        }
     });
 }
 
@@ -893,7 +948,7 @@ static void HGAPadInstallWindowSceneReconciler(void) {
                     UIWindow *w = weakWin;
                     if (!w) return;
                     objc_setAssociatedObject(w, &scheduledRefreshKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                    if (!w.hidden) {
+                    if (!w.hidden && !HGAPadWindowHasNativeRotation(w)) {
                         [w.rootViewController.viewIfLoaded setNeedsLayout];
                         [w.rootViewController.viewIfLoaded layoutIfNeeded];
                         HGAppearanceRefresh();
@@ -922,7 +977,7 @@ static void HGAPadInstallWindowSceneReconciler(void) {
         };
 
         IMP frameHook = imp_implementationWithBlock(^(UIWindow *win, CGRect frame) {
-            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win)) {
+            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win) && !HGAPadWindowHasNativeRotation(win)) {
                 CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
                 if (HGAPadRectNeedsSceneReconcile(frame, win.bounds, sceneBounds)) {
                     reconcileWindowNow(win, sceneBounds);
@@ -936,7 +991,7 @@ static void HGAPadInstallWindowSceneReconciler(void) {
         if (!origSetFrame) imp_removeBlock(frameHook);
 
         IMP boundsHook = imp_implementationWithBlock(^(UIWindow *win, CGRect bounds) {
-            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win)) {
+            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win) && !HGAPadWindowHasNativeRotation(win)) {
                 CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
                 if (HGAPadRectNeedsSceneReconcile(win.frame, bounds, sceneBounds)) {
                     reconcileWindowNow(win, sceneBounds);
@@ -951,7 +1006,7 @@ static void HGAPadInstallWindowSceneReconciler(void) {
 
         IMP centerHook = imp_implementationWithBlock(^(UIWindow *win, CGPoint center) {
             if (origSetCenter) ((void (*)(id, SEL, CGPoint))origSetCenter)(win, @selector(setCenter:), center);
-            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win)) {
+            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win) && !HGAPadWindowHasNativeRotation(win)) {
                 CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
                 if (HGAPadRectNeedsSceneReconcile(win.frame, win.bounds, sceneBounds)) {
                     reconcileWindowNow(win, sceneBounds);
@@ -963,7 +1018,7 @@ static void HGAPadInstallWindowSceneReconciler(void) {
         if (!origSetCenter) imp_removeBlock(centerHook);
 
         IMP layoutHook = imp_implementationWithBlock(^(UIWindow *win) {
-            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win)) {
+            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win) && !HGAPadWindowHasNativeRotation(win)) {
                 CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
                 if (HGAPadRectNeedsSceneReconcile(win.frame, win.bounds, sceneBounds)) {
                     reconcileWindowNow(win, sceneBounds);

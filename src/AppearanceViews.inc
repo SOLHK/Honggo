@@ -1068,7 +1068,10 @@ static CGSize HGAPadVideoSize(id component, SEL selector) {
     CGSize native=HGAPadOriginalVideoSize(component,selector);
     if(MIN(native.width,native.height)<500 || !NSThread.isMainThread)return native;
     UIViewController *owner=HGReadObjectGetter(component,"viewController");
-    if(![owner isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")])return native;
+    // The native rotation can request portrait page size before the window
+    // and controller have left their old landscape bounds.
+    if(![owner isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")] ||
+       HGAPadNativeListRotation(owner))return native;
     UIView *root=owner.viewIfLoaded;
     CGSize size=root.bounds.size;
     if(!root.window || !CGSizeEqualToSize(root.window.bounds.size,size) || MIN(size.width,size.height)<600 ||
