@@ -140,6 +140,7 @@ static NSError *HGAAssetError(NSString *message) {
 }
 #include "AppearanceAssets.inc"
 #include "AppearanceSelectionPill.inc"
+static char HGAPadNativeSettlementKey;
 #include "AppearanceViews.inc"
 #include "AppearanceBottomLayout.inc"
 #include "AppearanceDockIcons.inc"
@@ -825,6 +826,37 @@ static BOOL HGAPadIsMainContentWindow(UIWindow *window) {
     return (ssRoot && [rootVC isKindOfClass:ssRoot]) || (ssTab && [rootVC isKindOfClass:ssTab]);
 }
 
+static void (*HGAPadOriginalSetTransitioning)(id,SEL,BOOL);
+static void HGAPadSetTransitioning(id component,SEL selector,BOOL transitioning) {
+    BOOL wasTransitioning=NO;
+    if(!transitioning && NSThread.isMainThread)
+        HGABoolGetter(component,@"isTransitioning",&wasTransitioning);
+    UIViewController *controller=wasTransitioning ? HGReadObjectGetter(component,"viewController") : nil;
+    if(![controller isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")])controller=nil;
+    UIView *view=controller.viewIfLoaded;
+    BOOL mountedPad=view.window && MIN(view.bounds.size.width,view.bounds.size.height)>=600;
+    NSObject *settlement=mountedPad ? [NSObject new] : nil;
+    if(settlement)objc_setAssociatedObject(component,&HGAPadNativeSettlementKey,settlement,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    HGAPadOriginalSetTransitioning(component,selector,transitioning);
+    if(!settlement)return;
+
+    // The native completion clears this flag before resuming offset observation
+    // and player layout. Reconcile after the whole completion has returned.
+    __weak UIViewController *weakController=controller;
+    __weak id weakComponent=component;
+    dispatch_async(dispatch_get_main_queue(),^{
+        UIViewController *live=weakController;
+        id current=weakComponent;
+        if(!current || objc_getAssociatedObject(current,&HGAPadNativeSettlementKey)!=settlement)return;
+        objc_setAssociatedObject(current,&HGAPadNativeSettlementKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if(!live.viewIfLoaded.window ||
+           HGReadObjectGetter(HGReadObjectGetter(live,"listPlayer"),"vcComponent")!=current)return;
+        BOOL moving=NO;
+        if(HGABoolGetter(current,@"isTransitioning",&moving) && !moving)
+            HGAppearanceProcessController(live);
+    });
+}
+
 static BOOL HGAPadRectNeedsSceneReconcile(CGRect candidate, CGRect curBounds, CGRect sceneBounds) {
     if (CGRectIsNull(sceneBounds)) return NO;
     CGFloat sceneW = sceneBounds.size.width, sceneH = sceneBounds.size.height;
@@ -1337,6 +1369,10 @@ void HGInstallAppearance(void) {
         if(uiComponent && !HGAPadOriginalVideoSize)
             HGAPadOriginalVideoSize=(void *)HGInstallVerifiedHook(uiComponent,sel_registerName("videoSize"),
                 "{CGSize=dd}16@0:8",(IMP)HGAPadVideoSize,@"appearance");
+        Class vcComponent=objc_lookUpClass("FQVShortVideoListVCViewControllerComponent");
+        if(vcComponent && !HGAPadOriginalSetTransitioning)
+            HGAPadOriginalSetTransitioning=(void *)HGInstallVerifiedHook(vcComponent,sel_registerName("setIsTransitioning:"),
+                "v20@0:8B16",(IMP)HGAPadSetTransitioning,@"appearance");
         Class playerNavigation=NSClassFromString(@"FQVShortVideoListVCNavBarComponent");
         if(playerNavigation) {
             for(NSString *name in @[@"setupLayout:",@"updateNavgationBarRightViewWithRightItems:"])

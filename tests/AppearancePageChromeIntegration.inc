@@ -356,6 +356,22 @@ static char HGAFixtureHeaderAnimationKey;
 - (CGSize)videoSize { return self.nativeVideoSize; }
 @end
 
+@interface FQVShortVideoListVCViewControllerComponent : NSObject
+@property(nonatomic,weak) UIViewController *viewController;
+@property(nonatomic) BOOL isTransitioning;
+@end
+@implementation FQVShortVideoListVCViewControllerComponent @end
+
+@interface HGAPadRotationPlayerFixture : NSObject
+@property(nonatomic,strong) FQVShortVideoListVCViewControllerComponent *vcComponent;
+@end
+@implementation HGAPadRotationPlayerFixture @end
+
+@interface HGAPadRotationListFixture : FQVShortVideoListViewController
+@property(nonatomic,strong) HGAPadRotationPlayerFixture *listPlayer;
+@end
+@implementation HGAPadRotationListFixture @end
+
 // The 7.4.5.33 list has one item per IGList section. Item sizes come from
 // collection.bounds and the layout can still have its previous page attributes.
 @interface HGAPadPageLayout : UICollectionViewLayout <UICollectionViewDataSource>
@@ -400,7 +416,11 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
     CGFloat oldHeight=820-reservedHeight,newHeight=1180-reservedHeight;
     window.mockSceneBounds=landscape;
     window.frame=landscape;
-    FQVShortVideoListViewController *page=[FQVShortVideoListViewController new];
+    HGAPadRotationListFixture *page=[HGAPadRotationListFixture new];
+    page.listPlayer=[HGAPadRotationPlayerFixture new];
+    FQVShortVideoListVCViewControllerComponent *rotation=[FQVShortVideoListVCViewControllerComponent new];
+    rotation.viewController=page;
+    page.listPlayer.vcComponent=rotation;
     [host addChildViewController:page];
     page.view.frame=landscape;
     [host.view addSubview:page.view];
@@ -415,11 +435,12 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
     [page.view addSubview:feed];
     [feed reloadData];
     [feed layoutIfNeeded];
-    NSIndexPath *current=[NSIndexPath indexPathForItem:0 inSection:4];
+    NSInteger pageIndex=attributesAlreadyResized ? 10 : 4;
+    NSIndexPath *current=[NSIndexPath indexPathForItem:0 inSection:pageIndex];
     [feed scrollToItemAtIndexPath:current atScrollPosition:UICollectionViewScrollPositionTop animated:NO];
     [feed layoutIfNeeded];
     [page viewDidLayoutSubviews];
-    BOOL startedOnPage=CGPointEqualToPoint(feed.contentOffset,CGPointMake(0,4*oldHeight)) &&
+    BOOL startedOnPage=CGPointEqualToPoint(feed.contentOffset,CGPointMake(0,pageIndex*oldHeight)) &&
         [feed cellForItemAtIndexPath:current]!=nil;
 
     window.mockSceneBounds=portrait;
@@ -428,31 +449,52 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
     feed.frame=CGRectMake(0,0,820,viewportAlreadyResized ? newHeight : oldHeight);
     // Recreate the last landscape layout transaction arriving after the resize.
     layout.pageSize=attributesAlreadyResized ? CGSizeMake(820,newHeight) : CGSizeMake(1180,oldHeight);
-    feed.contentOffset=CGPointMake(0,4*oldHeight);
+    feed.contentOffset=CGPointMake(0,pageIndex*oldHeight);
+    CGRect nativeTransitionFrame=feed.frame;
+    rotation.isTransitioning=YES;
     [page viewDidLayoutSubviews];
-    [feed layoutIfNeeded];
-    CGRect pageFour=CGRectMake(0,4*newHeight,820,newHeight);
+    BOOL deferredDuringNativeRotation=CGRectEqualToRect(feed.frame,nativeTransitionFrame) &&
+        fabs(feed.contentOffset.y-pageIndex*oldHeight)<0.5;
+    rotation.isTransitioning=NO;
+    [page viewDidLayoutSubviews];
+    BOOL waitedForCollectionLayout=fabs(feed.contentOffset.y-pageIndex*oldHeight)<0.5;
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,false);
+    Layout(feed);
+    CGRect expectedPage=CGRectMake(0,pageIndex*newHeight,820,newHeight);
     UICollectionViewCell *visible=[feed cellForItemAtIndexPath:current];
     FQVShortVideoListVCUIComponent *component=[FQVShortVideoListVCUIComponent new];
     component.viewController=page;
     component.nativeVideoSize=CGSizeMake(1180,oldHeight);
-    BOOL correctedNativeStride=CGSizeEqualToSize(component.videoSize,pageFour.size);
+    BOOL correctedNativeStride=CGSizeEqualToSize(component.videoSize,expectedPage.size);
     component.nativeVideoSize=CGSizeMake(820,newHeight-12);
     BOOL preservedNativeSize=CGSizeEqualToSize(component.videoSize,component.nativeVideoSize);
-    BOOL anchored=CGSizeEqualToSize(feed.bounds.size,pageFour.size) &&
-        CGRectEqualToRect([layout layoutAttributesForItemAtIndexPath:current].frame,pageFour) &&
-        visible && CGRectEqualToRect(visible.frame,pageFour) && fabs(feed.contentOffset.y-4*newHeight)<0.5;
+    BOOL anchored=CGSizeEqualToSize(feed.bounds.size,expectedPage.size) &&
+        CGRectEqualToRect([layout layoutAttributesForItemAtIndexPath:current].frame,expectedPage) &&
+        visible && CGRectEqualToRect(visible.frame,expectedPage) && fabs(feed.contentOffset.y-pageIndex*newHeight)<0.5;
 
-    NSIndexPath *next=[NSIndexPath indexPathForItem:0 inSection:5];
+    NSInteger nextIndex=pageIndex+1;
+    NSIndexPath *next=[NSIndexPath indexPathForItem:0 inSection:nextIndex];
     [feed scrollToItemAtIndexPath:next atScrollPosition:UICollectionViewScrollPositionTop animated:NO];
     [feed layoutIfNeeded];
     UICollectionViewCell *nextCell=[feed cellForItemAtIndexPath:next];
-    BOOL paged=nextCell && CGRectEqualToRect(nextCell.frame,CGRectMake(0,5*newHeight,820,newHeight)) &&
-        fabs(feed.contentOffset.y-5*newHeight)<0.5;
-    Check(startedOnPage && anchored && paged,[NSString stringWithFormat:
-        @"iPad portrait return preserves page four and lays out page five with %.0f pt reservation and %@ viewport",
-        reservedHeight,attributesAlreadyResized ? @"resized with current attributes" :
+    BOOL paged=nextCell && CGRectEqualToRect(nextCell.frame,CGRectMake(0,nextIndex*newHeight,820,newHeight)) &&
+        fabs(feed.contentOffset.y-nextIndex*newHeight)<0.5;
+    Check(startedOnPage && deferredDuringNativeRotation && waitedForCollectionLayout && anchored && paged,[NSString stringWithFormat:
+        @"iPad portrait return preserves page %ld after the collection layout and scrolls to the next page with %.0f pt reservation and %@ viewport",
+        (long)pageIndex,reservedHeight,attributesAlreadyResized ? @"resized with current attributes" :
             (viewportAlreadyResized ? @"resized" : @"width-first")]);
+    window.mockSceneBounds=landscape;
+    window.frame=landscape;
+    page.view.frame=landscape;
+    feed.frame=CGRectMake(0,0,1180,newHeight);
+    layout.pageSize=CGSizeMake(820,newHeight);
+    feed.contentOffset=CGPointMake(0,nextIndex*newHeight);
+    [page viewDidLayoutSubviews];
+    [feed layoutIfNeeded];
+    [feed layoutIfNeeded];
+    Check(fabs(feed.contentOffset.y-nextIndex*oldHeight)<0.5 &&
+        CGRectEqualToRect([feed cellForItemAtIndexPath:next].frame,CGRectMake(0,nextIndex*oldHeight,1180,oldHeight)),
+        @"a second rotation anchors the current selection on the new page stride");
     Check(correctedNativeStride && preservedNativeSize,
         @"the list component supplies portrait stride to native scroll targeting and preserves a current-orientation size");
     [page willMoveToParentViewController:nil];

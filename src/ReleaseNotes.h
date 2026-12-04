@@ -4,6 +4,7 @@
 // Keep entries in release order, including locally distributed test builds.
 static NSArray<NSArray<NSString *> *> *HGReleaseNotes(void) {
     return @[
+        @[@"1.5.5beta8", @"修正 iPad 完整剧集在横竖屏切换时的分页恢复时机，等待目标集按新尺寸布局后再对齐，减少空白页和黑屏。"],
         @[@"1.5.5beta7", @"恢复进出完整剧集时的画幅衔接、观看完整剧集与合集入口的左对齐、横屏底栏背景稳定性，以及外观里的「隐藏系统顶部状态栏」开关。全屏返回使用红果原生转场和完成回调。"],
         @[@"1.5.5beta6", @"修复 iPad 横屏点进「观看完整剧集」后旋转至竖屏时底部出现大片黑屏并引发主线程 100% CPU 卡死的问题（兼容旋转期间 FQVCollectionView 宽度先于高度弹性缩放的 820×820 中间态并补齐单目标布局失效幂等保护，彻底阻断 layoutSubviews 死循环）；修复竖屏从首页推荐片段点进「观看完整剧集」跳往未缓存远端集数时偶发闪现一段黑屏的问题（阻止宿主将原预览播放器误判复用为跨集占位图并在无封面冷加载期间保留原生加载指示）；适配 iPad 横屏右侧分栏评论区（FQVSplitSecondaryViewController）液态玻璃、透明包裹层与深色高对比文字及悬浮输入框；修复 iPhone 点击「全屏观看」横屏旋转期间系统底部小白条闪隐后再次常驻出现的问题（补齐 SSRootViewController 与 FQVPresentRotateScreen 转场前后的 Home Indicator 自动隐藏托管移交，退出全屏无损恢复）。"],
         @[@"1.5.5beta5", @"修正清屏播放时拖动进度条，缩略图、时间和进度条反复闪现的问题。拖动中使用红果原生预览，松手后收起。"],

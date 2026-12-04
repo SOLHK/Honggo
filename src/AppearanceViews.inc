@@ -974,8 +974,16 @@ static void HGAPadInvokeVoidIfPresent(id target,const char *selectorName) {
         ((void(*)(id,SEL))objc_msgSend)(target,sel);
 }
 
+static BOOL HGAPadNativeListRotation(UIViewController *controller) {
+    if(![controller isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")])return NO;
+    id component=HGReadObjectGetter(HGReadObjectGetter(controller,"listPlayer"),"vcComponent");
+    if(objc_getAssociatedObject(component,&HGAPadNativeSettlementKey))return YES;
+    BOOL transitioning=NO;
+    return HGABoolGetter(component,@"isTransitioning",&transitioning) && transitioning;
+}
+
 static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
-    if(!cellOrCanvas)return NO;
+    if(!cellOrCanvas || HGAPadNativeListRotation(HGAOwner(cellOrCanvas)))return NO;
     Class cellViewCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
     Class playerCls=objc_lookUpClass("FQVPlayer");
     Class baseControlCls=objc_lookUpClass("FQVShortVideoVPlayerControlView");
@@ -1076,7 +1084,9 @@ static CGSize HGAPadVideoSize(id component, SEL selector) {
 
 static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, UICollectionView *mountedFeed) {
     UIView *listRoot=controller.viewIfLoaded;
-    if(!listRoot)return;
+    // The host owns the collection geometry and center model until its native
+    // orientation animation has restored player and offset updates.
+    if(!listRoot || HGAPadNativeListRotation(controller))return;
     UIView *rootParent=listRoot.superview;
     if(rootParent) {
         CGFloat supW=CGRectGetWidth(rootParent.bounds),supH=CGRectGetHeight(rootParent.bounds);
@@ -1131,12 +1141,15 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                 targetH=targetRootH;
             CGSize targetSize=CGSizeMake(targetW,targetH);
             BOOL resize=fabs(oldW-targetW)>2 || fabs(oldH-targetH)>2;
-            static char lastPageSizeKey, invalidatedPageSizeKey;
+            static char lastPageSizeKey, invalidatedPageSizeKey, pendingPageOffsetKey;
             NSValue *lastSize=objc_getAssociatedObject(col,&lastPageSizeKey);
             BOOL newViewport=!lastSize || !CGSizeEqualToSize(lastSize.CGSizeValue,targetSize);
             // A native layout may return its old item size on repeated callbacks.
             // Invalidate at most once per viewport and let UIKit lay it out.
-            if(newViewport)objc_setAssociatedObject(col,&invalidatedPageSizeKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if(newViewport) {
+                objc_setAssociatedObject(col,&invalidatedPageSizeKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                objc_setAssociatedObject(col,&pendingPageOffsetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
             BOOL canInvalidate=objc_getAssociatedObject(col,&invalidatedPageSizeKey)==nil;
             BOOL updateFlow=flow && (resize || canInvalidate) && flow.itemSize.width>=600 && flow.itemSize.height>=500 &&
                 (fabs(flow.itemSize.width-targetW)>2 || fabs(flow.itemSize.height-targetH)>2);
@@ -1176,14 +1189,20 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                     }
                 }
             }
-            CGFloat targetOffset=oldOffset.y;
-            BOOL restorePage=fabs(oldStride-targetH)>2 && !col.tracking && !col.dragging && !col.decelerating;
-            if(restorePage) {
+            BOOL moving=HGFeedScrollInMotion(col);
+            NSNumber *pendingOffset=objc_getAssociatedObject(col,&pendingPageOffsetKey);
+            if(pendingOffset && moving) {
+                objc_setAssociatedObject(col,&pendingPageOffsetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                pendingOffset=nil;
+            }
+            if(!pendingOffset && fabs(oldStride-targetH)>2 && !moving) {
                 id player=HGReadObjectGetter(controller,"listPlayer");
                 id scroll=HGReadObjectGetter(player,"scrollComponent");
                 NSIndexPath *playing=HGReadObjectGetter(scroll,"currentPlayIndexPath");
                 NSInteger index=[playing isKindOfClass:NSIndexPath.class] && playing.length==2 ? playing.section : -1;
-                targetOffset=HGAPadRestingOffset(oldOffset.y,oldStride,targetH,index);
+                pendingOffset=@(HGAPadRestingOffset(oldOffset.y,oldStride,targetH,index));
+                objc_setAssociatedObject(col,&pendingPageOffsetKey,pendingOffset,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                [col setNeedsLayout];
             }
             if(mutated) {
                 if(canInvalidate)objc_setAssociatedObject(col,&invalidatedPageSizeKey,@YES,
@@ -1193,9 +1212,29 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                 if(canInvalidate && !updateFlow)[layout invalidateLayout];
                 [col setNeedsLayout];
             }
-            if(restorePage && fabs(col.contentOffset.y-targetOffset)>0.5) {
-                [col setContentOffset:CGPointMake(oldOffset.x,targetOffset) animated:NO];
-                mutated=YES;
+            if(pendingOffset) {
+                CGFloat targetOffset=pendingOffset.doubleValue;
+                BOOL ready=!col.dataSource;
+                if(mountedFeed && !ready) {
+                    NSInteger section=(NSInteger)llround(targetOffset/targetH);
+                    if(section<col.numberOfSections && [col numberOfItemsInSection:section]) {
+                        NSIndexPath *path=[NSIndexPath indexPathForItem:0 inSection:section];
+                        CGRect frame=[layout layoutAttributesForItemAtIndexPath:path].frame;
+                        CGFloat maxOffset=col.contentSize.height-targetH+col.adjustedContentInset.bottom;
+                        ready=fabs(frame.size.width-targetW)<=2 && fabs(frame.size.height-targetH)<=2 &&
+                            fabs(CGRectGetMinY(frame)-targetOffset)<=2 && targetOffset<=MAX(0,maxOffset)+0.5;
+                        if(ready)targetOffset=CGRectGetMinY(frame);
+                    }
+                }
+                // UIKit may still be using the old content extent after invalidation.
+                // Commit the anchor from the collection's layout callback on the new geometry.
+                if(ready) {
+                    objc_setAssociatedObject(col,&pendingPageOffsetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    if(fabs(col.contentOffset.y-targetOffset)>0.5) {
+                        [col setContentOffset:CGPointMake(col.contentOffset.x,targetOffset) animated:NO];
+                        mutated=YES;
+                    }
+                }
             }
             for(UIView *sub in col.subviews) {
                 if(![sub isKindOfClass:UICollectionViewCell.class])continue;
