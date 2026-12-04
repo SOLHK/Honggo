@@ -4,6 +4,7 @@
 // Keep entries in release order, including locally distributed test builds.
 static NSArray<NSArray<NSString *> *> *HGReleaseNotes(void) {
     return @[
+        @[@"1.5.6beta2", @"适配 iPad 红果 7.4.7 的横屏视频画布与 54 点高底栏。底栏宽度和粉雾选中色随设置生效，观看全集与合集入口跟随可见 Dock 的位置和宽度。"],
         @[@"1.5.6beta1", @"「页面与导航」新增「去除消息红点提示」开关。补充过滤首页推荐中带「跳转微信」的整页广告。修正 iPad 横屏滑动竖版视频时底栏后方突然闪暗的问题。点赞交由红果原生请求和回调处理，「诊断日志」支持在同一安装包内单次启动暂停 Honggo。"],
         @[@"1.5.5beta9", @"iPad 完整剧集横屏转竖屏时，窗口跟随红果原生转场更新，待场景尺寸和分页就绪再校正，减少黑屏和画面停顿。"],
         @[@"1.5.5beta8", @"修正 iPad 完整剧集在横竖屏切换时的分页恢复时机，等待目标集按新尺寸布局后再对齐，减少空白页和黑屏。"],

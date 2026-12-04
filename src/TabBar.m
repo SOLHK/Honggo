@@ -1220,10 +1220,10 @@ static HGTabState *HGState(UIView *bar) {
     }
     return state;
 }
-CGRect HGTabBarGlassRectInWindow(UIWindow *window) {
+CGRect HGTabBarMountedGlassRectInWindow(UIWindow *window) {
     if (!window || !HGTabBarGlassActive()) return CGRectNull;
     for (UIView *bar in HGMountedTabBars.allObjects) {
-        if (bar.window != window) continue;
+        if (bar.window != window || bar.hidden || bar.alpha < 0.01) continue;
         HGTabState *state = objc_getAssociatedObject(bar, &HGStateKey);
         HGGlassBackdrop *glass = state.glass;
         if (glass && glass.window == window && !glass.hidden && !CGRectIsEmpty(glass.bounds) &&
@@ -1231,6 +1231,12 @@ CGRect HGTabBarGlassRectInWindow(UIWindow *window) {
             return [glass convertRect:glass.bounds toView:window];
         }
     }
+    return CGRectNull;
+}
+CGRect HGTabBarGlassRectInWindow(UIWindow *window) {
+    if (!window || !HGTabBarGlassActive()) return CGRectNull;
+    CGRect live = HGTabBarMountedGlassRectInWindow(window);
+    if (!CGRectIsNull(live)) return live;
     HGTabBarGlassRectEntry *cached = [HGTabBarLastGlassRects objectForKey:window];
     if (cached && !CGRectIsEmpty(cached.rect) &&
         fabs(cached.windowSize.width - window.bounds.size.width) < 0.5 &&

@@ -557,9 +557,10 @@ static void HGRunDockSurfaceChecks(SSTabBarController *host) {
 }
 
 @interface HGADockBottomInsetFixture : SSTabBar
+@property(nonatomic) CGFloat testBottomInset;
 @end
 @implementation HGADockBottomInsetFixture
-- (UIEdgeInsets)safeAreaInsets { return UIEdgeInsetsMake(0,0,34,0); }
+- (UIEdgeInsets)safeAreaInsets { return UIEdgeInsetsMake(0,0,self.testBottomInset ?: 34,0); }
 @end
 
 static void HGRunExpandedDockGeometryChecks(SSTabBarController *host) {
@@ -2115,8 +2116,10 @@ static void HGRunDockSelectionColorChecks(SSTabBarController *host) {
     SSTabBarController *padHost = [SSTabBarController new];
     [host addChildViewController:padHost];
     padHost.view.frame = CGRectMake(0, 0, 820, 1180);
-    SSTabBar *padBar = padHost.customTabBar;
-    padBar.frame = CGRectMake(0, 1126, 820, 54);
+    [padHost.customTabBar removeFromSuperview];
+    HGADockBottomInsetFixture *padBar = [[HGADockBottomInsetFixture alloc] initWithFrame:CGRectMake(0,1126,820,54)];
+    padBar.testBottomInset=20;
+    padHost.customTabBar=padBar;[padHost.view addSubview:padBar];
     padBar.contentView.frame = CGRectMake(150, 0.5, 520, 53.5);
     for (UIView *sub in padBar.contentView.subviews.copy) [sub removeFromSuperview];
     NSArray<NSString *> *padTitles = @[@"首页", @"剧场", @"我的"];
@@ -2148,6 +2151,19 @@ static void HGRunDockSelectionColorChecks(SSTabBarController *host) {
     Check(padDock != nil && padMine && !padMine.hidden && padMine.selected &&
         (!padStore || padStore.hidden) && padSel && !padSel.hidden && padSelPill != nil,
         @"3-tab iPad SSTabBar without 商城 mounts custom Dock + softRoseMist with dock.hide.store=NO and maps host index 2 to 我的");
+    padHost.view.frame=CGRectMake(0,0,1180,820);
+    padBar.frame=CGRectMake(0,766,1180,54);padBar.contentView.frame=CGRectMake(150,0.5,880,53.5);
+    HGAppearanceApply(@{@"dock.extra":@NO,@"dock.width":@0.55,@"player.episodeDockWidth":@YES},nil);
+    HGAppearanceLayoutDock(padBar,padHost);
+    UIView *padCapsule=Find(padDock,@"honggo.appearance.dock.capsule");
+    CGRect narrow=[padCapsule convertRect:padCapsule.bounds toView:padBar];
+    HGAppearanceSet(@"dock.width",@(HGADockDefaultWidth),nil);
+    HGAppearanceLayoutDock(padBar,padHost);
+    CGRect standard=[padCapsule convertRect:padCapsule.bounds toView:padBar];
+    Check(fabs(narrow.size.width-649)<1 && fabs(standard.size.width-1062)<1 &&
+        fabs(CGRectGetMidX(narrow)-590)<1 && fabs(CGRectGetMidX(standard)-590)<1 &&
+        narrow.size.height>=44 && standard.size.height>=44 && !padSel.hidden && Find(padSel,@"honggo.appearance.dock.selection-pill"),
+        @"the 54pt iPad landscape bar keeps its rose selection and gives 1% and 50% distinct centered widths");
     HGAppearanceRestoreDock(padBar);
     [padHost willMoveToParentViewController:nil];
     [padHost.view removeFromSuperview];

@@ -319,9 +319,10 @@ static void HGADockInstallBarColorHook(void) {
 static BOOL HGADockInstallHostHitRoute(void);
 static const CGFloat HGADockAccessoryGap=12;
 static CGFloat HGADockControlHeight(UIView *bar) {
-    // Keep the larger dock inside the native hit-test bounds and leave a gap
-    // above the home indicator even when the original safe-area inset is tall.
-    return bar.bounds.size.height-MIN(bar.safeAreaInsets.bottom,14);
+    // The iPad text bar can be only 54pt high including the home-indicator
+    // inset. Reserve space below the row only after its 44pt touch area fits.
+    CGFloat height=CGRectGetHeight(bar.bounds);
+    return height-MIN(MAX(0,height-44),MIN(bar.safeAreaInsets.bottom,14));
 }
 static CGRect HGADockRectInView(UIView *coordinateView) {
     if(!HGAppearanceDockEnabled() || !coordinateView.window)return CGRectNull;
@@ -408,6 +409,10 @@ static CGRect HGAExpandedCapsuleInWindow(UIWindow *window) {
                 return [dock convertRect:dock.feedCapsuleAtRest toView:window];
             return [dock.capsule convertRect:dock.capsule.bounds toView:window];
         }
+    }
+    if(!matchedDock) {
+        CGRect live=HGTabBarMountedGlassRectInWindow(window);
+        if(!CGRectIsNull(live))return live;
     }
     HGADockCapsuleCacheEntry *entry=[HGALastDockCapsules objectForKey:window];
     NSUInteger visibleCount=matchedDock ? [matchedDock visibleCapsuleTabs].count : HGADockCapsuleTabs().count;
@@ -1619,7 +1624,10 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     CGFloat tolerance=MAX(1.5,2.0/MAX(1,self.traitCollection.displayScale));
     if(renderedWidth<count*44 || difference<-tolerance)return NO;
     if(difference>tolerance) {
-        if(fabs(HGAppearanceNumber(@"dock.width")-HGADockDefaultWidth)>0.00001)return NO;
+        // The compact-height iPad bar also needs the requested width at the
+        // slider midpoint. UIKit can cap its three-item platter at phone width.
+        if((MIN(hostSize.width,self.window.bounds.size.height)>=600 && hostSize.height<=54.5) ||
+            fabs(HGAppearanceNumber(@"dock.width")-HGADockDefaultWidth)>0.00001)return NO;
         destination.origin.x+=difference*0.5;
         destination.size.width=renderedWidth;
     }

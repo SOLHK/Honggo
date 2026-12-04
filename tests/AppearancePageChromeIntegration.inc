@@ -2354,8 +2354,26 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         CGRectEqualToRect(padPlayerWrap.frame,CGRectMake(0,0,1180,760)) &&
         CGRectEqualToRect(padControl.frame,CGRectMake(0,0,1180,760)) &&
         CGRectEqualToRect(padPlayer.frame,CGRectMake(0,0,1180,760));
+    CGRect stalePicture=CGRectMake(0,0,820,760), wholePage=CGRectMake(0,0,1180,760);
+    padCellView.nativeMediaRect=stalePicture;
+    padPlayer.playerViewFrame=stalePicture;padPlayer.containerViewFrame=stalePicture;
+    [padCellView refreshUIWithPlayViewFrame:stalePicture];
+    Check(CGRectEqualToRect(padCellView.getPlayerViewFrame,wholePage) &&
+        CGRectEqualToRect(padPlayer.playerViewFrame,wholePage) && CGRectEqualToRect(padPlayer.containerViewFrame,wholePage) &&
+        CGRectEqualToRect(padCellView.refreshedMediaRect,wholePage),
+        @"on a settled 7.4.7 landscape page the cover, renderer and refresh all use the full 1180pt canvas");
+    CGRect centeredColumn=CGRectMake(376.25,0,427.5,760);
+    padPlayer.playerViewFrame=centeredColumn;
+    Check(CGRectEqualToRect(padPlayer.playerViewFrame,centeredColumn),
+        @"a native height-fitted vertical video already centered on the iPad keeps its aspect and position");
+    padPlayer.playerViewFrame=CGRectMake(0,(760-461.25)/2,820,461.25);
+    CGRect wide=padPlayer.playerViewFrame;
+    Check(fabs(wide.size.width-1180)<0.01 && fabs(wide.size.height-663.75)<0.01 &&
+        fabs(CGRectGetMidY(wide)-380)<0.01,@"a stale width-fit landscape video stays 16:9 on the new viewport");
     padWin.mockSceneBounds=CGRectMake(0,0,820,1180);
     padWin.frame=CGRectMake(-360,0,1180,820);
+    padPlayer.playerViewFrame=stalePicture;
+    Check(CGRectEqualToRect(padPlayer.playerViewFrame,stalePicture),@"the portrait renderer reads its native geometry again");
     padList.view.frame=CGRectMake(0,0,820,1180);
     [padList viewDidLayoutSubviews];
     BOOL clampedPortraitRotation=CGRectEqualToRect(padWin.frame,CGRectMake(0,0,820,1180)) &&

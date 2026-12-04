@@ -982,6 +982,38 @@ static BOOL HGAPadNativeListRotation(UIViewController *controller) {
     return HGABoolGetter(component,@"isTransitioning",&transitioning) && transitioning;
 }
 
+// 7.4.7 can reuse a left-anchored portrait-width video rect after the feed
+// has turned. Compare with the settled page; centered video and intentional
+// letterboxing already sized for that page keep their native geometry.
+static CGRect HGAPadLandscapeVideoRect(CGRect native,CGSize page,CGSize window) {
+    if(window.height<600 || window.width<=window.height || fabs(page.width-window.width)>1 ||
+       window.height-page.height < -1 || window.height-page.height>120 ||
+       fabs(native.origin.x)>1 || fabs(native.size.width-window.height)>1 ||
+       native.size.width>=page.width-1 || native.size.height<=0) return native;
+    if(fabs(native.origin.y)<=1 && fabs(native.size.height-page.height)<=1)
+        return (CGRect){CGPointZero,page};
+    if(native.size.height>=page.height || fabs(CGRectGetMidY(native)-page.height*0.5)>1) return native;
+    CGFloat scale=MIN(page.width/native.size.width,page.height/native.size.height);
+    CGSize fitted=CGSizeMake(native.size.width*scale,native.size.height*scale);
+    return CGRectMake((page.width-fitted.width)*0.5,(page.height-fitted.height)*0.5,fitted.width,fitted.height);
+}
+
+static CGRect HGAPadFeedPlayerRect(UIView *view,CGRect native) {
+    if(native.size.width<600 || fabs(native.origin.x)>1 || !NSThread.isMainThread) return native;
+    CGSize window=view.window.bounds.size;
+    if(window.width<=window.height || fabs(native.size.width-window.height)>1) return native;
+    UIView *canvas=HGAPlayerCanvas(view);
+    if(!canvas)return native;
+    CGRect corrected=HGAPadLandscapeVideoRect(native,canvas.bounds.size,window);
+    if(CGRectEqualToRect(corrected,native))return native;
+    if((view!=canvas && fabs(CGRectGetWidth(view.bounds)-canvas.bounds.size.width)>1) ||
+       !CGAffineTransformIsIdentity(view.transform) || !CGAffineTransformIsIdentity(canvas.transform))return native;
+    UIViewController *owner=HGAOwner(canvas);
+    if(![owner isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")] ||
+       HGAPadNativeListRotation(owner) || HGAppearancePlayerIsTransferring(view)) return native;
+    return corrected;
+}
+
 static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
     if(!cellOrCanvas || HGAPadNativeListRotation(HGAOwner(cellOrCanvas)))return NO;
     Class cellViewCls=objc_lookUpClass("FQVShortVideoPlayerCellView");

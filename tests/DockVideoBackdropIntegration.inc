@@ -47,6 +47,7 @@
 }
 @end
 @interface FQVPlayer : UIView
+@property(nonatomic) CGRect playerViewFrame, containerViewFrame;
 @property(nonatomic,strong) UIImageView *coverImageView;
 @property(nonatomic,strong) id model;
 @property(nonatomic) NSUInteger nativeLayoutPasses;

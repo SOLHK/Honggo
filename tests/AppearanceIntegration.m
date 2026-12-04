@@ -105,8 +105,15 @@
 @end
 @interface SSShortVideoOutterSeriesInfoView : UIView @end
 @implementation SSShortVideoOutterSeriesInfoView @end
-@interface FQVShortVideoPlayerCellView : UIView @end
-@implementation FQVShortVideoPlayerCellView @end
+@interface FQVShortVideoPlayerCellView : UIView
+@property(nonatomic) CGRect nativeMediaRect, refreshedMediaRect;
+- (CGRect)getPlayerViewFrame;
+- (void)refreshUIWithPlayViewFrame:(CGRect)frame;
+@end
+@implementation FQVShortVideoPlayerCellView
+- (CGRect)getPlayerViewFrame { return self.nativeMediaRect; }
+- (void)refreshUIWithPlayViewFrame:(CGRect)frame { self.refreshedMediaRect=frame; }
+@end
 @interface TTMetalView : UIView @end
 @implementation TTMetalView @end
 @interface HGPlaybackRenderLayer : CALayer

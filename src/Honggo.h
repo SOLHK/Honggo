@@ -16,6 +16,7 @@ void HGInstallPlaybackDiagnostics(void);
 BOOL HGInstallTabBar(void);
 BOOL HGTabBarKeepsFallbackFill(UIView *bar, UIColor *color);
 CGRect HGTabBarGlassRectInWindow(UIWindow *window);
+CGRect HGTabBarMountedGlassRectInWindow(UIWindow *window);
 BOOL HGFeedSidebarOwnsLayout(UIWindow *window);
 BOOL HGInstallSettings(void);
 void HGAttachSettings(UIView *tabBar);

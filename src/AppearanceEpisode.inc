@@ -1065,23 +1065,18 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
 
     // Move an arranged group using its displayed ink. Keep native constraints
     // and native tap targets; this is also valid when the title is right-aligned.
-    NSMutableArray<NSValue *> *inkRects=[NSMutableArray arrayWithCapacity:visibleStates.count];
-    for(HGAEpisodeForegroundState *state in visibleStates) {
-        UIView *v=state.view;
-        [inkRects addObject:[NSValue valueWithCGRect:HGAEpisodeItemInkRect(v,v.frame,entry,glassFrame)]];
-    }
-    NSMapTable<UIView *,NSNumber *> *containerShifts=[NSMapTable strongToStrongObjectsMapTable];
     NSMutableSet<UIView *> *placedAncestors=[NSMutableSet set];
     Class titleClass=objc_lookUpClass("SSShortVideoBottomDistributionTextView");
     CGFloat destX=padLeft;
     for(NSUInteger i=0;i<visibleStates.count;i++) {
         HGAEpisodeForegroundState *state=visibleStates[i];
         UIView *v=state.view;
-        CGRect ink=inkRects[i].CGRectValue;
+        // The host can swap the title and glyph between its regular and
+        // adaptive stacks. Measure each run after placing the previous one.
+        CGRect ink=HGAEpisodeItemInkRect(v,v.frame,entry,glassFrame);
         CGFloat delta=destX-CGRectGetMinX(ink);
         UIView *target=v;
         for(UIView *node=v;node && node!=entry;node=node.superview) {
-            delta-=[[containerShifts objectForKey:node] doubleValue];
             if(([node isKindOfClass:UIStackView.class] || [node isKindOfClass:titleClass]) &&
                ![placedAncestors containsObject:node])target=node;
         }
@@ -1090,6 +1085,8 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         // ancestors still enclose the label.
         for(UIView *node=v;node && node!=entry;node=node.superview)[placedAncestors addObject:node];
         if(fabs(delta)>0.25) {
+            CGFloat localDelta=[target.superview convertPoint:CGPointMake(delta,0) fromView:entry].x-
+                [target.superview convertPoint:CGPointZero fromView:entry].x;
             HGAEpisodeForegroundState *shift=[byView objectForKey:target] ?: [HGAEpisodeForegroundState new];
             shift.view=target;
             BOOL arranged=[target.superview isKindOfClass:UIStackView.class] &&
@@ -1098,19 +1095,19 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
                 // A native frame write on reuse remains observable in the same
                 // coordinates. Constraint-managed groups use a visual translation.
                 if(!shift.ownsFrame || !CGRectEqualToRect(target.frame,shift.appliedFrame))shift.sourceFrame=target.frame;
-                CGRect f=target.frame;f.origin.x+=delta;target.frame=f;
+                CGRect f=target.frame;f.origin.x+=localDelta;target.frame=f;
                 shift.ownsFrame=YES;shift.appliedFrame=target.frame;
             } else {
-                HGASetGeometry(target,delta,0,1);
-                shift.ownsShift=YES;shift.appliedShiftX=delta;
+                HGASetGeometry(target,localDelta,0,1);
+                shift.ownsShift=YES;shift.appliedShiftX=localDelta;
             }
-            [containerShifts setObject:@(delta) forKey:target];
+            ink=HGAEpisodeItemInkRect(v,v.frame,entry,glassFrame);
             [byView setObject:shift forKey:target];
             if(![active containsObject:shift])[active addObject:shift];
         }
         BOOL besideIcon=[v isKindOfClass:UIImageView.class] ||
             (i+1<visibleStates.count && [visibleStates[i+1].view isKindOfClass:UIImageView.class]);
-        destX+=CGRectGetWidth(ink)+(besideIcon ? 6.0 : 2.0);
+        destX=MAX(destX,CGRectGetMaxX(ink))+(besideIcon ? 6.0 : 2.0);
     }
     CGRect allowedInEntry=CGRectMake(glassFrame.origin.x+padLeft,-16.0,
         rightLimit-padLeft,CGRectGetHeight(entry.bounds)+32.0);

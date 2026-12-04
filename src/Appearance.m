@@ -262,6 +262,13 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             NSUInteger native=((NSUInteger(*)(id,SEL,id,id))original)(item,selector,supported,model);
             return HGAInitialFeedResolution(item,supported,model,native);
         });
+    } else if (((mediaPlayer && (selector==sel_registerName("playerViewFrame") || selector==sel_registerName("containerViewFrame"))) ||
+                (playerCanvas && selector==sel_registerName("getPlayerViewFrame"))) &&
+               !strcmp(encoding,"{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8")) {
+        replacement=imp_implementationWithBlock(^CGRect(UIView *view) {
+            CGRect native=((CGRect(*)(id,SEL))original)(view,selector);
+            return HGAPadFeedPlayerRect(view,native);
+        });
     } else if (!strcmp(encoding,"{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16") &&
                (selector==sel_registerName("convertSeriesNameFrameToView:") ||
                 selector==sel_registerName("convertTitleClickableFrameToView:"))) {
@@ -382,6 +389,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 (playerCanvas && selector==sel_registerName("refreshUIWithPlayViewFrame:"))) &&
                !strcmp(encoding,"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")) {
         replacement=imp_implementationWithBlock(^(UIView *hud,CGRect frame) {
+            if(playerCanvas)frame=HGAPadFeedPlayerRect(hud,frame);
             ((void(*)(id,SEL,CGRect))original)(hud,selector,frame);
             if(hud.window && !HGAApplying)HGRefreshVideoBackdropForPlayer(hud);
         });
@@ -1217,6 +1225,10 @@ void HGInstallAppearance(void) {
                 if(class_getInstanceMethod(cls,sel_registerName("renderWithModel:")))
                     HGAHook(cls,sel_registerName("renderWithModel:"),"v24@0:8@16",NO);
             }
+            if([name isEqual:@"SSShortVideoDistributionContentView"])
+                HGAHook(cls,sel_registerName("adjustCenterStackView"),"v16@0:8",NO);
+            if([name isEqual:@"SSShortVideoBottomDistributionTextView"])
+                HGAHook(cls,sel_registerName("updateTitleWithTextArray:"),"v24@0:8@16",NO);
             if([name isEqual:@"FQCShortVideoCommentReplyCell"])
                 HGAHook(cls,sel_registerName("setModel:"),"v24@0:8@16",NO);
             if([name isEqual:@"FQVShortVideoEpisodesNumberView"])
@@ -1347,7 +1359,12 @@ void HGInstallAppearance(void) {
                 HGAHook(cls,@selector(willMoveToWindow:),"v24@0:8@16",NO);
                 HGAHook(cls,@selector(didMoveToSuperview),"v16@0:8",NO);
             }
+            if([name isEqual:@"FQVPlayer"]) {
+                for(NSString *key in @[@"playerViewFrame",@"containerViewFrame"])
+                    HGAHook(cls,NSSelectorFromString(key),"{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8",NO);
+            }
             if([name isEqual:@"FQVShortVideoPlayerCellView"]) {
+                HGAHook(cls,sel_registerName("getPlayerViewFrame"),"{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8",NO);
                 HGAHook(cls,sel_registerName("refreshBgColor"),"v16@0:8",NO);
                 HGAHook(cls,sel_registerName("refreshCoverImageView"),"v16@0:8",NO);
                 if(class_getInstanceMethod(cls,sel_registerName("layoutVideoView")))

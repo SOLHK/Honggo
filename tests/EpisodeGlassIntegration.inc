@@ -14,8 +14,13 @@
 @property(nonatomic,strong) SSShortVideoBottomDistributionTextView *titleView;
 @end
 @implementation SSShortVideoDistributionContentBaseView @end
-@interface SSShortVideoDistributionContentView : SSShortVideoDistributionContentBaseView @end
-@implementation SSShortVideoDistributionContentView @end
+@interface SSShortVideoDistributionContentView : SSShortVideoDistributionContentBaseView
+@property(nonatomic,copy) void (^nativeArrange)(void);
+- (void)adjustCenterStackView;
+@end
+@implementation SSShortVideoDistributionContentView
+- (void)adjustCenterStackView { if(self.nativeArrange)self.nativeArrange(); }
+@end
 @interface HGAEpisodeTapFixture : NSObject
 @property(nonatomic) NSUInteger taps;
 - (void)open:(id)sender;
@@ -126,6 +131,15 @@ static void HGATestReusedPadEpisodeTitle(SSShortVideoBottomDistributionView *ent
     Layout(content);
     Check(HGATestEpisodeStartsAtLeft(albumIcon,sharedLabel,glass) && [sharedLabel.text isEqual:shortAlbum],
         @"a shared stack keeps the complete label inside its independently clipping title wrapper after moving it beside the icon");
+    content.nativeArrange=^{
+        row.frame=CGRectMake(130,10,500,24);
+        albumIcon.frame=CGRectMake(0,3,18,18);
+        clippedTitle.frame=CGRectMake(0,0,200,24);
+    };
+    [content adjustCenterStackView];
+    Check(HGATestEpisodeStartsAtLeft(albumIcon,sharedLabel,glass) && [sharedLabel.text isEqual:shortAlbum],
+        @"after the native adaptive stack places the collection title over its icon, its text starts after the icon on the same update");
+    content.nativeArrange=nil;
 }
 
 static BOOL HGAEpisodeRenderedCornersAreClear(UIView *view) {
