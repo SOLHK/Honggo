@@ -19,6 +19,7 @@
 // Content identity resets compositor ownership when the native canvas is reused.
 @property(nonatomic,weak) id contentModel;
 @property(nonatomic) BOOL tracksModel;
+@property(nonatomic) CGSize checkedLandscapePage;
 @end
 @implementation HGAPlayerFillState @end
 static char HGAPlayerFillKey;

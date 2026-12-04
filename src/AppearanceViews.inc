@@ -990,9 +990,14 @@ static CGRect HGAPadLandscapeVideoRect(CGRect native,CGSize page,CGSize window) 
        window.height-page.height < -1 || window.height-page.height>120 ||
        fabs(native.origin.x)>1 || fabs(native.size.width-window.height)>1 ||
        native.size.width>=page.width-1 || native.size.height<=0) return native;
-    if(fabs(native.origin.y)<=1 && fabs(native.size.height-page.height)<=1)
+    CGFloat portraitPageHeight=window.width-(window.height-page.height);
+    BOOL wholeHeight=fabs(native.size.height-page.height)<=1 || fabs(native.size.height-portraitPageHeight)<=1 ||
+        fabs(native.size.height-window.width)<=1 || fabs(native.size.height-window.height)<=1;
+    if(fabs(native.origin.y)<=1 && wholeHeight)
         return (CGRect){CGPointZero,page};
-    if(native.size.height>=page.height || fabs(CGRectGetMidY(native)-page.height*0.5)>1) return native;
+    CGFloat midY=CGRectGetMidY(native);
+    if(native.origin.y<0 || (fabs(midY-page.height*0.5)>1 && fabs(midY-portraitPageHeight*0.5)>1 &&
+        fabs(midY-window.width*0.5)>1))return native;
     CGFloat scale=MIN(page.width/native.size.width,page.height/native.size.height);
     CGSize fitted=CGSizeMake(native.size.width*scale,native.size.height*scale);
     return CGRectMake((page.width-fitted.width)*0.5,(page.height-fitted.height)*0.5,fitted.width,fitted.height);
@@ -1006,12 +1011,107 @@ static CGRect HGAPadFeedPlayerRect(UIView *view,CGRect native) {
     if(!canvas)return native;
     CGRect corrected=HGAPadLandscapeVideoRect(native,canvas.bounds.size,window);
     if(CGRectEqualToRect(corrected,native))return native;
-    if((view!=canvas && fabs(CGRectGetWidth(view.bounds)-canvas.bounds.size.width)>1) ||
+    UIView *carrier=view;
+    if([view isKindOfClass:objc_lookUpClass("TTPlayerView")]) {
+        carrier=view.superview;
+        if(![carrier isKindOfClass:objc_lookUpClass("FQVPlayer")])return native;
+    }
+    if((carrier!=canvas && fabs(CGRectGetWidth(carrier.bounds)-canvas.bounds.size.width)>1) ||
+       !CGAffineTransformIsIdentity(carrier.transform) ||
        !CGAffineTransformIsIdentity(view.transform) || !CGAffineTransformIsIdentity(canvas.transform))return native;
     UIViewController *owner=HGAOwner(canvas);
     if(![owner isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")] ||
        HGAPadNativeListRotation(owner) || HGAppearancePlayerIsTransferring(view)) return native;
     return corrected;
+}
+
+static CGRect HGAPadMetalPictureRect(UIView *renderer,CGRect picture) {
+    CGSize size=renderer.bounds.size;
+    if(picture.size.width<600 || picture.size.height<=0 || fabs(picture.origin.x)>1 ||
+       size.width<=picture.size.width+1 || ![renderer isKindOfClass:objc_lookUpClass("TTPlayerView")])return picture;
+    UIView *canvas=HGAPlayerCanvas(renderer);
+    CGRect oldViewport=CGRectMake(0,0,picture.size.width,canvas.bounds.size.height);
+    CGRect page=HGAPadFeedPlayerRect(renderer,oldViewport);
+    if(fabs(page.size.width-size.width)>1 || CGRectEqualToRect(oldViewport,page) || renderer.layer.mask)return picture;
+    CGSize window=renderer.window.bounds.size;
+    CGFloat previousHeight=window.width-(window.height-canvas.bounds.size.height);
+    CGFloat mid=CGRectGetMidY(picture);
+    BOOL fitsOldRenderer=fabs(picture.origin.y)<=1 && fabs(picture.size.height-size.height*picture.size.width/size.width)<=1;
+    if(!fitsOldRenderer && fabs(mid-size.height/2)>1 && fabs(mid-previousHeight/2)>1 && fabs(mid-window.width/2)>1 &&
+       fabs(mid-window.height/2)>1)return picture;
+    CGFloat scale=size.width/picture.size.width;
+    if(picture.origin.y>1)scale=MIN(scale,size.height/picture.size.height);
+    CGSize fitted=CGSizeMake(picture.size.width*scale,picture.size.height*scale);
+    return CGRectMake((size.width-fitted.width)/2,(size.height-fitted.height)/2,fitted.width,fitted.height);
+}
+
+// The engine can bind its render view before either it or the first cell has
+// a window. By the time the feed is mounted the frame getters can already be
+// correct while the actual render view and poster still carry the old rect.
+static void HGAPadRepairCellPoster(UIView *canvas) {
+    CGSize window=canvas.window.bounds.size;
+    if(window.height<600 || window.width<=window.height || fabs(canvas.bounds.size.width-window.width)>1)return;
+    UIImageView *cover=HGReadObjectGetter(canvas,"coverImageView");
+    if(![cover isKindOfClass:UIImageView.class] || cover.layer.mask || !CGAffineTransformIsIdentity(cover.transform))return;
+    UIView *holder=cover.superview;
+    if(holder!=canvas) {
+        if(holder.superview!=canvas || holder.class!=UIView.class || holder.subviews.count!=1 ||
+           !CGAffineTransformIsIdentity(holder.transform))return;
+        CGRect before=holder.frame, after=HGAPadFeedPlayerRect(canvas,before);
+        if(!CGRectEqualToRect(before,after)) {
+            BOOL fills=CGRectEqualToRect(cover.frame,holder.bounds);
+            holder.frame=after;
+            if(fills)cover.frame=holder.bounds;
+        }
+    }
+    CGRect native=[holder convertRect:cover.frame toView:canvas];
+    CGRect target=HGAPadFeedPlayerRect(canvas,native);
+    if(!CGRectEqualToRect(target,native))cover.frame=[canvas convertRect:target toView:holder];
+}
+
+static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
+    if(!NSThread.isMainThread)return;
+    CGSize window=player.window.bounds.size;
+    if(MIN(window.width,window.height)<600)return;
+    HGAPlayerFillState *state=HGAPlayerState(player,NO);
+    if(window.width<=window.height) {
+        if(state.checkedLandscapePage.width>0)state.checkedLandscapePage=CGSizeZero;
+        return;
+    }
+    CGSize size=player.bounds.size;
+    if(fabs(size.width-window.width)>1 || (!attachment && CGSizeEqualToSize(state.checkedLandscapePage,size)))return;
+    UIView *canvas=HGAPlayerCanvas(player);
+    UIViewController *owner=HGAOwner(canvas);
+    if(![owner isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")] ||
+       !CGSizeEqualToSize(canvas.bounds.size,size) || HGAPadNativeListRotation(owner) ||
+       HGAppearancePlayerIsTransferring(player))return;
+    HGAPlayerState(player,YES).checkedLandscapePage=size;
+    UIView *cover=HGReadObjectGetter(player,"coverImageView");
+    Class rendererClass=objc_lookUpClass("TTPlayerView");
+    for(UIView *child in player.subviews) {
+        CGRect current=child.frame;
+        BOOL renderer=[child isKindOfClass:rendererClass];
+        if(!CGAffineTransformIsIdentity(child.transform))continue;
+        if(fabs(current.size.width-window.height)<=1 && fabs(current.origin.x)<=1 &&
+           (renderer || child==cover || [cover isDescendantOfView:child] ||
+            child==HGReadObjectGetter(player,"playerViewMaskView") || child==HGReadObjectGetter(player,"playerViewContainerView"))) {
+            CGRect target=HGAPadFeedPlayerRect(renderer ? child : player,current);
+            if(!CGRectEqualToRect(current,target)) {
+                BOOL posterFills=cover.superview==child && CGRectEqualToRect(cover.frame,child.bounds);
+                child.frame=target;
+                if(posterFills)cover.frame=child.bounds;
+                [child setNeedsLayout];
+            }
+        }
+        if(renderer && child.subviews.count==1) {
+            UIView *surface=child.subviews.firstObject;
+            if([surface isKindOfClass:objc_lookUpClass("TTMetalView")] && !surface.layer.mask &&
+               CGAffineTransformIsIdentity(surface.transform)) {
+                CGRect old=surface.frame, fitted=HGAPadMetalPictureRect(child,old);
+                if(!CGRectEqualToRect(old,fitted))surface.frame=fitted;
+            }
+        }
+    }
 }
 
 static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
@@ -1066,6 +1166,7 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                     [child setNeedsLayout];
                     [child layoutIfNeeded];
                 }
+                HGAPadRepairMountedMedia(child,NO);
             } else if(isPlainWrapper && playerCls) {
                 for(UIView *grand in child.subviews) {
                     if(![grand isKindOfClass:playerCls])continue;
@@ -1079,6 +1180,7 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                         [grand layoutIfNeeded];
                         cellChildrenChanged=YES;
                     }
+                    HGAPadRepairMountedMedia(grand,NO);
                 }
             }
         }
@@ -1086,6 +1188,7 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
             HGAPadInvokeVoidIfPresent(sub,"updatePlayerSuperViewLayout");
             HGAPadInvokeVoidIfPresent(sub,"layoutVideoView");
             HGAPadInvokeVoidIfPresent(sub,"refreshCellViewLayoutForResizing");
+            HGAPadRepairCellPoster(sub);
             [sub setNeedsLayout];
             changed=YES;
         }
@@ -1094,6 +1197,27 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
 }
 
 #include "PadVideoPaging.h"
+
+// The first cell may be detached when the host caches a video frame. The
+// owning list already knows its scene and the page height reserved for tabs.
+static CGRect HGAPadInitialVideoRect(id component,CGRect native) {
+    if(native.size.width<600 || fabs(native.origin.x)>1 || !NSThread.isMainThread)return native;
+    UIViewController *owner=HGReadObjectGetter(component,"viewController");
+    if(![owner isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")])return native;
+    UIWindow *window=owner.viewIfLoaded.window;
+    for(UIViewController *parent=owner.parentViewController;!window && parent;parent=parent.parentViewController)
+        window=parent.viewIfLoaded.window;
+    CGSize scene=HGAPadEffectiveSceneBounds(window).size;
+    if(scene.height<600 || scene.width<=scene.height || fabs(native.size.width-scene.height)>1 || HGAPadNativeListRotation(owner))return native;
+    id params=HGReadObjectGetter(component,"canvasParams");
+    SEL sizeGetter=sel_registerName("videoSize");
+    Method method=class_getInstanceMethod(object_getClass(params),sizeGetter);
+    if(!method || strcmp(method_getTypeEncoding(method),"{CGSize=dd}16@0:8"))return native;
+    CGSize measured=((CGSize(*)(id,SEL))objc_msgSend)(params,sizeGetter);
+    if(fabs(measured.width-scene.width)>1 && fabs(measured.width-scene.height)>1)return native;
+    CGSize page=CGSizeMake(scene.width,HGAPadPageHeight(scene.width,scene.height,measured.height));
+    return HGAPadLandscapeVideoRect(native,page,scene);
+}
 
 static CGSize (*HGAPadOriginalVideoSize)(id,SEL);
 static CGSize HGAPadVideoSize(id component, SEL selector) {

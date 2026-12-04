@@ -836,6 +836,17 @@ static void RunDockVideoBackdropChecks(SSTabBarController *host) {
         HGBackdropFlushFrames(0.04);
         Check(manager.feedUpdates>backdropPasses && CATransform3DEqualToTransform(cell.renderer.layer.sublayerTransform,fit),
             @"stable player layouts still reconcile the feed during the drag");
+        HGScheduleFeedLayoutRefresh(feed);
+        [scrollDriver scrollViewDidScroll:feed];
+        NSUInteger afterScroll=manager.feedUpdates;
+        HGBackdropFlushFrames(0.02);
+        Check(manager.feedUpdates==afterScroll,@"a synchronous scroll refresh covers the older queued layout during the same drag");
+        HGScheduleFeedLayoutRefresh(feed);
+        [scrollDriver scrollViewDidScroll:feed];
+        afterScroll=manager.feedUpdates;
+        HGScheduleFeedLayoutRefresh(feed);
+        HGBackdropFlushFrames(0.02);
+        Check(manager.feedUpdates>afterScroll,@"a native layout arriving after the scroll still gets its own refresh");
 
         CGRect previousMetalBounds=cell.metal.bounds;
         CGRect shorterPicture=previousMetalBounds;

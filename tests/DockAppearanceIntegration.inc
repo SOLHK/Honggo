@@ -2160,7 +2160,7 @@ static void HGRunDockSelectionColorChecks(SSTabBarController *host) {
     HGAppearanceSet(@"dock.width",@(HGADockDefaultWidth),nil);
     HGAppearanceLayoutDock(padBar,padHost);
     CGRect standard=[padCapsule convertRect:padCapsule.bounds toView:padBar];
-    Check(fabs(narrow.size.width-649)<1 && fabs(standard.size.width-1062)<1 &&
+    Check(fabs(narrow.size.width-282)<1 && fabs(standard.size.width-1062)<1 &&
         fabs(CGRectGetMidX(narrow)-590)<1 && fabs(CGRectGetMidX(standard)-590)<1 &&
         narrow.size.height>=44 && standard.size.height>=44 && !padSel.hidden && Find(padSel,@"honggo.appearance.dock.selection-pill"),
         @"the 54pt iPad landscape bar keeps its rose selection and gives 1% and 50% distinct centered widths");

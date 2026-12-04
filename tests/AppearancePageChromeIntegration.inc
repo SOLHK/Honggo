@@ -2327,6 +2327,14 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     padList.view.frame=CGRectMake(0,0,1180,820);
     [padRoot.view addSubview:padList.view];
     [padList didMoveToParentViewController:padRoot];
+    FQVShortVideoListVCPlayerComponent *startup=[FQVShortVideoListVCPlayerComponent new];
+    startup.viewController=padList;startup.videoSize=CGSizeMake(820,1120);
+    startup.startupFrame=CGRectMake(0,0,820,1120);
+    Check(CGRectEqualToRect([startup videoPlayerViewFrameWithModel:nil],CGRectMake(0,0,1180,760)),
+        @"a horizontal cold launch prepares a full-width first frame before the video cell has a window");
+    startup.startupFrame=CGRectMake(0,329.375,820,461.25);
+    Check(CGRectEqualToRect([startup videoPlayerViewFrameWithModel:nil],CGRectMake(0,48.125,1180,663.75)),
+        @"the first cached 16:9 portrait-page letterbox retains its aspect in the launching landscape scene");
     UICollectionViewFlowLayout *padFlow=[UICollectionViewFlowLayout new];
     padFlow.itemSize=CGSizeMake(820,1120);
     FQVCollectionView *padCollection=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,1180,1120)
@@ -2355,6 +2363,28 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         CGRectEqualToRect(padControl.frame,CGRectMake(0,0,1180,760)) &&
         CGRectEqualToRect(padPlayer.frame,CGRectMake(0,0,1180,760));
     CGRect stalePicture=CGRectMake(0,0,820,760), wholePage=CGRectMake(0,0,1180,760);
+    CGRect bootRect=CGRectMake(0,0,820,1120);
+    UIImageView *cellPoster=[[UIImageView alloc] initWithFrame:bootRect];
+    [padCellView addSubview:cellPoster];padCellView.coverImageView=cellPoster;
+    [padCellView refreshCoverImageView];
+    Check(CGRectEqualToRect(cellPoster.frame,wholePage),@"the visible cell poster fills the landscape page before the engine provides a frame");
+    [cellPoster removeFromSuperview];padCellView.coverImageView=nil;
+    UIView *bootPosterHolder=[[UIView alloc] initWithFrame:bootRect];
+    UIImageView *bootPoster=[[UIImageView alloc] initWithFrame:bootPosterHolder.bounds];
+    [bootPosterHolder addSubview:bootPoster]; padPlayer.coverImageView=bootPoster;[padPlayer addSubview:bootPosterHolder];
+    TTPlayerView *bootRenderer=[[TTPlayerView alloc] initWithFrame:bootRect];
+    TTMetalView *bootMetal=[[TTMetalView alloc] initWithFrame:CGRectMake(0,-334.083333,820,1428.166666)];
+    [bootRenderer addSubview:bootMetal];[padPlayer addSubview:bootRenderer];
+    [padPlayer videoEngineReadyToDisPlay:nil];[padPlayer layoutSubviews];
+    Check(CGRectEqualToRect(bootRenderer.frame,wholePage) && CGRectEqualToRect(bootPosterHolder.frame,wholePage) &&
+        CGRectEqualToRect(bootPoster.frame,bootPosterHolder.bounds) && fabs(bootMetal.frame.size.width-1180)<0.01 &&
+        fabs(CGRectGetMidY(bootMetal.frame)-380)<0.01 && fabs(bootMetal.frame.size.height/1180-1428.166666/820)<0.0001,
+        @"the first attached renderer, already-allocated Metal image and poster use the landscape page without a rotation");
+    bootRenderer.frame=bootRect;
+    bootMetal.frame=CGRectMake(0,-334.083333,820,1428.166666);
+    Check(CGRectEqualToRect(bootRenderer.frame,wholePage) && fabs(bootMetal.frame.size.width-1180)<0.01,
+        @"a late engine write cannot reintroduce the left-aligned portrait width");
+    [bootRenderer removeFromSuperview];[bootPosterHolder removeFromSuperview];padPlayer.coverImageView=nil;
     padCellView.nativeMediaRect=stalePicture;
     padPlayer.playerViewFrame=stalePicture;padPlayer.containerViewFrame=stalePicture;
     [padCellView refreshUIWithPlayViewFrame:stalePicture];

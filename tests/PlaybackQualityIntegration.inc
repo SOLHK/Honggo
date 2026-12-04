@@ -226,6 +226,10 @@ static NSUInteger HGAQualityMenuExperiment;
 @end
 
 @interface FQVShortVideoListVCPlayerComponent : NSObject
+@property(nonatomic,weak) UIViewController *viewController;
+@property(nonatomic) CGRect startupFrame;
+@property(nonatomic) CGSize videoSize;
+- (CGRect)videoPlayerViewFrameWithModel:(id)model;
 @property(nonatomic) BOOL enableResolutionEntrance;
 @property(nonatomic,copy) NSDictionary *videoAllowResolutionDict;
 @property(nonatomic,strong) TTVideoEngineModel *currentVideoDataModel;
@@ -233,6 +237,8 @@ static NSUInteger HGAQualityMenuExperiment;
 - (FQVPlayerEngineDataResolutionItem *)resolutionItemWithModel:(TTVideoEngineModel *)model;
 @end
 @implementation FQVShortVideoListVCPlayerComponent
+- (id)canvasParams { return self; }
+- (CGRect)videoPlayerViewFrameWithModel:(id)model { return self.startupFrame; }
 - (id)listVCContext { return self; }
 - (id)config { return self; }
 - (FQVPlayerEngineDataResolutionItem *)resolutionItemWithModel:(TTVideoEngineModel *)model {

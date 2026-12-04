@@ -8,6 +8,8 @@ typedef struct {
     double x, y, width, height;
 } HGADockSelectionBounds;
 
+static const double HGADockMinimumWidthRatio = 0.55;
+
 static inline double HGADockRowWidth(double available,double ratio,double accessory,
                                       unsigned visible,unsigned fullCount,bool stockWidth) {
     const double requested=fmin(available-8,ratio*available);
@@ -15,6 +17,18 @@ static inline double HGADockRowWidth(double available,double ratio,double access
     // glyphs retain the spacing of the complete bar.
     const double slots=stockWidth ? (requested-accessory)*visible/fullCount : requested-accessory;
     return fmin(available-8,accessory+fmax(44*visible,slots));
+}
+
+static inline double HGADockConfiguredRowWidth(double width,double windowHeight,double ratio,double accessory,
+                                                unsigned visible,unsigned fullCount,double defaultRatio) {
+    bool stock=fabs(ratio-defaultRatio)<0.00001;
+    if (fmin(width,windowHeight)<600 || ratio>=defaultRatio || stock)
+        return HGADockRowWidth(width,ratio,accessory,visible,fullCount,stock);
+    // The reference three-item iPad capsule is 282pt wide in either orientation.
+    double standard=HGADockRowWidth(width,defaultRatio,accessory,visible,fullCount,true);
+    double compact=fmin(standard,accessory+94.0*visible);
+    double progress=fmax(0,(ratio-HGADockMinimumWidthRatio)/(defaultRatio-HGADockMinimumWidthRatio));
+    return compact+(standard-compact)*progress;
 }
 
 // The captured UIKit item platter is 62pt high, with 4pt above and below its resting lens.

@@ -7,6 +7,16 @@ static void near(double actual, double expected) {
 }
 
 int main(void) {
+    const double padWidths[]={820,1180}, padHeights[]={1180,820};
+    for(unsigned i=0;i<2;i++) {
+        double w=padWidths[i],h=padHeights[i];
+        near(HGADockConfiguredRowWidth(w,h,0.55,0,3,3,0.9),282);
+        near(HGADockConfiguredRowWidth(w,h,0.725,0,3,3,0.9),(282+w*0.9)/2);
+        near(HGADockConfiguredRowWidth(w,h,0.9,0,3,3,0.9),w*0.9);
+        near(HGADockConfiguredRowWidth(w,h,0.55,56,2,3,0.9),188+56);
+        near(HGADockConfiguredRowWidth(w,h,1,0,3,3,0.9),w-8);
+    }
+    near(HGADockConfiguredRowWidth(844,390,0.55,0,3,3,0.9),844*0.55);
     const double screens[] = {320, 393, 430, 440};
     const double heights[] = {44, 58, 80};
     for (unsigned screen = 0; screen < 4; screen++) {

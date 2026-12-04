@@ -46,7 +46,7 @@ typedef struct {
 @property(nonatomic, strong) CALayer *topMatteLayer;
 @property(nonatomic, weak) UICollectionViewCell *topMatteCell;
 - (void)refreshFeed;
-- (BOOL)needsPortraitLayoutRepairInCanvas:(UIView *)canvas;
+- (BOOL)needsPortraitLayoutRepairInCanvas:(UIView *)canvas source:(UIView *)source;
 - (void)prepareRendererTransfer:(UIView *)view;
 - (void)refreshDetail:(UIView *)canvas;
 @end
@@ -306,16 +306,17 @@ static CGFloat HGVideoBackdropSeamExtension(CGFloat advance, CGFloat extra) {
 }
 
 static UIView *HGVideoBackdropMetal(UIView *renderer, UIView *player, CGRect viewport) {
+    UIView *metal=renderer.subviews.firstObject;
+    static Class metalCache;
+    if (![metal isKindOfClass:HGBackdropResolveClass("TTMetalView", &metalCache)] ||
+        metal.bounds.size.width<=0 || metal.bounds.size.height<=metal.bounds.size.width) return nil;
     CGRect frame=[renderer convertRect:renderer.bounds toView:player];
     if (HGAppearancePlayerIsTransferring(renderer) || renderer.subviews.count != 1 ||
         renderer.layer.sublayers.count != 1 ||
         (!HGVideoBackdropSameRect(frame,viewport,0.75) && !HGVideoBackdropCenteredPortrait(frame,viewport) &&
          !HGVideoBackdropPillarboxedPortrait(frame,viewport)) ||
         !CGPointEqualToPoint(renderer.layer.anchorPoint,CGPointMake(0.5,0.5))) return nil;
-    UIView *metal=renderer.subviews.firstObject;
-    static Class metalCache;
-    if (![metal isKindOfClass:HGBackdropResolveClass("TTMetalView", &metalCache)] || renderer.layer.sublayers.firstObject!=metal.layer ||
-        metal.bounds.size.width<=0 || metal.bounds.size.height<=metal.bounds.size.width ||
+    if (renderer.layer.sublayers.firstObject!=metal.layer ||
         fabs(metal.center.x-CGRectGetMidX(renderer.bounds))>0.75 ||
         fabs(metal.center.y-CGRectGetMidY(renderer.bounds))>0.75) return nil;
     for (UIView *node=metal; node; node=node.superview) {
@@ -844,18 +845,23 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
     }
 }
 
-- (BOOL)needsPortraitLayoutRepairInCanvas:(UIView *)canvas {
+- (BOOL)needsPortraitLayoutRepairInCanvas:(UIView *)canvas source:(UIView *)source {
     if (self.refreshing) return NO;
     if (self.ownsClipping && self.feed.clipsToBounds) return YES;
     if (!canvas) return NO;
+    for (UIView *view in self.portraitClips) {
+        if (view.clipsToBounds && (view == canvas || [view isDescendantOfView:canvas] ||
+                                  [canvas isDescendantOfView:view])) return YES;
+    }
+    // HUD and gradient layout cannot resize the decoded picture. The actual
+    // player/canvas callbacks still repair a reset or a cover handoff immediately.
+    static Class playerCache,rendererCache;
+    if(source!=canvas && ![source isKindOfClass:HGBackdropResolveClass("FQVPlayer",&playerCache)] &&
+       ![source isKindOfClass:HGBackdropResolveClass("TTPlayerView",&rendererCache)])return NO;
     for (UIView *renderer in self.portraitRenderers) {
         if (![renderer isDescendantOfView:canvas] || !CATransform3DIsIdentity(renderer.layer.sublayerTransform)) continue;
         NSValue *applied = [self.portraitRenderers objectForKey:renderer];
         if (applied && !CATransform3DIsIdentity(applied.CATransform3DValue)) return YES;
-    }
-    for (UIView *view in self.portraitClips) {
-        if (view.clipsToBounds && (view == canvas || [view isDescendantOfView:canvas] ||
-                                  [canvas isDescendantOfView:view])) return YES;
     }
     for (UIImageView *cover in self.portraitCovers) {
         if (![cover isDescendantOfView:canvas] || !HGVideoBackdropCoverVisible(cover,canvas)) continue;
@@ -937,27 +943,23 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
             transferring=YES;
             continue;
         }
-        if (landscapeDockExtend && !renderer.hidden && renderer.alpha>0.01 && !player.hidden && player.alpha>0.01 &&
-            !CGRectIsEmpty(renderer.frame) && renderer.bounds.size.width > renderer.bounds.size.height + 0.75 &&
-            HGAppearancePlayerEnsureLandscapeFill(renderer)) {
+        if (renderer.hidden || renderer.alpha<=0.01 || player.hidden || player.alpha<=0.01 ||
+            CGRectIsEmpty(renderer.frame) || renderer.bounds.size.width<=renderer.bounds.size.height+0.75) continue;
+        static Class metalLandscapeCache;
+        UIView *surface=renderer.subviews.firstObject;
+        BOOL portraitMetal=[surface isKindOfClass:HGBackdropResolveClass("TTMetalView",&metalLandscapeCache)] &&
+            !surface.hidden && surface.alpha>0.01 && surface.bounds.size.width>0 && surface.bounds.size.height>surface.bounds.size.width;
+        if (portraitMetal)continue; // The portrait pass below owns this surface, even in a wide player.
+        if (landscapeDockExtend && HGAppearancePlayerEnsureLandscapeFill(renderer)) {
             if (renderer.superview)
                 [self releasePortraitClippingFrom:renderer.superview to:boundary active:active transaction:&tx];
             filled=YES;
             continue;
         }
         // A decoded, visible landscape picture still owns its native crop.
-        if (!renderer.hidden && renderer.alpha>0.01 && !player.hidden && player.alpha>0.01 &&
-            !CGRectIsEmpty(renderer.frame) && renderer.bounds.size.width > renderer.bounds.size.height + 0.75 &&
-            HGVideoBackdropFrameReady(player)) {
-            static Class metalLandscapeCache;
-            UIView *surface = renderer.subviews.firstObject;
-            BOOL portraitMetal = [surface isKindOfClass:HGBackdropResolveClass("TTMetalView", &metalLandscapeCache)] &&
-                !surface.hidden && !CGRectIsEmpty(surface.bounds) && surface.alpha > 0.01 &&
-                surface.bounds.size.width > 0 && surface.bounds.size.height > surface.bounds.size.width;
-            if (!portraitMetal) {
-                if (tx) [CATransaction commit];
-                return NO;
-            }
+        if (HGVideoBackdropFrameReady(player)) {
+            if (tx) [CATransaction commit];
+            return NO;
         }
     }
     for (UIView *renderer in player.subviews) {
@@ -1112,7 +1114,7 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
     UIView *parent = self.feed.superview;
     UIView *underlay = self.underlay;
     if (!color) {
-        underlay.hidden = YES;
+        if(underlay && !underlay.hidden)underlay.hidden=YES;
         return;
     }
     if (!underlay) {
@@ -1131,7 +1133,7 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
     NSUInteger index = [parent.subviews indexOfObjectIdenticalTo:underlay];
     NSUInteger feedIndex = [parent.subviews indexOfObjectIdenticalTo:self.feed];
     if (index == NSNotFound || index >= feedIndex) [parent insertSubview:underlay belowSubview:self.feed];
-    underlay.hidden = NO;
+    if(underlay.hidden)underlay.hidden=NO;
 }
 
 - (void)restorePeers {
@@ -1152,9 +1154,9 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
 - (UIColor *)pagingMatteForCanvas:(UIView *)bottom frame:(CGRect)bottomFrame color:(UIColor *)color
                       topCanvas:(UIView *)top topFrame:(CGRect)topFrame {
     UICollectionView *feed=self.feed;
-    if (!color || !HGVideoBackdropCrossesBottom(feed,bottomFrame) || !HGVideoBackdropHasLetterbox(bottom) ||
-        fabs(CGRectGetMaxY(topFrame)-CGRectGetMinY(bottomFrame))>0.75) top=nil;
-    UIColor *start=HGVideoBackdropMatte(top);
+    if (top && (!color || !HGVideoBackdropCrossesBottom(feed,bottomFrame) || !HGVideoBackdropHasLetterbox(bottom) ||
+        fabs(CGRectGetMaxY(topFrame)-CGRectGetMinY(bottomFrame))>0.75)) top=nil;
+    UIColor *start=top ? HGVideoBackdropMatte(top) : nil;
     if (!start || !HGVideoBackdropHasLetterbox(top) || [start isEqual:color]) {
         for (CALayer *layer in self.pagingMattes) [layer removeFromSuperlayer];
         self.pagingMattes=nil;
@@ -1255,7 +1257,8 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
         }
     }
     UIColor *matte=(!portrait || landscape) && extra>0.75 ? HGVideoBackdropMatte(canvas) : nil;
-    UIColor *underlayColor=[self pagingMatteForCanvas:canvas frame:cellFrame color:matte topCanvas:topCanvas topFrame:topFrame];
+    UIColor *underlayColor=[self pagingMatteForCanvas:canvas frame:cellFrame color:matte
+        topCanvas:(landscape && portrait) ? nil : topCanvas topFrame:topFrame];
     [self updateUnderlay:underlayColor];
     if (showTopMatte) {
         if (self.pagingMattes.count && underlayColor) topMatteColor=underlayColor;
@@ -1558,9 +1561,12 @@ static UIView *HGDetailPlaybackHUD(UIView *canvas) {
 
 - (void)refreshSingleFeed {
     if (self.refreshing) return;
+    UICollectionView *feed=self.feed;
+    BOOL covered=HGMarkPendingFeedLayoutCovered(feed);
     self.refreshing = YES;
     [self updateFeed];
     self.refreshing = NO;
+    if(covered && self.feed!=feed)HGScheduleFeedLayoutRefresh(feed);
 }
 
 - (void)refreshFeed {
@@ -1681,7 +1687,7 @@ BOOL HGVideoBackdropRefreshForFeed(UIScrollView *feed) {
 void HGRefreshVideoBackdropForFeedLayout(UIScrollView *feed) {
     if (feed.clipsToBounds && HGFeedScrollInMotion(feed)) {
         HGVideoBackdropLink *link = objc_getAssociatedObject(feed,&HGVideoBackdropLinkKey);
-        if ([link.owner needsPortraitLayoutRepairInCanvas:nil]) {
+        if ([link.owner needsPortraitLayoutRepairInCanvas:nil source:nil]) {
             HGRefreshVideoBackdropForFeed(feed);
             return;
         }
@@ -1718,7 +1724,7 @@ static void HGUpdateVideoBackdropForPlayer(UIView *view, BOOL fromLayout) {
         [detail restore];
         BOOL moving = HGFeedScrollInMotion(feed);
         HGVideoBackdrop *backdrop = feedLink.owner;
-        BOOL needsRepair = fromLayout && moving && [backdrop needsPortraitLayoutRepairInCanvas:canvas];
+        BOOL needsRepair = fromLayout && moving && [backdrop needsPortraitLayoutRepairInCanvas:canvas source:view];
         // Native didScroll still updates the seam at the current offset. Merge
         // unchanged layout callbacks, but repair a reset before this frame can
         // show the native crop and expose the unpainted Dock strip.

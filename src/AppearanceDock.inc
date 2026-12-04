@@ -373,13 +373,13 @@ static NSMutableArray<NSString *> *HGADockCapsuleTabsForPresentKeys(NSArray<NSSt
 static NSMutableArray<NSString *> *HGADockCapsuleTabs(void) {
     return HGADockCapsuleTabsForPresentKeys(nil);
 }
-static CGFloat HGAExpandedDockWidthForHostTabs(CGFloat width,CGFloat controlHeight,NSUInteger visibleCount,NSUInteger hostTabCount) {
+static CGFloat HGAExpandedDockWidthForHostTabs(CGFloat width,CGFloat windowHeight,CGFloat controlHeight,NSUInteger visibleCount,NSUInteger hostTabCount) {
     CGFloat reserve=HGAppearanceFlag(@"dock.extra") ?
         MIN(HGAppearanceNumber(@"dock.extraSize"),controlHeight)+HGADockAccessoryGap : 0;
     CGFloat ratio=HGAppearanceNumber(@"dock.width");
     NSUInteger fullCount=hostTabCount>=2 ? hostTabCount : HGATabIDs().count;
-    return HGADockRowWidth(width,ratio,reserve,(unsigned)visibleCount,(unsigned)MAX(visibleCount,fullCount),
-        fabs(ratio-HGADockDefaultWidth)<0.00001);
+    return HGADockConfiguredRowWidth(width,windowHeight,ratio,reserve,(unsigned)visibleCount,(unsigned)MAX(visibleCount,fullCount),
+        HGADockDefaultWidth);
 }
 static void HGARecordDockCapsuleRectForCount(UIWindow *window,CGRect rect,NSUInteger visibleCount) {
     if(!window || CGRectIsEmpty(rect) || !isfinite(rect.size.width) || rect.size.width<64)return;
@@ -429,7 +429,7 @@ static CGRect HGAExpandedCapsuleInWindow(UIWindow *window) {
     CGFloat width=CGRectGetWidth(window.bounds);
     if(width>=180 && visibleCount>0) {
         CGFloat controlHeight=matchedBar ? MAX(44.0,HGADockControlHeight(matchedBar)) : 52.0;
-        CGFloat total=HGAExpandedDockWidthForHostTabs(width,controlHeight,visibleCount,hostCount);
+        CGFloat total=HGAExpandedDockWidthForHostTabs(width,CGRectGetHeight(window.bounds),controlHeight,visibleCount,hostCount);
         CGFloat reserve=extra ? MIN(HGAppearanceNumber(@"dock.extraSize"),controlHeight)+HGADockAccessoryGap : 0;
         CGFloat capsuleW=MAX(64.0,total-reserve);
         CGFloat x=(width-total)/2.0;
@@ -2057,7 +2057,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     CGFloat circle=MIN(HGAppearanceNumber(@"dock.extraSize"),controlHeight);
     CGFloat height=MIN(HGAppearanceNumber(@"dock.height"),controlHeight);
     CGFloat reserve=extra ? circle+HGADockAccessoryGap : 0;
-    CGFloat total=HGAExpandedDockWidthForHostTabs(width,controlHeight,visible.count,[self hostTabCapacity]);
+    CGFloat total=HGAExpandedDockWidthForHostTabs(width,CGRectGetHeight(self.window.bounds),controlHeight,visible.count,[self hostTabCapacity]);
     CGFloat rowHeight=self.collapsed ? 44 : (extra?MAX(height,circle):height);
     CGFloat safeBottom=MIN(self.hostBar.safeAreaInsets.bottom,availableHeight-rowHeight);
     CGFloat rowTop=MAX(0,availableHeight-safeBottom-rowHeight-HGAppearanceNumber(@"dock.lift"));

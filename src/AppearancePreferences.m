@@ -1,4 +1,5 @@
 #import "AppearancePreferences.h"
+#include "DockSelectionGeometry.h"
 #import <CoreFoundation/CoreFoundation.h>
 #import <dispatch/dispatch.h>
 #include <math.h>
@@ -114,7 +115,7 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
         })];
         choice(@"dock.material",@"dock",@"底栏材质",@[@"regular",@"clear",@"blur",@"solid"],@[@"普通液态玻璃",@"清透液态玻璃",@"经典磨砂（iOS 18）",@"纯色"]);
         choice(@"dock.content",@"dock",@"底栏显示",@[@"both",@"text",@"icon"],@[@"图标和文字",@"仅文字",@"仅图标"]);
-        number(@"dock.width",@"dock",@"底栏宽度比例",HGADockDefaultWidth,0.55,1);
+        number(@"dock.width",@"dock",@"底栏宽度比例",HGADockDefaultWidth,HGADockMinimumWidthRatio,1);
         number(@"dock.height",@"dock",@"底栏高度",HGADockDefaultHeight,44,80);
         number(@"dock.lift",@"dock",@"底栏上移距离",0,0,24);
         number(@"dock.radius",@"dock",@"底栏圆角",HGADockDefaultHeight/2,8,40);

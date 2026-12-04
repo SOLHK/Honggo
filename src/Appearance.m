@@ -39,23 +39,33 @@ static void HGACategoryPagerDidScroll(UIView *pager, UIScrollView *scroll);
 
 // The native collection can be assembling cells or transferring a renderer
 // inside these callbacks. Read its settled hierarchy once after they unwind.
+static char HGAFeedLayoutRequestKey;
+BOOL HGMarkPendingFeedLayoutCovered(UIScrollView *feed) {
+    if(![objc_getAssociatedObject(feed,&HGAFeedLayoutRequestKey) boolValue] || !HGFeedScrollInMotion(feed))return NO;
+    objc_setAssociatedObject(feed,&HGAFeedLayoutRequestKey,@NO,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return YES;
+}
+
 void HGScheduleFeedLayoutRefresh(UIScrollView *feed) {
-    static char scheduledKey;
-    if (!NSThread.isMainThread || !feed.window || !HGAppearanceEnabled() || HGFeedSidebarOwnsLayout(feed.window) ||
-        objc_getAssociatedObject(feed, &scheduledKey)) return;
-    objc_setAssociatedObject(feed, &scheduledKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!NSThread.isMainThread || !feed.window || !HGAppearanceEnabled() || HGFeedSidebarOwnsLayout(feed.window)) return;
+    NSNumber *pending=objc_getAssociatedObject(feed,&HGAFeedLayoutRequestKey);
+    if(pending.boolValue)return;
+    objc_setAssociatedObject(feed,&HGAFeedLayoutRequestKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if(pending)return; // A newer layout re-arms the already queued block.
     __weak UIScrollView *weakFeed = feed;
     CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
         UIScrollView *current = weakFeed;
         if (!current) return;
         @try {
             if (!current.window || !HGAppearanceEnabled() || HGFeedSidebarOwnsLayout(current.window)) return;
+            BOOL moving=HGFeedScrollInMotion(current);
+            if(moving && ![objc_getAssociatedObject(current,&HGAFeedLayoutRequestKey) boolValue])return;
             CFTimeInterval began = HGAFeedFramesBeginWork(current);
-            if (!HGFeedScrollInMotion(current)) HGAResumeSettledHUDs(current);
+            if (!moving) HGAResumeSettledHUDs(current);
             HGRefreshVideoBackdropForFeed(current);
             HGAFeedFramesEndWork(current, began);
         } @finally {
-            objc_setAssociatedObject(current, &scheduledKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(current,&HGAFeedLayoutRequestKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     });
     CFRunLoopWakeUp(CFRunLoopGetMain());
@@ -141,6 +151,7 @@ static NSError *HGAAssetError(NSString *message) {
 #include "AppearanceAssets.inc"
 #include "AppearanceSelectionPill.inc"
 static char HGAPadNativeSettlementKey;
+static CGRect HGAPadEffectiveSceneBounds(UIWindow *window);
 #include "AppearanceViews.inc"
 #include "AppearanceBottomLayout.inc"
 #include "AppearanceDockIcons.inc"
@@ -261,6 +272,12 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
         replacement=imp_implementationWithBlock(^NSUInteger(id item,NSArray *supported,id model) {
             NSUInteger native=((NSUInteger(*)(id,SEL,id,id))original)(item,selector,supported,model);
             return HGAInitialFeedResolution(item,supported,model,native);
+        });
+    } else if([className isEqual:@"FQVShortVideoListVCPlayerComponent"] && selector==sel_registerName("videoPlayerViewFrameWithModel:") &&
+              !strcmp(encoding,"{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16")) {
+        replacement=imp_implementationWithBlock(^CGRect(id component,id model) {
+            CGRect native=((CGRect(*)(id,SEL,id))original)(component,selector,model);
+            return HGAPadInitialVideoRect(component,native);
         });
     } else if (((mediaPlayer && (selector==sel_registerName("playerViewFrame") || selector==sel_registerName("containerViewFrame"))) ||
                 (playerCanvas && selector==sel_registerName("getPlayerViewFrame"))) &&
@@ -450,6 +467,8 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             }
             if(mediaPlayer) {
                 if([(UIView *)object window] && !HGAApplying) {
+                    if(viewLayout || selector==sel_registerName("rebindVideoEnginePlayerView"))
+                        HGAPadRepairMountedMedia(object,!viewLayout);
                     if(selector==@selector(layoutSubviews) && HGAppearanceFlag(@"player.fullscreen") &&
                        HGAPlayerLandscapeSize([(UIView *)object window].bounds.size)) {
                         for(UIView *sub in [(UIView *)object subviews])
@@ -485,6 +504,8 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             if(backdropChange) {
                 if(!HGAApplying) {
                     UIView *target=object;
+                    if(onMain && playerCanvas && (selector==sel_registerName("refreshCoverImageView") ||
+                        selector==sel_registerName("modelDidDisplay")))HGAPadRepairCellPoster(object);
                     if(backdropPrefersPlayer) {
                         UIView *media=HGAViewGetter(object,"vPlayer",object);
                         if([media isKindOfClass:objc_lookUpClass("FQVPlayer")])target=media;
@@ -497,6 +518,9 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 BOOL wasTransferring=(HGAPlayerState(object,NO).transferFlags & (selector==@selector(didMoveToSuperview)?1u:2u))!=0;
                 HGAFinishPlayerTransfer(object,selector);
                 if ([(UIView *)object window]) {
+                    if(playerCanvas)HGAPadRepairCellPoster(object);
+                    UIView *media=playerCanvas ? HGReadObjectGetter(object,"vPlayer") : [(UIView *)object superview];
+                    if([media isKindOfClass:objc_lookUpClass("FQVPlayer")])HGAPadRepairMountedMedia(media,YES);
                     if(playerCanvas && selector==@selector(didMoveToWindow))HGARecordCellPlaybackStart(object);
                     HGRefreshVideoBackdropForPlayer(object);
                     if(wasTransferring)
@@ -586,6 +610,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             }
             if(mediaPlayer) {
                 if(NSThread.isMainThread && [(UIView *)object window] && !HGAApplying) {
+                    if(selector==sel_registerName("videoEngineReadyToDisPlay:"))HGAPadRepairMountedMedia(object,YES);
                     if(HGAppearanceFlag(@"player.fullscreen") && HGAPlayerLandscapeSize([(UIView *)object window].bounds.size)) {
                         for(UIView *sub in [(UIView *)object subviews])
                             if([NSStringFromClass(sub.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(sub))
@@ -1030,6 +1055,12 @@ static void HGAPadInstallWindowSceneReconciler(void) {
                 CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
                 if (HGAPadRectNeedsSceneReconcile(win.frame, win.bounds, sceneBounds)) {
                     reconcileWindowNow(win, sceneBounds);
+                } else if(sceneBounds.size.height>=600 && sceneBounds.size.width>sceneBounds.size.height &&
+                          CGSizeEqualToSize(sceneBounds.size,win.bounds.size)) {
+                    // At cold launch UIKit can correct the window itself after
+                    // the feed has already attached portrait-sized children.
+                    NSValue *last=objc_getAssociatedObject(win,&lastSceneSizeKey);
+                    if(!CGSizeEqualToSize(last.CGSizeValue,sceneBounds.size))notifySyncedScene(win,sceneBounds);
                 }
             }
             if (origLayout) ((void (*)(id, SEL))origLayout)(win, @selector(layoutSubviews));
@@ -1116,6 +1147,8 @@ void HGInstallAppearance(void) {
         Class playComponent=objc_lookUpClass("FQVShortVideoListVCPlayComponent");
         if(playComponent)HGAHook(playComponent,sel_registerName("cellView:vPlayerReadyToDisplay:"),"v32@0:8@16@24",NO);
         Class playerComponent=objc_lookUpClass("FQVShortVideoListVCPlayerComponent");
+        if(playerComponent)HGAHook(playerComponent,sel_registerName("videoPlayerViewFrameWithModel:"),
+            "{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16",NO);
         Class resolutionItem=objc_lookUpClass("FQVPlayerEngineDataResolutionItem");
         if(playerComponent && resolutionItem) {
             HGAHook(resolutionItem,sel_registerName("finalResolutionTypeWithSupportResolutions:videoModel:"),"Q32@0:8@16@24",NO);
@@ -1156,6 +1189,9 @@ void HGInstallAppearance(void) {
             if (!originalMetalFrame) {
                 IMP update=imp_implementationWithBlock(^(UIView *surface,CGRect frame) {
                     CGRect previous=surface.frame;
+                    if(frame.size.width>=600 && surface.superview.bounds.size.width>frame.size.width+1 &&
+                       !surface.layer.mask && CGAffineTransformIsIdentity(surface.transform) && surface.superview.subviews.count==1)
+                        frame=HGAPadMetalPictureRect(surface.superview,frame);
                     ((void (*)(id,SEL,CGRect))originalMetalFrame)(surface,@selector(setFrame:),frame);
                     if (surface.window && !CGRectEqualToRect(previous,surface.frame) &&
                         [surface.superview isKindOfClass:objc_lookUpClass("TTPlayerView")]) {
@@ -1336,6 +1372,7 @@ void HGInstallAppearance(void) {
                 if (!originalRendererFrame) {
                     IMP update=imp_implementationWithBlock(^(UIView *renderer,CGRect frame) {
                         CGRect previous=renderer.frame;
+                        frame=HGAPadFeedPlayerRect(renderer,frame);
                         ((void (*)(id,SEL,CGRect))originalRendererFrame)(renderer,@selector(setFrame:),frame);
                         if (renderer.window && !CGRectEqualToRect(previous,renderer.frame) &&
                             !HGAppearancePlayerIsTransferring(renderer) && !HGAApplying)
