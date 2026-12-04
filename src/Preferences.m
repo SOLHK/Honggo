@@ -5,7 +5,15 @@
 #import <dispatch/dispatch.h>
 
 NSString *const HGPreferencesErrorDomain = @"org.honggo.preferences";
+NSString *const HGPauseNextLaunchKey = @"Honggo.Diagnostics.PauseNextLaunch";
 const NSUInteger HGPreferencesMaximumBytes = 64 * 1024;
+
+BOOL HGConsumeNextLaunchPause(void) {
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    if (![defaults boolForKey:HGPauseNextLaunchKey]) return NO;
+    [defaults removeObjectForKey:HGPauseNextLaunchKey];
+    return YES;
+}
 
 typedef struct {
     NSString *identifier;

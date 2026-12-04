@@ -239,6 +239,8 @@ static void HGRunPlaybackDiagnosticsChecks(void (^check)(BOOL, NSString *)) {
     SEL model = @selector(videoListVCContextPlayModelDidUpdatedNotifyAtScrollEnd:);
     SEL state = @selector(videoListVCContextPlayStateDidUpdated:);
     SEL finish = @selector(shouldInterceptVideoFinishWithContext:videoDataModel:);
+    SEL likeOperation=@selector(performDiggWithData:request:completion:);
+    IMP nativeLike=class_getMethodImplementation(SSShortVideoDiggManager.class,likeOperation);
     IMP cleanBefore = class_getMethodImplementation(SSBizVideoPatchAdService.class, clean);
     IMP modelBefore = class_getMethodImplementation(SSBizVideoPatchAdService.class, model);
     IMP stateBefore = class_getMethodImplementation(SSBizVideoPauseAdManager.class, state);
@@ -266,16 +268,19 @@ static void HGRunPlaybackDiagnosticsChecks(void (^check)(BOOL, NSString *)) {
         @"disabled playback tracing preserves the host finish decision and both object identities");
 
     HGSetEnhancedDiagnostics(YES);
+    HGInstallPlaybackDiagnostics();
+    check(class_getMethodImplementation(SSShortVideoDiggManager.class,likeOperation)==nativeLike,
+        @"enabling diagnostics and reinstalling observers leaves the native like operation untouched");
     SSShortVideoDiggManager *digg=[SSShortVideoDiggManager new];
     digg.error=[BDRpcError errorWithDomain:NSURLErrorDomain code:-1009 userInfo:nil];
     digg.response=[FQCRpcDoArticleActionResponse new];
-    digg.response.code=403;
+    digg.response.code=103008;
     __block NSUInteger steps=0;
     [digg performDiggWithData:^{steps++;} request:^{steps++;}
         completion:^(BDRpcError *error,FQCRpcDoArticleActionResponse *response,BOOL flag) {
-            if (error==digg.error && response==digg.response && flag) steps++;
+            if (error==digg.error && response==digg.response && response.code==103008 && flag) steps++;
         }];
-    check(steps==3,@"like failure observation forwards the original data, request, error, response and flag exactly once");
+    check(steps==3,@"the host runs the like data, request and rejected completion once with its original result");
     [patch videoListVCContextDidChangeCleanMode:context isCleanMode:YES];
     check(patch.cleanCalls == 2 && patch.lastCleanMode && patch.lastContext == context,
         @"enabled playback tracing preserves entering clean mode and original call count");

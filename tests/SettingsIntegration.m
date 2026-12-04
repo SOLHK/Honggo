@@ -506,8 +506,25 @@ static NSArray<UIView *> *HGFindMenus(UIView *view) {
         if (!opened) { completion(); return; }
         UITableViewController *logs=(id)navigation.topViewController;
         UITableViewCell *clear=[logs tableView:logs.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:2]];
-        [self check:[logs.tableView numberOfRowsInSection:0]==2 &&
+        [self check:[logs.tableView numberOfRowsInSection:0]==3 &&
             [clear.accessibilityIdentifier isEqual:@"honggo.diagnostics.clear"] name:@"log management retains both exports and clearing"];
+        NSIndexPath *pause=[NSIndexPath indexPathForRow:2 inSection:0];
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:HGPauseNextLaunchKey];
+        [logs.tableView scrollToRowAtIndexPath:pause atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+        [logs.tableView layoutIfNeeded];
+        UITableViewCell *row=[logs.tableView cellForRowAtIndexPath:pause];
+        BOOL reachable=[row.accessibilityIdentifier isEqual:@"honggo.diagnostics.pauseNextLaunch"] &&
+            (row.accessibilityTraits & UIAccessibilityTraitButton)!=0;
+        [logs tableView:logs.tableView didSelectRowAtIndexPath:pause];
+        BOOL marked=[logs tableView:logs.tableView cellForRowAtIndexPath:pause].accessoryType==UITableViewCellAccessoryCheckmark;
+        [logs tableView:logs.tableView didSelectRowAtIndexPath:pause];
+        BOOL cancelled=!HGConsumeNextLaunchPause();
+        [logs tableView:logs.tableView didSelectRowAtIndexPath:pause];
+        BOOL firstLaunch=HGConsumeNextLaunchPause();
+        [self check:reachable && marked && cancelled && firstLaunch && !HGConsumeNextLaunchPause()
+            name:@"the same-install comparison can be cancelled and skips exactly one cold launch"];
+        [logs.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]
+                             atScrollPosition:UITableViewScrollPositionTop animated:NO];
         [self runExportOn:logs from:settings completion:completion];
     }];
 }

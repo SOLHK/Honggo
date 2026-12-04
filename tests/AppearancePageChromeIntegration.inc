@@ -664,12 +664,15 @@ static id HGACopyMineSidebarFixture(id self,SEL cmd,signed char visible,signed c
 @end
 @interface SSMinePageKMPDepend : NSObject
 @property(nonatomic,strong) NSMutableDictionary *controllerHandle;
+@property(nonatomic,strong) NSMutableDictionary *badgeVisibility;
+- (void)updateSidebarItemRedDotForCellType:(NSInteger)type show:(BOOL)shown;
 - (void)attachControllerHandle:(NSMutableDictionary *)handle;
 - (void)setSidebarItemVisibleForCellType:(NSInteger)type visible:(BOOL)visible;
 - (void)notifyFunctionDataChanged;
 - (void)notifySidebarEntryStateChanged;
 @end
 @implementation SSMinePageKMPDepend
+- (void)updateSidebarItemRedDotForCellType:(NSInteger)type show:(BOOL)shown { self.badgeVisibility[@(type)]=@(shown); }
 - (void)attachControllerHandle:(NSMutableDictionary *)handle { self.controllerHandle=handle; }
 - (void)setSidebarItemVisibleForCellType:(NSInteger)type visible:(BOOL)visible { self.controllerHandle[@(type)]=@(visible); }
 - (void)notifyFunctionDataChanged {}
@@ -1955,6 +1958,15 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Check([drawer.controllerHandle[@129] isEqual:@NO],@"restoring the scanner preserves the host's own hidden state");
     [drawer setSidebarItemVisibleForCellType:129 visible:YES];
     Check([drawer.controllerHandle[@129] isEqual:@YES],@"host can show the scanner again after its switch is cleared");
+    drawer.badgeVisibility=[NSMutableDictionary dictionary];
+    [drawer updateSidebarItemRedDotForCellType:135 show:YES];
+    [drawer updateSidebarItemRedDotForCellType:129 show:YES];
+    HGAppearanceSet(@"chrome.hideMessageRedDot",@YES,nil);
+    Check([drawer.badgeVisibility[@135] isEqual:@NO] && [drawer.badgeVisibility[@129] isEqual:@YES],
+        @"the drawer suppresses the comment notification on its own row");
+    [drawer updateSidebarItemRedDotForCellType:135 show:NO];
+    HGAppearanceSet(@"chrome.hideMessageRedDot",@NO,nil);
+    Check([drawer.badgeVisibility[@135] isEqual:@NO],@"reopening the switch uses the latest native unread visibility");
     [drawer attachControllerHandle:nil];
     nativeMine.sidebarSnapshot=[HGAMineSidebarSnapshotFixture new];
     nativeMine.sidebarSnapshot.isVisible=1;nativeMine.sidebarSnapshot.showRedDot=1;
@@ -2503,6 +2515,45 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
             padHomeWrapper.clipsToBounds,padHomeMedia.clipsToBounds,padHomeRender.clipsToBounds,
             padHomeGrad.layer.opacity,restoredLandscapeClips);
     }
+    // The landscape home feed also plays a vertical, height-fitted picture.
+    // Reverse-drag and settle on the same episode as in the device recording.
+    padHomeFeed.contentSize=CGSizeMake(1180,3*735);
+    padHomeCell.frame=CGRectMake(0,735,1180,735);
+    padHomeCanvas.backgroundColor=[UIColor colorWithWhite:0.1 alpha:1];
+    CGFloat columnWidth=735.0*9/16;
+    padHomeRender.frame=CGRectMake((1180-columnWidth)/2,0,columnWidth,735);
+    padMetal.frame=padHomeRender.bounds;
+    BOOL continuousColumn=YES;
+    for(NSNumber *offset in @[@735,@700,@470,@700,@735]) {
+        padHomeFeed.contentOffset=CGPointMake(0,offset.doubleValue);
+        [padBackdrop refreshWithBranches:@[padHomeList.view] root:padTab.view bar:padBar active:YES];
+        CGRect picture=[padMetal.layer convertRect:padMetal.bounds toLayer:padHomeCanvas.layer];
+        continuousColumn &= !padHomeFeed.clipsToBounds && fabs(CGRectGetMidX(picture)-590)<0.75 &&
+            fabs(picture.size.width-820.0*9/16)<0.75 &&
+            fabs(CGRectGetMinY(picture))<0.75 && fabs(CGRectGetMaxY(picture)-820)<0.75;
+    }
+    Check(continuousColumn,@"a pillarboxed iPad picture reaches the Dock at the same width before, during and after a reverse drag");
+    [padHomeRender removeFromSuperview];
+    UIImage *poster=[[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(9,16)]
+        imageWithActions:^(UIGraphicsImageRendererContext *ctx){ [UIColor.greenColor setFill]; UIRectFill(CGRectMake(0,0,9,16)); }];
+    UIImageView *posterView=[[UIImageView alloc] initWithImage:poster];
+    posterView.frame=padHomeCanvas.bounds;
+    posterView.contentMode=UIViewContentModeScaleAspectFit;
+    padHomeMedia.coverImageView=posterView;
+    [padHomeMedia addSubview:posterView];
+    [padBackdrop updateFeed];
+    Check(!padHomeFeed.clipsToBounds && posterView.contentMode==UIViewContentModeScaleAspectFit &&
+        fabs(CGRectGetMaxY(posterView.frame)-820)<0.75,
+        @"the native aspect-fit poster keeps the same side bars when the renderer is transferred");
+    [posterView removeFromSuperview];
+    padHomeMedia.coverImageView=nil;
+    padHomeFeed.contentOffset=CGPointMake(0,700);
+    [padBackdrop updateFeed];
+    UIView *fallback=Find(padHomeList.view,@"honggo.video.matte");
+    Check(padHomeFeed.clipsToBounds && fallback && !fallback.hidden &&
+        [fallback.backgroundColor isEqual:padHomeCanvas.backgroundColor],
+        @"without a usable picture the moving landscape page keeps its matte and its captions clipped");
+    [padBackdrop restore];
     [padHomeList willMoveToParentViewController:nil];
     [padHomeList.view removeFromSuperview];
     [padHomeList removeFromParentViewController];

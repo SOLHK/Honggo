@@ -1073,6 +1073,7 @@ void HGAppearanceRefresh(void) {
     HGARefreshCleanPlayback();
     HGARefreshAssets();
     HGARefreshMinePublishVisibility();
+    HGARefreshMessageDots();
     for(id depend in HGAMineDrawerOwners.allObjects)HGAApplyMineDrawerPreferences(depend);
     // A zero-height shortcut owner may no longer have a visible cell to
     // invalidate itself when a switch is turned back on.
@@ -1118,6 +1119,7 @@ void HGInstallAppearance(void) {
             HGAHook(controlComponent,tap,"v36@0:8@16B24@28",NO);
             HGACleanTapInstalled=HGAHooks[@"FQVShortVideoListVCControlViewComponent/controlView:singleTapPlay:model:"]!=nil;
         }
+        HGAInstallMessageDotHooks();
         HGAInstallMineShortcutHooks();
         HGAInstallMineOffscreenQuiescence();
         HGAInstallFinderShortcutHook();

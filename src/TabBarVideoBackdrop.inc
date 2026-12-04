@@ -18,6 +18,7 @@ typedef struct {
     CGRect frame;
     CGRect appliedFrame;
     UIViewContentMode contentMode;
+    UIViewContentMode appliedContentMode;
 } HGVideoPortraitCover;
 
 @interface HGVideoBackdrop ()
@@ -255,6 +256,22 @@ static BOOL HGVideoBackdropCenteredPortrait(CGRect frame, CGRect viewport) {
         fabs(CGRectGetMidY(frame)-CGRectGetMidY(viewport))<=0.75;
 }
 
+// A vertical clip on a landscape iPad can occupy a narrow, height-fitted
+// column. Its side bars belong to the page, outside the video.
+static BOOL HGVideoBackdropPillarboxedPortrait(CGRect picture, CGRect viewport) {
+    return viewport.size.width>viewport.size.height && picture.size.width>0 &&
+        picture.size.height>picture.size.width &&
+        fabs(CGRectGetMidX(picture)-CGRectGetMidX(viewport))<=1.5 &&
+        fabs(CGRectGetMinY(picture)-CGRectGetMinY(viewport))<=1.5 &&
+        fabs(CGRectGetMaxY(picture)-CGRectGetMaxY(viewport))<=1.5;
+}
+
+static CGRect HGVideoBackdropPortraitTarget(CGRect picture, CGRect viewport, CGRect full) {
+    if (!HGVideoBackdropPillarboxedPortrait(picture,viewport)) return full;
+    CGFloat width=picture.size.width*full.size.height/picture.size.height;
+    return CGRectInset(full,(full.size.width-width)/2,0);
+}
+
 // A detail HUD can reserve space for its episode controls below the picture.
 // The native width-fit portrait then sits above the screen's vertical center.
 static BOOL HGDetailInsetPortrait(CGRect picture, CGRect page) {
@@ -267,8 +284,10 @@ static BOOL HGDetailInsetPortrait(CGRect picture, CGRect page) {
 
 // Measure the actual picture, which can extend beyond the native renderer
 // frame. Scaling from the frame instead can zoom a tall source unnecessarily.
-static CATransform3D HGVideoBackdropCoverTransform(CGSize picture, CGRect native, CGRect full) {
-    CGFloat scale=MAX(full.size.width/picture.width,full.size.height/picture.height);
+static CATransform3D HGVideoBackdropCoverTransform(CGSize picture, CGRect native, CGRect viewport, CGRect full) {
+    CGRect pictureRect=CGRectInset(native,(native.size.width-picture.width)/2,(native.size.height-picture.height)/2);
+    CGRect target=HGVideoBackdropPortraitTarget(pictureRect,viewport,full);
+    CGFloat scale=MAX(target.size.width/picture.width,target.size.height/picture.height);
     CATransform3D transform=CATransform3DMakeScale(scale,scale,1);
     transform.m42=CGRectGetMidY(full)-CGRectGetMidY(native);
     return transform;
@@ -290,7 +309,8 @@ static UIView *HGVideoBackdropMetal(UIView *renderer, UIView *player, CGRect vie
     CGRect frame=[renderer convertRect:renderer.bounds toView:player];
     if (HGAppearancePlayerIsTransferring(renderer) || renderer.subviews.count != 1 ||
         renderer.layer.sublayers.count != 1 ||
-        (!HGVideoBackdropSameRect(frame,viewport,0.75) && !HGVideoBackdropCenteredPortrait(frame,viewport)) ||
+        (!HGVideoBackdropSameRect(frame,viewport,0.75) && !HGVideoBackdropCenteredPortrait(frame,viewport) &&
+         !HGVideoBackdropPillarboxedPortrait(frame,viewport)) ||
         !CGPointEqualToPoint(renderer.layer.anchorPoint,CGPointMake(0.5,0.5))) return nil;
     UIView *metal=renderer.subviews.firstObject;
     static Class metalCache;
@@ -788,7 +808,7 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
             if (!tx) { tx=YES; [CATransaction begin]; [CATransaction setDisableActions:YES]; }
             cover.frame=saved.frame;
         }
-        if (cover.contentMode==UIViewContentModeScaleAspectFill) {
+        if (cover.contentMode==saved.appliedContentMode && cover.contentMode!=saved.contentMode) {
             if (!tx) { tx=YES; [CATransaction begin]; [CATransaction setDisableActions:YES]; }
             cover.contentMode=saved.contentMode;
         }
@@ -839,18 +859,17 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
     }
     for (UIImageView *cover in self.portraitCovers) {
         if (![cover isDescendantOfView:canvas] || !HGVideoBackdropCoverVisible(cover,canvas)) continue;
-        if (cover.contentMode != UIViewContentModeScaleAspectFill) return YES;
         NSValue *record = [self.portraitCovers objectForKey:cover];
         if (!record) continue;
         HGVideoPortraitCover applied;
         [record getValue:&applied size:sizeof(applied)];
-        if (!CGRectEqualToRect(cover.frame,applied.appliedFrame)) return YES;
+        if (cover.contentMode!=applied.appliedContentMode || !CGRectEqualToRect(cover.frame,applied.appliedFrame)) return YES;
     }
     // A cover can yield to a newly sized Metal surface during deceleration.
     // Its old transform may still be intact but fit the previous picture size.
     UICollectionView *feed=self.feed;
     CGFloat extra=CGRectGetMaxY(feed.superview.bounds)-CGRectGetMaxY(feed.frame);
-    if (extra<=0.75 || canvas.window.bounds.size.width>=canvas.window.bounds.size.height || CGRectIsEmpty(canvas.bounds) ||
+    if (extra<=0.75 || CGRectIsEmpty(canvas.bounds) ||
         !CGRectIntersectsRect([canvas convertRect:canvas.bounds toView:feed],feed.bounds)) return NO;
     CGRect full=canvas.bounds;
     full.size.height+=extra;
@@ -864,7 +883,7 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
         if (!CATransform3DIsIdentity(current) &&
             !(previous && CATransform3DEqualToTransform(current,previous.CATransform3DValue))) continue;
         CGRect native=[renderer convertRect:renderer.bounds toView:player];
-        if (!CATransform3DEqualToTransform(current,HGVideoBackdropCoverTransform(metal.bounds.size,native,full)))
+        if (!CATransform3DEqualToTransform(current,HGVideoBackdropCoverTransform(metal.bounds.size,native,canvas.bounds,full)))
             return YES;
     }
     // Newly installed native covers have no saved frame until first acquired.
@@ -877,7 +896,8 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
             !HGVideoBackdropCoverVisible(cover,canvas) || HGVideoBackdropHasHostMask(cover)) continue;
         CGRect native=[cover convertRect:cover.bounds toView:canvas];
         if (CGRectGetMaxY(native)<CGRectGetMaxY(full)-0.75 &&
-            (HGVideoBackdropMatchesViewport(native,canvas.bounds) || HGVideoBackdropCenteredPortrait(native,canvas.bounds)))
+            (HGVideoBackdropMatchesViewport(native,canvas.bounds) || HGVideoBackdropCenteredPortrait(native,canvas.bounds) ||
+             HGVideoBackdropPillarboxedPortrait(native,canvas.bounds)))
             return YES;
     }
     return NO;
@@ -950,7 +970,7 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
         NSValue *previous=[self.portraitRenderers objectForKey:renderer];
         if (!CATransform3DIsIdentity(current) &&
             !(previous && CATransform3DEqualToTransform(current,previous.CATransform3DValue))) continue;
-        CATransform3D transform=HGVideoBackdropCoverTransform(metal.bounds.size,native,full);
+        CATransform3D transform=HGVideoBackdropCoverTransform(metal.bounds.size,native,viewport,full);
         if (!self.portraitRenderers) self.portraitRenderers=[NSMapTable weakToStrongObjectsMapTable];
         if (!previous || !CATransform3DEqualToTransform(previous.CATransform3DValue,transform))
             [self.portraitRenderers setObject:[NSValue valueWithCATransform3D:transform] forKey:renderer];
@@ -987,22 +1007,25 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
             CGPointEqualToPoint(coverHost.layer.anchorPoint, CGPointMake(0.5, 0.5)) &&
             HGVideoBackdropSameRect(cover.frame, coverHost.bounds, 0.75);
         NSValue *old=[self.portraitCovers objectForKey:cover];
-        HGVideoPortraitCover saved={cover.frame,CGRectZero,cover.contentMode};
+        HGVideoPortraitCover saved={cover.frame,CGRectZero,cover.contentMode,cover.contentMode};
         if (old) {
             [old getValue:&saved size:sizeof(saved)];
             if (!CGRectEqualToRect(cover.frame,saved.appliedFrame)) saved.frame=cover.frame;
-            if (cover.contentMode!=UIViewContentModeScaleAspectFill) saved.contentMode=cover.contentMode;
+            if (cover.contentMode!=saved.appliedContentMode) saved.contentMode=cover.contentMode;
         }
         CGRect nativeCover=[coverHost convertRect:saved.frame toView:coordinateView];
         if ((boundary==canvas && HGDetailInsetPortrait(nativeCover,full)) ||
             HGVideoBackdropMatchesViewport(nativeCover,viewport) || HGVideoBackdropCenteredPortrait(nativeCover,viewport) ||
+            HGVideoBackdropPillarboxedPortrait(nativeCover,viewport) ||
             HGVideoBackdropMatchesViewport(nativeCover,coordinateView.bounds)) {
+            saved.appliedContentMode=viewport.size.width>viewport.size.height && saved.contentMode==UIViewContentModeScaleAspectFit ?
+                UIViewContentModeScaleAspectFit : UIViewContentModeScaleAspectFill;
             if (useHostSublayer) {
                 CATransform3D current = coverHost.layer.sublayerTransform;
                 NSValue *previous = [self.portraitRenderers objectForKey:coverHost];
                 if (CATransform3DIsIdentity(current) ||
                     (previous && CATransform3DEqualToTransform(current, previous.CATransform3DValue))) {
-                    CATransform3D transform = HGVideoBackdropCoverTransform(nativeCover.size, nativeCover, full);
+                    CATransform3D transform = HGVideoBackdropCoverTransform(nativeCover.size,nativeCover,viewport,full);
                     saved.appliedFrame = saved.frame;
                     if (!self.portraitCovers) self.portraitCovers = [NSMapTable weakToStrongObjectsMapTable];
                     BOOL updateSaved = !old;
@@ -1011,13 +1034,13 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
                         [old getValue:&prev size:sizeof(prev)];
                         updateSaved = !CGRectEqualToRect(prev.frame, saved.frame) ||
                             !CGRectEqualToRect(prev.appliedFrame, saved.appliedFrame) ||
-                            prev.contentMode != saved.contentMode;
+                            prev.contentMode != saved.contentMode || prev.appliedContentMode != saved.appliedContentMode;
                     }
                     if (updateSaved)
                         [self.portraitCovers setObject:[NSValue valueWithBytes:&saved objCType:@encode(HGVideoPortraitCover)] forKey:cover];
-                    if (cover.contentMode != UIViewContentModeScaleAspectFill) {
+                    if (cover.contentMode != saved.appliedContentMode) {
                         if (!tx) { tx = YES; [CATransaction begin]; [CATransaction setDisableActions:YES]; }
-                        cover.contentMode = UIViewContentModeScaleAspectFill;
+                        cover.contentMode = saved.appliedContentMode;
                     }
                     if (!self.portraitRenderers) self.portraitRenderers = [NSMapTable weakToStrongObjectsMapTable];
                     if (!previous || !CATransform3DEqualToTransform(previous.CATransform3DValue, transform))
@@ -1033,7 +1056,8 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
                     continue;
                 }
             }
-            saved.appliedFrame=[coordinateView convertRect:full toView:cover.superview];
+            CGRect target=HGVideoBackdropPortraitTarget(nativeCover,viewport,full);
+            saved.appliedFrame=[coordinateView convertRect:target toView:cover.superview];
             if (!self.portraitCovers) self.portraitCovers=[NSMapTable weakToStrongObjectsMapTable];
             BOOL updateSaved = !old;
             if (old) {
@@ -1041,13 +1065,13 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
                 [old getValue:&prev size:sizeof(prev)];
                 updateSaved = !CGRectEqualToRect(prev.frame,saved.frame) ||
                     !CGRectEqualToRect(prev.appliedFrame,saved.appliedFrame) ||
-                    prev.contentMode!=saved.contentMode;
+                    prev.contentMode!=saved.contentMode || prev.appliedContentMode!=saved.appliedContentMode;
             }
             if (updateSaved)
                 [self.portraitCovers setObject:[NSValue valueWithBytes:&saved objCType:@encode(HGVideoPortraitCover)] forKey:cover];
-            if (cover.contentMode!=UIViewContentModeScaleAspectFill) {
+            if (cover.contentMode!=saved.appliedContentMode) {
                 if (!tx) { tx=YES; [CATransaction begin]; [CATransaction setDisableActions:YES]; }
-                cover.contentMode=UIViewContentModeScaleAspectFill;
+                cover.contentMode=saved.appliedContentMode;
             }
             if (!CGRectEqualToRect(cover.frame,saved.appliedFrame)) {
                 if (!tx) { tx=YES; [CATransaction begin]; [CATransaction setDisableActions:YES]; }
@@ -1172,6 +1196,7 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
     // Keep the page stride native. Both attached pages use a fixed full
     // picture size before, during and after a swipe.
     CGFloat extra=MAX(0,CGRectGetMaxY(feed.superview.bounds)-CGRectGetMaxY(feed.frame));
+    BOOL landscape=feed.window.bounds.size.width>feed.window.bounds.size.height;
     UIView *topCanvas=topCell!=cell ? HGVideoBackdropCanvas(topCell,feed,CGRectGetMinY(feed.bounds)+0.75) : nil;
     NSMutableSet *active=[NSMutableSet set];
     CGRect full=canvas.bounds;
@@ -1211,7 +1236,7 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
                     clipTopSeam=YES;
                     topClipHeight=CGRectGetHeight(topCanvas.bounds);
                 }
-            } else if (advance<extra && cell && !HGVideoBackdropLooksPortrait(topCanvas)) {
+            } else if (advance<extra && cell && (!landscape || portrait) && !HGVideoBackdropLooksPortrait(topCanvas)) {
                 // Extend a landscape top page's opaque matte smoothly across the
                 // Dock transition zone [0, extra] so the lower video never jumps
                 // into the Dock at 1px of drag or lingers during reverse settling.
@@ -1229,7 +1254,7 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
             }
         }
     }
-    UIColor *matte=!portrait && extra>0.75 ? HGVideoBackdropMatte(canvas) : nil;
+    UIColor *matte=(!portrait || landscape) && extra>0.75 ? HGVideoBackdropMatte(canvas) : nil;
     UIColor *underlayColor=[self pagingMatteForCanvas:canvas frame:cellFrame color:matte topCanvas:topCanvas topFrame:topFrame];
     [self updateUnderlay:underlayColor];
     if (showTopMatte) {
@@ -1240,7 +1265,9 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
     }
     [self restorePortraitExcept:active];
 
-    BOOL overflows=extra>0.75 && (portrait || keepUpperPicture || (cell && HGVideoBackdropCrossesBottom(feed,cellFrame)));
+    // Opening an unrecognized landscape page's clip for motion alone lets
+    // its native captions flash behind the Dock until the scroll settles.
+    BOOL overflows=extra>0.75 && (portrait || keepUpperPicture || (!landscape && cell && HGVideoBackdropCrossesBottom(feed,cellFrame)));
     NSMutableSet<CALayer *> *keepSeamMasks=[NSMutableSet set];
     if (overflows) {
         if (clipTopSeam) {

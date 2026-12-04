@@ -822,6 +822,8 @@ static NSUInteger HGAFinderHiddenMask(NSArray *titles) {
     return mask;
 }
 
+#include "AppearanceMessageDots.inc"
+
 static IMP HGAOriginalMineFunctionItems,HGAOriginalMineFunctionSnapshot;
 static IMP HGAOriginalMineSidebarSnapshot;
 static IMP HGAOriginalMineSkinSwitch,HGAOriginalMinePublishUpdate;
@@ -868,7 +870,11 @@ static void HGARefreshMinePublishVisibility(void) {
 // MoreSelectionItem is appended by Compose, outside functionItems. The same
 // immutable Kotlin state also supplies the profile title bar's sidebar entry.
 static id HGAMineSidebarSnapshot(UIViewController *owner,SEL cmd,id depend) {
-    id original=((id (*)(id,SEL,id))HGAOriginalMineSidebarSnapshot)(owner,cmd,depend);
+    BOOL previousDots=HGAFilteringMessageDots;
+    HGAFilteringMessageDots=HGAppearanceFlag(@"chrome.hideMessageRedDot");
+    id original;
+    @try { original=((id (*)(id,SEL,id))HGAOriginalMineSidebarSnapshot)(owner,cmd,depend); }
+    @finally { HGAFilteringMessageDots=previousDots; }
     if(!HGAMineHidesMore() || depend!=HGReadObjectGetter(owner,"minePageKMPDepend"))return original;
     SEL copy=sel_registerName("doCopyIsVisible:showRedDot:");
     SEL visible=sel_registerName("isVisible"), dot=sel_registerName("showRedDot");
@@ -903,11 +909,14 @@ static NSArray *HGAMineFunctionItems(id owner,SEL cmd) {
 
 static id HGAMineFunctionSnapshot(id owner,SEL cmd) {
     BOOL previous=HGAMineSnapshotInFlight;
+    BOOL previousDots=HGAFilteringMessageDots;
     HGAMineSnapshotInFlight=YES;
+    HGAFilteringMessageDots=HGAppearanceFlag(@"chrome.hideMessageRedDot");
     @try {
         return ((id (*)(id,SEL))HGAOriginalMineFunctionSnapshot)(owner,cmd);
     } @finally {
         HGAMineSnapshotInFlight=previous;
+        HGAFilteringMessageDots=previousDots;
     }
 }
 
@@ -1358,12 +1367,15 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
         if([depend isKindOfClass:type] && method && !strcmp(method_getTypeEncoding(method),"v16@0:8")) {
             NSUInteger mask=HGAppearanceFlag(@"mine.hide.shortcut.row") ? 1UL<<HGAMineShortcuts().count : 0;
             NSArray *keys=HGAMineShortcuts();
+            NSUInteger messageBit=1UL<<(keys.count+1);
+            if(HGAppearanceFlag(@"chrome.hideMessageRedDot"))mask|=messageBit;
             for(NSUInteger index=0;index<keys.count;index++)
                 if(HGAppearanceFlag([@"mine.hide.shortcut." stringByAppendingString:keys[index]]))mask|=1UL<<index;
             NSNumber *previous=objc_getAssociatedObject(depend,&HGAMineShortcutMaskKey);
             if(mask!=previous.unsignedIntegerValue) {
                 NSUInteger moreBits=(1UL<<(keys.count-1)) | (1UL<<keys.count);
                 BOOL refreshEntry=((mask & moreBits)!=0)!=((previous.unsignedIntegerValue & moreBits)!=0);
+                refreshEntry|=((mask^previous.unsignedIntegerValue)&messageBit)!=0;
                 if(refreshEntry)objc_setAssociatedObject(controller,&HGAMineEntryStateKey,nil,OBJC_ASSOCIATION_RETAIN);
                 objc_setAssociatedObject(depend,&HGAMineShortcutMaskKey,@(mask),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 __weak id weakDepend=depend;

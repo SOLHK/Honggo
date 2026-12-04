@@ -138,11 +138,11 @@ static NSArray<NSDictionary *> *HGDiagnosticActions(void) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.session ? 2 : 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 2) return 1;
-    return section == 0 ? (self.session ? 1 : 2) : (NSInteger)(self.session ? self.events.count : self.sessions.count);
+    return section == 0 ? (self.session ? 1 : 3) : (NSInteger)(self.session ? self.events.count : self.sessions.count);
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (section == 2) return nil;
-    return section == 0 ? @"导出" : self.session ? @"最近事件" : @"启动会话";
+    return section == 0 ? (self.session ? @"导出" : @"导出与排查") : self.session ? @"最近事件" : @"启动会话";
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section != 1) return nil;
@@ -167,6 +167,14 @@ static NSArray<NSDictionary *> *HGDiagnosticActions(void) {
         cell.textLabel.textColor=UIColor.systemRedColor;
         cell.textLabel.enabled=!self.exporting;
         cell.accessibilityIdentifier=@"honggo.diagnostics.clear";
+    } else if (path.section == 0 && !self.session && path.row == 2) {
+        BOOL paused=[NSUserDefaults.standardUserDefaults boolForKey:HGPauseNextLaunchKey];
+        cell.textLabel.text=@"下次启动暂停 Honggo";
+        cell.detailTextLabel.text=@"完全退出红果后重新打开，可在同一个安装包里对照点赞。再退出并打开一次，插件会自动恢复。";
+        cell.accessibilityIdentifier=@"honggo.diagnostics.pauseNextLaunch";
+        cell.accessoryType=paused ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        cell.accessibilityTraits|=UIAccessibilityTraitButton;
+        cell.accessibilityValue=paused ? @"已开启" : @"已关闭";
     } else if (path.section == 0) {
         BOOL available = self.session || path.row == 0 || self.hasUnexpected;
         cell.textLabel.text = self.session ? @"导出此会话" : path.row == 0 ? @"导出最近 1 小时日志" : @"导出上一次异常结束的会话";
@@ -209,6 +217,13 @@ static NSArray<NSDictionary *> *HGDiagnosticActions(void) {
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
+    if (path.section == 0 && !self.session && path.row == 2) {
+        NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+        if ([defaults boolForKey:HGPauseNextLaunchKey]) [defaults removeObjectForKey:HGPauseNextLaunchKey];
+        else [defaults setBool:YES forKey:HGPauseNextLaunchKey];
+        [tableView reloadRowsAtIndexPaths:@[path] withRowAnimation:UITableViewRowAnimationNone];
+        return;
+    }
     if (path.section == 2) {
         if (!self.exporting && self.clearLogs) self.clearLogs();
         return;

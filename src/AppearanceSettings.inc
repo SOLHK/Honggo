@@ -444,7 +444,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     } else if([self.group isEqual:@"dock.hide"]) {
         HGAAddDefs(rows,@[@"dock.hide.home",@"dock.hide.theater",@"dock.hide.store",@"dock.hide.mine"]);
     } else if([self.group isEqual:@"chrome"]) {
-        HGAAddDefs(rows,@[@"chrome.hideStatusBar"]);
+        HGAAddDefs(rows,@[@"chrome.hideStatusBar",@"chrome.hideMessageRedDot"]);
         section(@"顶部导航");
         HGAAddDefs(rows,@[@"player.headerGlass",@"player.headerStyle",@"player.headerSelectionStyle",@"player.headerSelectionColor",@"player.hideFollowRecommendUsers"]);
         [rows addObject:HGASubpage(@"@group.chrome.hide",@"顶部按钮与频道显示",@"菜单、频道与搜索")];
@@ -613,6 +613,8 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         cell.accessoryView=toggle;
         if([key isEqual:@"chrome.hideStatusBar"])
             cell.detailTextLabel.text=@"在红果内隐藏系统时间、网络信号和电量图标。";
+        if([key isEqual:@"chrome.hideMessageRedDot"])
+            cell.detailTextLabel.text=@"隐藏消息、评论通知及其在「我的」入口汇总的红点。消息仍可正常查看。";
         if([key isEqual:@"player.fullscreen"])
             cell.detailTextLabel.text=@"横屏播放宽画幅视频时铺满。竖屏短剧已默认等比铺满。";
         if([key isEqual:@"player.disableAutoEnterSeries"])
@@ -675,6 +677,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
 - (void)save:(NSString *)key value:(id)value {
     NSError *error=nil;
     BOOL autoEnableMaster=!HGAppearanceEnabled() && ![key isEqual:@"enabled"] && ![key isEqual:@"chrome.hideStatusBar"] &&
+        ![key isEqual:@"chrome.hideMessageRedDot"] &&
         ![key isEqual:@"player.homePreviewRepair"] && ![key isEqual:@"player.hideExitCollectPopup"] &&
         (![self.group hasPrefix:@"setting."] || [key hasPrefix:@"mine.settings.show."]);
     NSString *area=@{@"dock.style":@"dock.enabled",@"player.headerStyle":@"player.headerGlass",

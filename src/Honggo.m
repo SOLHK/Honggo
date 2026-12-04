@@ -75,6 +75,7 @@ __attribute__((constructor)) static void HGStart(void) {
         if (![bundle.executableURL.lastPathComponent isEqualToString:@"Eggplant"]) {
             return;
         }
+        if (HGConsumeNextLaunchPause()) return;
 
         id build = [bundle objectForInfoDictionaryKey:@"CFBundleVersion"];
         NSString *hostBuild = [build isKindOfClass:NSString.class] ? build : @"unknown";

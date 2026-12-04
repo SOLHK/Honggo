@@ -27,7 +27,9 @@ typedef NS_ENUM(NSUInteger, HGFeature) {
 
 FOUNDATION_EXPORT NSString *const HGPreferencesErrorDomain;
 FOUNDATION_EXPORT NSString *const HGSidebarGameChanged;
+FOUNDATION_EXPORT NSString *const HGPauseNextLaunchKey;
 FOUNDATION_EXPORT const NSUInteger HGPreferencesMaximumBytes;
+BOOL HGConsumeNextLaunchPause(void);
 
 NSString *HGFeatureIdentifier(HGFeature feature);
 NSString *HGFeatureTitle(HGFeature feature);

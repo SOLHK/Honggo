@@ -89,6 +89,22 @@ static NSUInteger nativeGameInitializations;
 @property(nonatomic) BOOL isInShortVideoHomePage;
 @end
 @implementation SSBizVideoAdInsertMaterielData @end
+@interface HGAdContextFixture : NSObject
+@property(nonatomic) NSInteger sceneType;
+@end
+@implementation HGAdContextFixture @end
+@interface HGAdContentFixture : NSObject
+@property(nonatomic,strong) HGAdContextFixture *context;
+@end
+@implementation HGAdContentFixture @end
+@interface HGAdMaterialFixture : NSObject
+@property(nonatomic,strong) HGAdContentFixture *contentModel;
+@end
+@implementation HGAdMaterialFixture @end
+@interface SSShortVideoInsertModel : NSObject
+@property(nonatomic,strong) HGAdMaterialFixture *materielData;
+@end
+@implementation SSShortVideoInsertModel @end
 @interface HGHomepageInsertFixture : NSObject
 @property(nonatomic) NSUInteger accepted;
 - (NSInteger)insertModel:(id)model videoIndex:(NSInteger)index isAfter:(BOOL)after;
@@ -1137,6 +1153,15 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
         [[homepageAds homepageCard:@"external-game" cached:NO] isEqual:@"external-game"] &&
         homepageAds.cacheLookups==2 && homepageAds.requests==1
         name:@"an explicit feed opt-out keeps the original homepage cache and request paths"];
+    SSShortVideoInsertModel *sdk=[SSShortVideoInsertModel new];
+    sdk.materielData=[HGAdMaterialFixture new];
+    sdk.materielData.contentModel=[HGAdContentFixture new];
+    HGAdContextFixture *context=[HGAdContextFixture new];
+    context.sceneType=2;sdk.materielData.contentModel.context=context;
+    HGHomepageInsertFixture *stockQueue=[FQVShortVideoListVCInsertComponent new];
+    [self check:[stockQueue insertModel:sdk videoIndex:7 isAfter:YES]==7 &&
+        [stockQueue insertModel:sdk videoDataModelUUID:8]==8 && stockQueue.accepted==2
+        name:@"the disabled feed filter forwards both SDK homepage insertion paths"];
     [self checkSidebarGameCenterWithGames:games];
     [self checkProfileShortcutColumns];
     [self checkScreenshotShopping];
@@ -1196,6 +1221,19 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
         prepared.isInShortVideoHomePage=NO;
         preserved &= [queue insertModel:prepared videoIndex:7 isAfter:YES]==7 &&
             [queue insertModel:@"ordinary drama" videoDataModelUUID:8]==8 && queue.accepted==2;
+        sdk.materielData.contentModel.context=context;
+        for (NSNumber *scene in @[@2,@3]) {
+            context.sceneType=scene.integerValue;
+            preserved &= [queue insertModel:sdk videoIndex:7 isAfter:YES]==2 &&
+                [queue insertModel:sdk videoDataModelUUID:8]==2 && queue.accepted==2;
+        }
+        for (NSNumber *scene in @[@1,@4]) {
+            context.sceneType=scene.integerValue;
+            preserved &= [queue insertModel:sdk videoIndex:7 isAfter:NO]==7 &&
+                [queue insertModel:sdk videoDataModelUUID:8]==8;
+        }
+        sdk.materielData.contentModel.context=nil;
+        preserved &= [queue insertModel:sdk videoDataModelUUID:8]==8 && queue.accepted==7;
     }
     [self check:preserved name:@"both queues reject a prepared homepage ad with the native decline result and preserve unrelated insertions"];
     [self checkNaturalAdInsertionEnabled:YES original:originalNaturalInsert];

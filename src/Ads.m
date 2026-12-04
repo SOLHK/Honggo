@@ -614,7 +614,10 @@ static void HGInstallKeywordFeedFilter(void) {
 static void HGInstallHomepageAdModelFilter(void) {
     Class adModel=objc_lookUpClass("SSBizVideoAdInsertMaterielData");
     SEL homepage=sel_registerName("isInShortVideoHomePage");
-    if (!HGAdMethodMatches(adModel,homepage,"B16@0:8")) return;
+    if (!HGAdMethodMatches(adModel,homepage,"B16@0:8")) adModel=Nil;
+    Class sdkModel=objc_lookUpClass("SSShortVideoInsertModel");
+    if (!HGAdMethodMatches(sdkModel,sel_registerName("materielData"),"@16@0:8")) sdkModel=Nil;
+    if (!adModel && !sdkModel && !HGNaturalAdDataClass) return;
     static BOOL installed[2][2];
     const char *owners[]={"FQVShortVideoListVCInsertComponent","FQVShortVideoListVCLandSpaceInsertComponent"};
     const char *selectors[]={"insertModel:videoDataModelUUID:","insertModel:videoIndex:isAfter:"};
@@ -626,8 +629,17 @@ static void HGInstallHomepageAdModelFilter(void) {
         if (!HGAdMethodMatches(owner,sel,encodings[i])) continue;
         __block IMP original=class_getMethodImplementation(owner,sel);
         BOOL (^blocked)(id)=^BOOL(id model) {
-            return HGIsSkippableNaturalAd(model) ||
-                (object_getClass(model)==adModel && ((BOOL(*)(id,SEL))objc_msgSend)(model,homepage));
+            if (HGIsSkippableNaturalAd(model)) return YES;
+            if (adModel && object_getClass(model)==adModel)
+                return ((BOOL(*)(id,SEL))objc_msgSend)(model,homepage);
+            if (!sdkModel || object_getClass(model)!=sdkModel) return NO;
+            // The SDK chooses its homepage card from the content context, including cached ads.
+            id data=HGReadObjectGetter(model,"materielData");
+            id context=HGReadObjectGetter(HGReadObjectGetter(data,"contentModel"),"context");
+            SEL scene=sel_registerName("sceneType");
+            if (!HGAdMethodMatches(object_getClass(context),scene,"q16@0:8")) return NO;
+            NSInteger type=((NSInteger(*)(id,SEL))objc_msgSend)(context,scene);
+            return type==2 || type==3;
         };
         IMP hook=i ? imp_implementationWithBlock(^NSInteger(id target,id model,NSInteger index,BOOL after) {
             if (blocked(model)) return (NSInteger)2;

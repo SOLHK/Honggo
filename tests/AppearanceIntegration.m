@@ -211,13 +211,26 @@
 @implementation SSTabBar
 - (instancetype)initWithFrame:(CGRect)frame{if((self=[super initWithFrame:frame])){_contentView=[[UIView alloc] initWithFrame:self.bounds];[self addSubview:_contentView];}return self;}
 @end
+@interface SSRedDot : NSObject
+@property(nonatomic,copy) NSString *redDotId;
+@property(nonatomic,copy) NSArray<SSRedDot *> *subRedDots;
+@property(nonatomic) BOOL hideInParent, enabled;
+- (BOOL)shouldShow;
+@end
+@implementation SSRedDot
+- (BOOL)shouldShow { return self.enabled; }
+@end
 @interface SSTabBarController : UIViewController
 @property(nonatomic,strong) SSTabBar *customTabBar;
 @property(nonatomic) NSUInteger selectedIndex;
 @property(nonatomic) NSUInteger nativeTaps;
 @property(nonatomic) NSUInteger statusBarUpdates;
+@property(nonatomic,strong) SSRedDot *badge;
+@property(nonatomic) BOOL badgeShown;
+- (void)checkRedDot;
 @end
 @implementation SSTabBarController
+- (void)checkRedDot { self.badgeShown=self.badge.shouldShow; }
 - (void)setNeedsStatusBarAppearanceUpdate {
     self.statusBarUpdates++;
     [super setNeedsStatusBarAppearanceUpdate];
@@ -383,6 +396,34 @@ static void HGRunStatusBarChecks(SSTabBarController *host) {
         root.prefersStatusBarHidden && host.prefersStatusBarHidden==stockHome && feed.prefersStatusBarHidden==stockFeed &&
         fullscreen.prefersStatusBarHidden==stockFullscreen && navigation.prefersStatusBarHidden==stockSettings,
         @"switching off restores the host's hidden preference and its native child delegation");
+    NSIndexPath *messagePath=HGMenuPath(menu,@"chrome.hideMessageRedDot");
+    UITableViewCell *messageCell=messagePath ? [menu.tableView cellForRowAtIndexPath:messagePath] : nil;
+    UISwitch *messageSwitch=(id)messageCell.accessoryView;
+    Check([messageSwitch isKindOfClass:UISwitch.class] && !messageSwitch.on &&
+        [messageSwitch.accessibilityLabel isEqual:@"去除消息红点提示"],
+        @"the message switch is accessible in the visible navigation settings viewport and defaults off");
+    SSRedDot *message=[SSRedDot new], *order=[SSRedDot new], *account=[SSRedDot new];
+    message.redDotId=@"SSRedDotIdMyMessage"; message.enabled=YES;
+    order.redDotId=@"SSRedDotIdMyOrder";
+    account.redDotId=@"SSRedDotIdMy"; account.enabled=YES;
+    account.subRedDots=@[message,order];host.badge=account;
+    [host checkRedDot];
+    BOOL stockBadge=host.badgeShown;
+    messageSwitch.on=YES;[messageSwitch sendActionsForControlEvents:UIControlEventValueChanged];
+    Check(stockBadge && !host.badgeShown && message.shouldShow && account.shouldShow &&
+        [[NSUserDefaults.standardUserDefaults dictionaryForKey:@"Honggo.Appearance.v1"][@"chrome.hideMessageRedDot"] boolValue] &&
+        [HGAppearancePreset(@"glass")[@"chrome.hideMessageRedDot"] boolValue] &&
+        HGAppearanceEnabled()==master && !HGAppearanceFlag(@"chrome.hideStatusBar"),
+        @"toggling the switch refreshes a message-only tab immediately and preserves unread state and independent settings");
+    order.enabled=YES;[host checkRedDot];
+    Check(host.badgeShown,@"a simultaneous order badge is still shown");
+    order.hideInParent=YES;[host checkRedDot];
+    Check(!host.badgeShown,@"a native child excluded from its parent cannot re-enable the message-only tab badge");
+    host.badge=message;[host checkRedDot];
+    Check(!host.badgeShown && message.shouldShow,@"a subsequent native message update keeps its data and hides its dot");
+    messageSwitch.on=NO;[messageSwitch sendActionsForControlEvents:UIControlEventValueChanged];
+    Check(host.badgeShown && !HGAppearanceFlag(@"chrome.hideMessageRedDot"),@"turning the switch off immediately restores a pending message");
+    host.badge=nil;
     [host dismissViewControllerAnimated:NO completion:nil];
     HGBackdropFlushFrames(0.04);
 }
