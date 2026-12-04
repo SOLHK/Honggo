@@ -78,29 +78,6 @@ static UIViewController *HGVideoBackdropOwner(UIView *view) {
     return nil;
 }
 
-static BOOL HGVideoBackdropControllerInSubtree(UIViewController *controller, UIViewController *ancestor) {
-    if (!controller || !ancestor) return NO;
-    for (UIViewController *node = controller; node; node = node.parentViewController)
-        if (node == ancestor) return YES;
-    return NO;
-}
-
-static BOOL HGVideoBackdropIsNavigationTransition(id<UIViewControllerTransitionCoordinator> tc,
-                                                  UIViewController *owner) {
-    if (!tc || !owner) return NO;
-    UINavigationController *nav = owner.navigationController;
-    if (!nav || nav.transitionCoordinator != tc) return NO;
-    for (UIViewController *node = owner; node; node = node.parentViewController) {
-        if (node.isBeingPresented || node.isBeingDismissed) return NO;
-        if (node == nav) break;
-    }
-    UIViewController *fromVC = [tc viewControllerForKey:UITransitionContextFromViewControllerKey];
-    UIViewController *toVC = [tc viewControllerForKey:UITransitionContextToViewControllerKey];
-    if (toVC && HGVideoBackdropControllerInSubtree(owner, toVC)) return YES;
-    if (fromVC && HGVideoBackdropControllerInSubtree(owner, fromVC)) return YES;
-    return !fromVC && !toVC && tc.presentationStyle == UIModalPresentationNone;
-}
-
 static BOOL HGVideoBackdropHasTransition(UIViewController *owner) {
     for (UIViewController *controller = owner; controller; controller = controller.parentViewController) {
         if (controller.isBeingDismissed || controller.isBeingPresented) return YES;
@@ -402,7 +379,13 @@ static BOOL HGVideoBackdropSingleList(UIViewController *owner) {
     id list=HGReadObjectGetter(owner,"listPlayer");
     SEL single=sel_registerName("isSingleSeriesList");
     Method method=class_getInstanceMethod(object_getClass(list),single);
-    return method && !strcmp(method_getTypeEncoding(method),"B16@0:8") && ((BOOL(*)(id,SEL))objc_msgSend)(list,single);
+    if (method && !strcmp(method_getTypeEncoding(method),"B16@0:8") && ((BOOL(*)(id,SEL))objc_msgSend)(list,single)) return YES;
+    // The factory attaches the list player before pushing its controller.
+    // Its native trailer-to-series configuration is available before the HUD.
+    id config=HGReadObjectGetter(list,"config");
+    SEL trailer=sel_registerName("enterSingleSeriesFeedFromTrailer");
+    method=class_getInstanceMethod(object_getClass(config),trailer);
+    return method && !strcmp(method_getTypeEncoding(method),"B16@0:8") && ((BOOL(*)(id,SEL))objc_msgSend)(config,trailer);
 }
 
 static UIView *HGDetailVideoBackdropCanvas(UIView *view);
@@ -845,8 +828,6 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
     if (self.refreshing) return NO;
     if (self.ownsClipping && self.feed.clipsToBounds) return YES;
     if (!canvas) return NO;
-    // Inspect only views whose placement this adapter manages. The full feed
-    // pass still revalidates the native geometry before restoring anything.
     for (UIView *renderer in self.portraitRenderers) {
         if (![renderer isDescendantOfView:canvas] || !CATransform3DIsIdentity(renderer.layer.sublayerTransform)) continue;
         NSValue *applied = [self.portraitRenderers objectForKey:renderer];
@@ -865,12 +846,46 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
         [record getValue:&applied size:sizeof(applied)];
         if (!CGRectEqualToRect(cover.frame,applied.appliedFrame)) return YES;
     }
+    // A cover can yield to a newly sized Metal surface during deceleration.
+    // Its old transform may still be intact but fit the previous picture size.
+    UICollectionView *feed=self.feed;
+    CGFloat extra=CGRectGetMaxY(feed.superview.bounds)-CGRectGetMaxY(feed.frame);
+    if (extra<=0.75 || canvas.window.bounds.size.width>=canvas.window.bounds.size.height || CGRectIsEmpty(canvas.bounds) ||
+        !CGRectIntersectsRect([canvas convertRect:canvas.bounds toView:feed],feed.bounds)) return NO;
+    CGRect full=canvas.bounds;
+    full.size.height+=extra;
+    UIView *player=HGVideoBackdropPlayer(canvas);
+    for (UIView *renderer in player.subviews) {
+        if (![renderer isKindOfClass:objc_lookUpClass("TTPlayerView")] || renderer.hidden || renderer.alpha<=0.01) continue;
+        UIView *metal=HGVideoBackdropMetal(renderer,player,canvas.bounds);
+        if (!metal) continue;
+        CATransform3D current=renderer.layer.sublayerTransform;
+        NSValue *previous=[self.portraitRenderers objectForKey:renderer];
+        if (!CATransform3DIsIdentity(current) &&
+            !(previous && CATransform3DEqualToTransform(current,previous.CATransform3DValue))) continue;
+        CGRect native=[renderer convertRect:renderer.bounds toView:player];
+        if (!CATransform3DEqualToTransform(current,HGVideoBackdropCoverTransform(metal.bounds.size,native,full)))
+            return YES;
+    }
+    // Newly installed native covers have no saved frame until first acquired.
+    // Only visible portrait posters that still stop at the native edge need
+    // synchronous work; art on other pages stays on the coalesced path.
+    UIImageView *covers[]={HGVideoBackdropCover(canvas),HGVideoBackdropCover(player)};
+    for (NSUInteger i=0;i<2;i++) {
+        UIImageView *cover=covers[i];
+        if (!HGVideoBackdropPortraitImage(cover) || [self.portraitCovers objectForKey:cover] ||
+            !HGVideoBackdropCoverVisible(cover,canvas) || HGVideoBackdropHasHostMask(cover)) continue;
+        CGRect native=[cover convertRect:cover.bounds toView:canvas];
+        if (CGRectGetMaxY(native)<CGRectGetMaxY(full)-0.75 &&
+            (HGVideoBackdropMatchesViewport(native,canvas.bounds) || HGVideoBackdropCenteredPortrait(native,canvas.bounds)))
+            return YES;
+    }
     return NO;
 }
 
 - (BOOL)fillPortraitInCanvas:(UIView *)canvas viewport:(CGRect)viewport full:(CGRect)full
                    boundary:(UIView *)boundary active:(NSMutableSet *)active {
-    UIView *player=HGVideoBackdropPlayer(canvas);
+    UIView *player=[canvas isKindOfClass:objc_lookUpClass("FQVPlayer")] ? canvas : HGVideoBackdropPlayer(canvas);
     // The series cover belongs to the cell and can be visible before FQVPlayer
     // attaches. Both covers can be present during the native handoff.
     UIImageView *covers[]={HGVideoBackdropCover(canvas),HGVideoBackdropCover(player)};
@@ -1656,7 +1671,7 @@ static UIScrollView *HGVideoBackdropPlayerFeed(UIView *view) {
     return nil;
 }
 
-static char HGDetailVideoBackdropKey;
+static char HGDetailVideoBackdropKey, HGPlaceholderVideoBackdropKey;
 static UIView *HGDetailVideoBackdropCanvas(UIView *view) {
     static Class canvasCache;
     Class canvasClass = HGBackdropResolveClass("FQVShortVideoPlayerCellView", &canvasCache);
@@ -1697,7 +1712,29 @@ static void HGUpdateVideoBackdropForPlayer(UIView *view, BOOL fromLayout) {
         if (!moving || !refreshNow) HGScheduleFeedLayoutRefresh(feed);
         return;
     }
-    if (!canvas) return;
+    if (!canvas) {
+        // The native handoff lends FQVPlayer itself to this controller until
+        // the destination cell binds it. Its own cover and Metal layer can
+        // already be visible here while there is no cell canvas or episode HUD.
+        UIView *media=[view isKindOfClass:objc_lookUpClass("FQVPlayer")] ? view : view.superview;
+        UIView *page=HGPlayerPlaceholderPage(media);
+        HGVideoBackdrop *temporary=objc_getAssociatedObject(media,&HGPlaceholderVideoBackdropKey);
+        if (page.window && HGAppearanceEnabled() && CGRectGetHeight(page.bounds)>CGRectGetWidth(page.bounds) &&
+            HGVideoBackdropSameRect(media.frame,page.bounds,0.75) &&
+            CGSizeEqualToSize(page.bounds.size,page.window.bounds.size)) {
+            if (!temporary) {
+                temporary=[HGVideoBackdrop new];
+                objc_setAssociatedObject(media,&HGPlaceholderVideoBackdropKey,temporary,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            NSMutableSet *active=[NSMutableSet set];
+            [temporary fillPortraitInCanvas:media viewport:media.bounds full:media.bounds boundary:media active:active];
+            [temporary restorePortraitExcept:active];
+        } else if (temporary) {
+            [temporary restore];
+            objc_setAssociatedObject(media,&HGPlaceholderVideoBackdropKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return;
+    }
     if (!detail) {
         UIViewController *owner = HGVideoBackdropOwner(canvas);
         if (!HGAppearanceEnabled() ||
@@ -1719,6 +1756,15 @@ void HGRefreshVideoBackdropForPlayerLayout(UIView *view) {
 
 void HGVideoBackdropPrepareRendererTransfer(UIView *view) {
     if (!NSThread.isMainThread) return;
+    UIView *media=[view isKindOfClass:objc_lookUpClass("FQVPlayer")] ? view : view.superview;
+    HGVideoBackdrop *temporary=objc_getAssociatedObject(media,&HGPlaceholderVideoBackdropKey);
+    if (temporary) {
+        [temporary prepareRendererTransfer:view];
+        if (media==view) {
+            [temporary restore];
+            objc_setAssociatedObject(media,&HGPlaceholderVideoBackdropKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
     HGVideoBackdrop *detail = objc_getAssociatedObject(HGDetailVideoBackdropCanvas(view), &HGDetailVideoBackdropKey);
     [detail prepareRendererTransfer:view];
     UIScrollView *feed = HGVideoBackdropPlayerFeed(view);

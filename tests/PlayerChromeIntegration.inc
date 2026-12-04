@@ -8,17 +8,29 @@
 - (CGRect)convertSeriesNameFrameToView:(UIView *)view {return CGRectMake(4,4,100,20);}
 @end
 
+@class FQVShortVideoProgressFloatView;
 @interface FQVShortVideoVPlayerControlView : UIView <UIGestureRecognizerDelegate>
 @property(nonatomic,strong) UIButton *fullscreenBtn;
 @property(nonatomic) CGRect playerViewFrame;
 @property(nonatomic,strong) UIButton *playBtn;
 @property(nonatomic,strong,readonly) UIPanGestureRecognizer *progressPanGesture;
 @property(nonatomic) NSUInteger nativeClipPasses;
+@property(nonatomic,strong) FQVShortVideoProgressView *progressContainer;
+@property(nonatomic,strong) FQVShortVideoProgressFloatView *progressFloatView;
+@property(nonatomic) BOOL isDragingProgress;
+@property(nonatomic) double lastNativeSeek;
+- (void)beginSlideProgressBar;
+- (void)changeSlideProgressBarWithProgress:(double)value;
+- (void)endSlideProgressBar;
 - (void)handleOutterFeedClipBounds:(BOOL)clip;
 - (CGRect)convertTitleClickableFrameToView:(UIView *)view;
 @end
 @implementation FQVShortVideoVPlayerControlView
 @synthesize progressPanGesture=_progressPanGesture;
+// Match the 7.4.7.32 HUD's begin/change/end contract independently of rail style.
+- (void)beginSlideProgressBar { self.isDragingProgress=YES; }
+- (void)changeSlideProgressBarWithProgress:(double)value { if(self.isDragingProgress)self.lastNativeSeek=value; }
+- (void)endSlideProgressBar { self.isDragingProgress=NO; }
 - (CGRect)convertTitleClickableFrameToView:(UIView *)view {return CGRectMake(4,24,125,20);}
 - (UIPanGestureRecognizer *)progressPanGesture {
     if(!_progressPanGesture) {

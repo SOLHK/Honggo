@@ -226,7 +226,25 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
         [className isEqual:@"FQVShortVideoProgressView"] ||
         [className isEqual:@"SSShortVideoDerivateInfoView"] || [className isEqual:@"SSShortVideoOutterSeriesInfoView"];
     IMP replacement=NULL;
-    if (sharePresentation && !strcmp(encoding,"q16@0:8")) {
+    if (controller && selector==@selector(prefersStatusBarHidden) && !strcmp(encoding,"B16@0:8")) {
+        replacement=imp_implementationWithBlock(^BOOL(UIViewController *owner) {
+            return HGAppearanceFlag(@"chrome.hideStatusBar") || ((BOOL(*)(id,SEL))original)(owner,selector);
+        });
+    } else if (controller && selector==@selector(childViewControllerForStatusBarHidden) && !strcmp(encoding,"@16@0:8")) {
+        replacement=imp_implementationWithBlock(^UIViewController *(UIViewController *owner) {
+            return HGAppearanceFlag(@"chrome.hideStatusBar") ? nil : ((UIViewController *(*)(id,SEL))original)(owner,selector);
+        });
+    } else if (mediaPlayer && selector==@selector(willMoveToSuperview:) && !strcmp(encoding,"v24@0:8@16")) {
+        replacement=imp_implementationWithBlock(^(UIView *media,UIView *destination) {
+            if(NSThread.isMainThread && destination!=media.superview &&
+               [media.superview.nextResponder isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerPlaceholderViewController")]) {
+                HGVideoBackdropPrepareRendererTransfer(media);
+                for(UIView *child in media.subviews)
+                    if([child isKindOfClass:objc_lookUpClass("TTPlayerView")])HGARestorePlayerFill(child);
+            }
+            ((void(*)(id,SEL,id))original)(media,selector,destination);
+        });
+    } else if (sharePresentation && !strcmp(encoding,"q16@0:8")) {
         replacement=imp_implementationWithBlock(^NSInteger(id presenter) {
             NSInteger mode=((NSInteger(*)(id,SEL))original)(presenter,selector);
             return mode==2 && NSThread.isMainThread && HGAInsideFeedShareTap ? 1 : mode;
@@ -273,17 +291,30 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             }
             HGAStartAutomaticCleanForCell(cell,NO);
         });
+    } else if (selector==sel_registerName("setIsDragingProgress:") && !strcmp(encoding,"v20@0:8B16")) {
+        replacement=imp_implementationWithBlock(^(UIView *hud,BOOL dragging) {
+            ((void(*)(id,SEL,BOOL))original)(hud,selector,dragging);
+            if (!NSThread.isMainThread || !HGACleanPages.count || !hud.window) return;
+            UIView *page=[HGACleanPages objectForKey:hud.window].page;
+            if (!page || ![hud isDescendantOfView:page]) return;
+            UIView *rail=HGALazyControlSubview(hud,"_progressContainer","progressContainer");
+            if (rail) {
+                for (UIView *parent=rail.superview; parent && parent!=hud; parent=parent.superview) {
+                    if ([parent isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerBottomView")] ||
+                        [parent isKindOfClass:objc_lookUpClass("SSShortVideoBottomInsertView")])
+                        HGAApplyCleanView(parent);
+                }
+                HGAApplyCleanView(rail);
+                if (dragging) HGARestoreFeedRailDrawing(rail);
+            }
+        });
     } else if (progressStyle && !strcmp(encoding,"v24@0:8Q16")) {
         replacement=imp_implementationWithBlock(^(UIView *progress,NSUInteger state) {
-            BOOL scrubbing=(state==1);
-            BOOL cleanScrub=scrubbing && NSThread.isMainThread && HGAProgressInManualClean(progress);
-            if(NSThread.isMainThread)HGAProgressScrubStateChanged(progress,scrubbing);
             ((void(*)(id,SEL,NSUInteger))original)(progress,selector,state);
-            if(NSThread.isMainThread)HGAReconcileProgressScrubTargets(progress,scrubbing);
             if(!HGAApplying && NSThread.isMainThread && progress.window && !HGFeedSidebarOwnsLayout(progress.window)) {
                 HGAApplying=YES;
                 @try {
-                    if(cleanScrub) {
+                    if(HGAProgressInCleanScrub(progress)) {
                         HGARestoreFeedRailDrawing(progress);
                     } else {
                         HGAUpdateFeedProgressWidth(progress);
@@ -480,20 +511,20 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
         });
     } else if (firstPicture && !strcmp(encoding,"v24@0:8@16")) {
         replacement=imp_implementationWithBlock(^(UIView *cell,UIView *player) {
-            // This native delegate hides the series cover immediately.
-            // Commit real renderer geometry before that handoff.
-                if(NSThread.isMainThread && cell.window && !HGAApplying) {
-                    Class mediaClass=objc_lookUpClass("FQVPlayer");
-                    UIView *media=[player isKindOfClass:mediaClass] ? player : HGReadObjectGetter(cell,"vPlayer");
-                    UIView *target=[media isKindOfClass:mediaClass] && [media isDescendantOfView:cell] ? media : cell;
-                    if(HGAppearanceFlag(@"player.fullscreen") && HGAPlayerLandscapeSize(cell.window.bounds.size)) {
-                        for(UIView *sub in HGADescendants(target,16))
-                            if([NSStringFromClass(sub.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(sub))
-                                HGAApplyFullScreen(sub);
-                    }
-                    HGRefreshVideoBackdropForPlayer(target);
-                }
             ((void(*)(id,SEL,id))original)(cell,selector,player);
+            // Native code hides the cover and notifies its HUD. Fit the surface
+            // left visible by that handoff in the same display transaction.
+            if(NSThread.isMainThread && cell.window && !HGAApplying) {
+                Class mediaClass=objc_lookUpClass("FQVPlayer");
+                UIView *media=[player isKindOfClass:mediaClass] ? player : HGReadObjectGetter(cell,"vPlayer");
+                UIView *target=[media isKindOfClass:mediaClass] && [media isDescendantOfView:cell] ? media : cell;
+                if(HGAppearanceFlag(@"player.fullscreen") && HGAPlayerLandscapeSize(cell.window.bounds.size)) {
+                    for(UIView *sub in HGADescendants(target,16))
+                        if([NSStringFromClass(sub.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(sub))
+                            HGAApplyFullScreen(sub);
+                }
+                HGRefreshVideoBackdropForPlayer(target);
+            }
         });
     } else if (!strcmp(encoding,"v24@0:8@16")) {
         replacement=imp_implementationWithBlock(^(id object,id argument) {
@@ -937,6 +968,19 @@ static void HGAScanMountedViewsOnce(void) {
 }
 void HGAppearanceRefresh(void) {
     if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{HGAppearanceRefresh();}); return; }
+    static BOOL lastStatusBarHidden;
+    BOOL hideStatusBar=HGAppearanceFlag(@"chrome.hideStatusBar");
+    if (lastStatusBarHidden!=hideStatusBar) {
+        lastStatusBarHidden=hideStatusBar;
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+                if (!HGAPadIsMainContentWindow(window)) continue;
+                for (UIViewController *owner=window.rootViewController; owner; owner=owner.presentedViewController)
+                    [owner setNeedsStatusBarAppearanceUpdate];
+            }
+        }
+    }
     HGAScanMountedViewsOnce();
     HGAUpdateEpisodeMedia(UIApplication.sharedApplication.applicationState!=UIApplicationStateBackground);
     HGARefreshCleanPlayback();
@@ -1040,7 +1084,7 @@ void HGInstallAppearance(void) {
         [classes addObjectsFromArray:HGALandscapeChromeClasses()];
         [classes addObject:@"FQVTransitionPlayerTopContentView"];
         [classes addObject:@"FQVShortVideoVPlayerSingleSeriesControlView"];
-        [classes addObjectsFromArray:@[@"SSShortVideoDistributionContentView",@"SSShortVideoDistributionContentBaseView",@"SSShortVideoRecommendPeopleCardView"]];
+        [classes addObjectsFromArray:@[@"SSShortVideoDistributionContentView",@"SSShortVideoDistributionContentBaseView",@"SSShortVideoBottomDistributionTextView",@"SSShortVideoRecommendPeopleCardView"]];
         [classes addObjectsFromArray:@[@"FQVShortVideoPlayerCellView",@"FQVPlayer",@"TTPlayerView",@"FQVCollectionView",@"SSTabBar",@"FQVShortVideoBaseInsertView",@"FQVShortVideoGradientLayerView"]];
         for (NSString *name in classes) {
             Class cls=NSClassFromString(name);
@@ -1112,6 +1156,7 @@ void HGInstallAppearance(void) {
             if([name isEqual:@"FQVShortVideoVPlayerControlView"]) {
                 HGAHook(cls,sel_registerName("setPlayerViewFrame:"),"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",NO);
                 HGAHook(cls,sel_registerName("handleOutterFeedClipBounds:"),"v20@0:8B16",NO);
+                HGAHook(cls,sel_registerName("setIsDragingProgress:"),"v20@0:8B16",NO);
                 for(NSString *phase in @[@"beginFastPlay",@"endFastPlay",@"cancelFastPlay"]) {
                     SEL phaseSelector=NSSelectorFromString(phase);
                     if(class_getInstanceMethod(cls,phaseSelector))HGAHook(cls,phaseSelector,"v16@0:8",NO);
@@ -1200,6 +1245,7 @@ void HGInstallAppearance(void) {
                 }
             }
             if([name isEqual:@"FQVPlayer"]) {
+                HGAHook(cls,@selector(willMoveToSuperview:),"v24@0:8@16",NO);
                 for(NSString *selName in @[@"rebindVideoEnginePlayerView",@"updatePlayerLayout",@"refreshPlayerViewLayout"]) {
                     SEL sel=NSSelectorFromString(selName);
                     if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v16@0:8",NO);
@@ -1287,6 +1333,10 @@ void HGInstallAppearance(void) {
             if(cls)HGAHook(cls,sel_registerName("refreshUIWhenApplayNewStyle"),"v16@0:8",NO);
         }
         Class scrollComponent=NSClassFromString(@"FQVShortVideoListVCScrollComponent");
+        Class uiComponent=objc_lookUpClass("FQVShortVideoListVCUIComponent");
+        if(uiComponent && !HGAPadOriginalVideoSize)
+            HGAPadOriginalVideoSize=(void *)HGInstallVerifiedHook(uiComponent,sel_registerName("videoSize"),
+                "{CGSize=dd}16@0:8",(IMP)HGAPadVideoSize,@"appearance");
         Class playerNavigation=NSClassFromString(@"FQVShortVideoListVCNavBarComponent");
         if(playerNavigation) {
             for(NSString *name in @[@"setupLayout:",@"updateNavgationBarRightViewWithRightItems:"])
@@ -1345,6 +1395,16 @@ void HGInstallAppearance(void) {
         }
         // The original navigation is still owned by the host controller.
         Class dockController=NSClassFromString(@"SSTabBarController");
+        // Home normally delegates through the root navigation/tab controllers.
+        // Full-screen presentation can instead select the playback controller.
+        for (NSString *name in @[@"SSRootViewController",@"SSTabBarController",@"SSVideoSeriesFeedViewController",
+                                 @"SSShortVideoDetailViewController",@"FQVShortVideoListViewController",
+                                 @"FQVRotateFullScreenViewController"]) {
+            Class owner=NSClassFromString(name);
+            if (![owner isSubclassOfClass:UIViewController.class]) continue;
+            HGAHook(owner,@selector(prefersStatusBarHidden),"B16@0:8",YES);
+            HGAHook(owner,@selector(childViewControllerForStatusBarHidden),"@16@0:8",YES);
+        }
         Class feedController=NSClassFromString(@"SSVideoSeriesFeedViewController");
         if([feedController isSubclassOfClass:UIViewController.class]) {
             HGAHook(feedController,@selector(viewWillAppear:),"v20@0:8B16",YES);

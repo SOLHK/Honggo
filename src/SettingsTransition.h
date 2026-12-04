@@ -2,6 +2,9 @@
 #import <UIKit/UIKit.h>
 #import <dispatch/dispatch.h>
 
+@interface HGSettingsNavigationController : UINavigationController
+@end
+
 static inline void HGConfigureResponsiveTable(UITableView *tableView) {
     if (!tableView) return;
     tableView.delaysContentTouches = NO;

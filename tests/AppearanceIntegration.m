@@ -215,8 +215,13 @@
 @property(nonatomic,strong) SSTabBar *customTabBar;
 @property(nonatomic) NSUInteger selectedIndex;
 @property(nonatomic) NSUInteger nativeTaps;
+@property(nonatomic) NSUInteger statusBarUpdates;
 @end
 @implementation SSTabBarController
+- (void)setNeedsStatusBarAppearanceUpdate {
+    self.statusBarUpdates++;
+    [super setNeedsStatusBarAppearanceUpdate];
+}
 - (void)viewDidLoad {
     [super viewDidLoad];self.view.backgroundColor=UIColor.systemBackgroundColor;
     self.customTabBar=[[SSTabBar alloc] initWithFrame:CGRectMake(0,self.view.bounds.size.height-90,self.view.bounds.size.width,60)];
@@ -340,6 +345,46 @@ static NSIndexPath *HGMenuPath(UITableViewController *menu, NSString *key) {
         }
     }
     return nil;
+}
+
+static void HGRunStatusBarChecks(SSTabBarController *host) {
+    HGOpenAppearance(host,@"chrome");
+    HGBackdropFlushFrames(0.4);
+    UINavigationController *navigation=(id)host.presentedViewController;
+    UITableViewController *menu=(id)navigation.topViewController;
+    [menu.tableView layoutIfNeeded];
+    NSIndexPath *path=HGMenuPath(menu,@"chrome.hideStatusBar");
+    UITableViewCell *cell=path ? [menu.tableView cellForRowAtIndexPath:path] : nil;
+    UISwitch *toggle=(id)cell.accessoryView;
+    Check([toggle isKindOfClass:UISwitch.class] && !toggle.on && [cell.textLabel.text isEqual:@"隐藏系统顶部状态栏"],
+        @"the independent status bar switch is visible and off by default on the navigation settings page");
+    SSRootViewController *root=[SSRootViewController new];
+    UIViewController *child=[UIViewController new];
+    root.nativeStatusBarChild=child;
+    FQVRotateFullScreenViewController *fullscreen=[FQVRotateFullScreenViewController new];
+    FQVShortVideoListViewController *feed=[FQVShortVideoListViewController new];
+    BOOL stockHome=host.prefersStatusBarHidden, stockFullscreen=fullscreen.prefersStatusBarHidden;
+    BOOL stockFeed=feed.prefersStatusBarHidden, stockSettings=navigation.prefersStatusBarHidden;
+    BOOL stockUnrelated=child.prefersStatusBarHidden, master=HGAppearanceEnabled();
+    NSUInteger before=host.statusBarUpdates;
+    toggle.on=YES;
+    [toggle sendActionsForControlEvents:UIControlEventValueChanged];
+    Check(HGAppearanceFlag(@"chrome.hideStatusBar") && HGAppearanceEnabled()==master && host.statusBarUpdates>before &&
+        [[NSUserDefaults.standardUserDefaults dictionaryForKey:@"Honggo.Appearance.v1"][@"chrome.hideStatusBar"] boolValue] &&
+        [HGAppearancePreset(@"glass")[@"chrome.hideStatusBar"] boolValue] &&
+        !root.childViewControllerForStatusBarHidden && root.prefersStatusBarHidden && host.prefersStatusBarHidden &&
+        feed.prefersStatusBarHidden && fullscreen.prefersStatusBarHidden && navigation.prefersStatusBarHidden &&
+        child.prefersStatusBarHidden==stockUnrelated,
+        @"the persisted switch requests an immediate status bar update for home, playback and settings independently of appearance");
+    before=host.statusBarUpdates;
+    toggle.on=NO;
+    [toggle sendActionsForControlEvents:UIControlEventValueChanged];
+    Check(!HGAppearanceFlag(@"chrome.hideStatusBar") && host.statusBarUpdates>before && root.childViewControllerForStatusBarHidden==child &&
+        root.prefersStatusBarHidden && host.prefersStatusBarHidden==stockHome && feed.prefersStatusBarHidden==stockFeed &&
+        fullscreen.prefersStatusBarHidden==stockFullscreen && navigation.prefersStatusBarHidden==stockSettings,
+        @"switching off restores the host's hidden preference and its native child delegation");
+    [host dismissViewControllerAnimated:NO completion:nil];
+    HGBackdropFlushFrames(0.04);
 }
 
 static void HGRunRightButtonSizeChecks(UIWindow *window, Class settings) {
@@ -657,6 +702,7 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
 }
 - (void)runChecks {
     UIView *root=self.host.view;
+    HGRunStatusBarChecks(self.host);
     FQCShortVideoCommentPanelViewController *countPanel=[FQCShortVideoCommentPanelViewController new];
     countPanel.param=[HGTestCommentOpenParam new];
     HGTestCommentTab *episodeComments=[HGTestCommentTab new],*seriesReviews=[HGTestCommentTab new];

@@ -143,6 +143,9 @@ static void RunPreviewEpisodeChecks(void) {
     sameVidPlaceholder.seriesId=@"series";sameVidPlaceholder.vid=@"editor-cut";
     Check([placeholder shouldReuseCurrentSeriesPlayerAsPlaceholderWithParams:sameVidPlaceholder currentVideoDataModel:card],
         @"series placeholder reuse remains enabled when opening the identical preview VID");
+    sameVidPlaceholder.vid=@"native-series-target";
+    Check([placeholder shouldReuseCurrentSeriesPlayerAsPlaceholderWithParams:sameVidPlaceholder currentVideoDataModel:card],
+        @"a native series push can retain its player placeholder even when the clip and episode IDs differ");
     HGPreviewRouteFixture *episode=[HGPreviewRouteFixture new];episode.vid=@"107";episode.seriesId=card.seriesId;
     card.videoList=@[episode];
     FQVShortVideoOpenParams *loaded=make();open(loaded);

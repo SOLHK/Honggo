@@ -178,7 +178,7 @@ static void HGAUpdateFeedProgressWidth(UIView *view) {
     }
     UIView *progress=isProgress ? view : HGALazyControlSubview(control,"_progressContainer","progressContainer");
     if(!progress)return;
-    if(HGAProgressIsScrubbing(progress) && HGAProgressInManualClean(progress)) {
+    if(HGAProgressInCleanScrub(progress)) {
         HGARestoreFeedRailDrawing(progress);
         return;
     }

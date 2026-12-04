@@ -19,6 +19,9 @@ architecture=$(uname -m)
 xcrun --sdk macosx clang -std=c11 -Wall -Wextra -Werror "$source_root/tests/DockSelectionGeometryTests.c" -o "$work/dock-geometry"
 "$work/dock-geometry"
 
+xcrun --sdk macosx clang -std=c11 -Wall -Wextra -Werror "$source_root/tests/PadVideoPagingTests.c" -o "$work/pad-video-paging"
+"$work/pad-video-paging"
+
 xcrun --sdk macosx clang -std=c11 -Wall -Wextra -Werror "$source_root/tests/SiriaiDockMotionTests.c" -lm -o "$work/siriai-dock-motion"
 "$work/siriai-dock-motion"
 

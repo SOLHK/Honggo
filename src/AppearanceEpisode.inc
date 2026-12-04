@@ -126,12 +126,9 @@ static NSString *HGARepairPreviewTarget(id model,id context,id<HGAPreviewOpenPar
 }
 
 static BOOL HGAShouldReuseSeriesPlaceholder(id component,SEL cmd,id params,id currentVideoDataModel) {
+    // Only the plugin's own target replacement invalidates the host's transfer.
+    // An unmodified series launch may use different IDs for a clip and its episode.
     if (params && [objc_getAssociatedObject(params,&HGAPreviewDifferentTargetKey) boolValue]) return NO;
-    if (HGAppearanceFlag(@"player.homePreviewRepair")) {
-        NSString *requestedVid=HGReadObjectGetter(params,"vid");
-        NSString *currentVid=HGReadObjectGetter(HGReadObjectGetter(HGReadObjectGetter(currentVideoDataModel,"shortVideoModel"),"videoData"),"vid");
-        if (requestedVid.length && currentVid.length && ![requestedVid isEqual:currentVid]) return NO;
-    }
     return HGAOriginalShouldReuseSeriesPlaceholder ? HGAOriginalShouldReuseSeriesPlaceholder(component,cmd,params,currentVideoDataModel) : NO;
 }
 
@@ -140,6 +137,7 @@ static void HGAPrepareSeries(id manager,SEL cmd,id context,id<HGAPreviewOpenPara
         [[params fromAreaModel] isKindOfClass:objc_lookUpClass("FQVShortVideoAreaModel")] &&
         [params fromAreaModel].area==11 && ![params episodeIndexNumber] && [params quaPlayFrom]!=901;
     id model=relevant ? HGReadObjectGetter(context,"currentPlayModel") : nil;
+    if (relevant) objc_setAssociatedObject(params,&HGAPreviewDifferentTargetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     HGAOriginalPrepareSeries(manager,cmd,context,params,feedType);
     if (relevant) {
         NSString *result=HGARepairPreviewTarget(model,context,params);
@@ -573,6 +571,7 @@ static void HGAEpisodeSetBreakMode(UIView *view,NSLineBreakMode mode) {
 static void HGARestoreEpisodeForegroundItem(HGAEpisodeForegroundState *state) {
     UIView *view=state.view;
     if(!view)return;
+    BOOL restoreFrame=state.ownsFrame && CGRectEqualToRect(view.frame,state.appliedFrame);
     if(state.ownsShift)HGARestoreGeometry(view);
     if(state.ownsMask && view.layer.mask==state.clipMask)view.layer.mask=state.sourceMask;
     state.ownsMask=NO;state.sourceMask=nil;
@@ -589,8 +588,7 @@ static void HGARestoreEpisodeForegroundItem(HGAEpisodeForegroundState *state) {
         if(state.ownsBreakMode && HGAEpisodeGetBreakMode(view,&curBreak) && curBreak==state.appliedBreakMode)
             HGAEpisodeSetBreakMode(view,state.sourceBreakMode);
     }
-    if(state.ownsFrame && CGRectEqualToRect(view.frame,state.appliedFrame))
-        view.frame=state.sourceFrame;
+    if(restoreFrame)view.frame=state.sourceFrame;
     state.ownsHidden=NO;state.ownsRichText=NO;state.ownsText=NO;state.ownsBreakMode=NO;
     state.ownsFrame=NO;state.ownsClips=NO;state.ownsShift=NO;state.appliedShiftX=0;
 }
@@ -663,6 +661,8 @@ static NSUInteger HGAEpisodeFittingPrefixLength(UIView *label,NSAttributedString
     return 0;
 }
 
+static UIView *HGAAncestorNamed(UIView *view,NSString *name);
+
 static UIStackView *HGAEpisodeTopStackContainer(UIView *view,UIView *entry) {
     UIStackView *topStack=nil;
     for(UIView *p=view.superview;p && p!=entry;p=p.superview) {
@@ -671,12 +671,15 @@ static UIStackView *HGAEpisodeTopStackContainer(UIView *view,UIView *entry) {
     return topStack;
 }
 
-static CGRect HGAEpisodeItemInkRect(UIView *v,CGRect baseFrame,UIView *entry,CGRect glassFrame,NSMapTable<UIView *,HGAEpisodeForegroundState *> *byView) {
-    CGFloat shiftX=0;
-    for(UIView *node=v;node && node!=entry;node=node.superview) {
-        HGAEpisodeForegroundState *ns=[byView objectForKey:node];
-        if(ns.ownsShift)shiftX+=node.transform.tx;
-    }
+static NSTextAlignment HGAEpisodeTextAlignment(UIView *v) {
+    SEL selector=@selector(textAlignment);
+    if([v isKindOfClass:UILabel.class])return ((UILabel *)v).textAlignment;
+    Method method=class_getInstanceMethod(object_getClass(v),selector);
+    if(method && !strcmp(method_getTypeEncoding(method),"q16@0:8"))
+        return ((NSTextAlignment(*)(id,SEL))objc_msgSend)(v,selector);
+    return NSTextAlignmentNatural;
+}
+static CGRect HGAEpisodeItemInkRect(UIView *v,CGRect baseFrame,UIView *entry,CGRect glassFrame) {
     CGRect localRect=baseFrame;
     if([v isKindOfClass:UILabel.class]) {
         UILabel *lbl=(UILabel *)v;
@@ -693,10 +696,15 @@ static CGRect HGAEpisodeItemInkRect(UIView *v,CGRect baseFrame,UIView *entry,CGR
             inkW>0?inkW:tr.size.width,tr.size.height);
     } else if(HGAEpisodeIsTextNode(v)) {
         CGFloat inkW=HGAEpisodeSingleLineWidth(v,HGAEpisodeNodeRichText(v),HGAEpisodeNodeText(v));
-        if(inkW>0 && inkW<baseFrame.size.width)localRect.size.width=inkW;
+        if(inkW>0 && inkW<baseFrame.size.width) {
+            NSTextAlignment alignment=HGAEpisodeTextAlignment(v);
+            if(alignment==NSTextAlignmentRight)localRect.origin.x+=baseFrame.size.width-inkW;
+            else if(alignment==NSTextAlignmentCenter)localRect.origin.x+=(baseFrame.size.width-inkW)*0.5;
+            localRect.size.width=inkW;
+        }
     }
     CGRect inEntry=v.superview ? [v.superview convertRect:localRect toView:entry] : localRect;
-    return CGRectOffset(inEntry,-glassFrame.origin.x-shiftX,-glassFrame.origin.y);
+    return CGRectOffset(inEntry,-glassFrame.origin.x,-glassFrame.origin.y);
 }
 
 static BOOL HGAEpisodeStackContainsText(UIView *stack) {
@@ -707,26 +715,34 @@ static BOOL HGAEpisodeStackContainsText(UIView *stack) {
     return NO;
 }
 
-static NSString *HGAEpisodeLabelFastKey(CGRect glassFrame,NSArray<HGAEpisodeForegroundState *> *previous) {
-    NSMutableString *sig=[NSMutableString stringWithFormat:@"%.1f,%.1f,%.1f,%.1f|%lu",
-        glassFrame.origin.x,glassFrame.origin.y,glassFrame.size.width,glassFrame.size.height,(unsigned long)previous.count];
-    for(HGAEpisodeForegroundState *s in previous) {
-        UIView *v=s.view;
-        if(!v)return nil;
-        if(s.ownsFrame && !CGRectEqualToRect(v.frame,s.appliedFrame))return nil;
-        if(s.ownsHidden && !v.hidden)return nil;
-        if(s.ownsMask && v.layer.mask!=s.clipMask)return nil;
-        if(s.ownsShift && fabs(v.transform.tx-s.appliedShiftX)>0.25)return nil;
-        if(HGAEpisodeIsTextNode(v)) {
-            NSString *cur=HGAEpisodeNodeRichText(v).string ?: HGAEpisodeNodeText(v) ?: @"";
-            if(s.ownsRichText && ![HGAEpisodeNodeRichText(v) isEqual:s.appliedRichText])return nil;
-            if(s.ownsText && ![cur isEqualToString:s.appliedText ?: @""])return nil;
-            [sig appendFormat:@"|t:%@:%d:%.0f:%.1f",cur,(int)v.hidden,v.frame.size.width,s.ownsShift?s.appliedShiftX:0.0];
-        } else {
-            [sig appendFormat:@"|v:%d:%.0f,%.0f:%.1f",(int)v.hidden,v.frame.origin.x,v.frame.size.width,s.ownsShift?s.appliedShiftX:0.0];
+// Local geometry and foreground identity catch native relayout and cell reuse.
+// Avoid text measurement and coordinate conversions on an unchanged layout.
+static NSNumber *HGAEpisodeLabelFastKey(CGRect glassFrame,NSArray<UIView *> *nodes,NSArray<HGAEpisodeForegroundState *> *previous) {
+    uint64_t hash=14695981039346656037ull;
+    CGFloat glass[]={glassFrame.origin.x,glassFrame.origin.y,glassFrame.size.width,glassFrame.size.height};
+    for(NSUInteger i=0;i<4;i++)hash=(hash^(uint64_t)llround(glass[i]*64))*1099511628211ull;
+    for(UIView *v in nodes) {
+        BOOL text=HGAEpisodeIsTextNode(v);
+        if(!text && !v.subviews.count && ![v isKindOfClass:UIImageView.class])continue;
+        CGPoint center=v.center;CGRect bounds=v.bounds;CGAffineTransform tx=v.transform;
+        uintptr_t values[]={(uintptr_t)(__bridge void *)v,(uintptr_t)(__bridge void *)v.superview,
+            (uintptr_t)llround(center.x*64),(uintptr_t)llround(center.y*64),
+            (uintptr_t)llround(bounds.origin.x*64),(uintptr_t)llround(bounds.origin.y*64),
+            (uintptr_t)llround(bounds.size.width*64),(uintptr_t)llround(bounds.size.height*64),
+            (uintptr_t)llround(tx.tx*64),(uintptr_t)llround(tx.ty*64),(uintptr_t)(v.hidden || v.alpha<0.01)};
+        for(NSUInteger i=0;i<sizeof(values)/sizeof(values[0]);i++)hash=(hash^values[i])*1099511628211ull;
+        if(text) {
+            hash=(hash^(HGAEpisodeNodeRichText(v).string ?: HGAEpisodeNodeText(v)).hash)*1099511628211ull;
+            hash=(hash^(uintptr_t)(__bridge void *)HGAEpisodeNodeFont(v))*1099511628211ull;
+            hash=(hash^(uintptr_t)HGAEpisodeTextAlignment(v))*1099511628211ull;
         }
     }
-    return sig;
+    for(HGAEpisodeForegroundState *state in previous) {
+        UIView *v=state.view;
+        if(!v || (state.ownsMask && v.layer.mask!=state.clipMask) ||
+           (state.ownsRichText && ![HGAEpisodeNodeRichText(v) isEqual:state.appliedRichText]))return nil;
+    }
+    return @(hash);
 }
 
 static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) {
@@ -735,21 +751,25 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         return;
     }
     // Guard against transient pre-layout / collapsing widths that would hide primary text.
-    if(CGRectGetWidth(glassFrame)<80.0 || CGRectGetHeight(glassFrame)<12.0)return;
+    if(CGRectGetWidth(glassFrame)<80.0 || CGRectGetHeight(glassFrame)<12.0) { HGARestoreEpisodeLabels(entry);return; }
+    NSArray<UIView *> *nodes=HGADescendants(entry,96);
     NSArray<HGAEpisodeForegroundState *> *previous=objc_getAssociatedObject(entry,&HGAEpisodeLabelsKey);
     if(previous.count) {
-        NSString *cached=objc_getAssociatedObject(entry,&HGAEpisodeLabelsCacheKey);
-        NSString *fast=HGAEpisodeLabelFastKey(glassFrame,previous);
-        if(cached && fast && [cached isEqualToString:fast])return;
+        NSNumber *cached=objc_getAssociatedObject(entry,&HGAEpisodeLabelsCacheKey);
+        NSNumber *fast=HGAEpisodeLabelFastKey(glassFrame,nodes,previous);
+        if(cached && fast && [cached isEqualToNumber:fast])return;
     }
     NSMapTable<UIView *,HGAEpisodeForegroundState *> *byView=[NSMapTable weakToStrongObjectsMapTable];
     for(HGAEpisodeForegroundState *s in previous) {
         if(!s.view)continue;
         // Temporarily clear prior centering shift, mask and frame-based stack cap so measurements use native positions.
         // Never call synchronous layoutIfNeeded here: doing so inside layoutSubviews can spin AutoLayout at 100% CPU.
+        BOOL restoreGroupFrame=([s.view isKindOfClass:UIStackView.class] ||
+            [s.view isKindOfClass:objc_lookUpClass("SSShortVideoBottomDistributionTextView")]) && s.ownsFrame &&
+            CGRectEqualToRect(s.view.frame,s.appliedFrame);
         if(s.ownsShift){HGARestoreGeometry(s.view);s.ownsShift=NO;s.appliedShiftX=0;}
         if(s.ownsMask && s.view.layer.mask==s.clipMask){s.view.layer.mask=s.sourceMask;s.ownsMask=NO;}
-        if([s.view isKindOfClass:UIStackView.class] && s.ownsFrame && CGRectEqualToRect(s.view.frame,s.appliedFrame)) {
+        if(restoreGroupFrame) {
             s.view.frame=s.sourceFrame;s.ownsFrame=NO;
         }
         [byView setObject:s forKey:s.view];
@@ -760,11 +780,17 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
     NSMutableArray<UIStackView *> *stacks=[NSMutableArray array];
     CGFloat glassW=CGRectGetWidth(glassFrame);
     CGFloat maxLabelMaxX=0;
-    for(UIView *node in HGADescendants(entry,96)) {
+    for(UIView *node in nodes) {
         if(node==entry || !CGAffineTransformIsIdentity(node.transform))continue;
         HGAEpisodeForegroundState *old=[byView objectForKey:node];
-        BOOL wasHidden=old && old.ownsHidden ? old.sourceHidden : node.hidden;
-        if(wasHidden || node.alpha<0.01)continue;
+        BOOL visible=YES;
+        for(UIView *ancestor=node;ancestor && ancestor!=entry;ancestor=ancestor.superview) {
+            HGAEpisodeForegroundState *state=[byView objectForKey:ancestor];
+            if((ancestor.hidden && (!state.ownsHidden || state.sourceHidden)) || ancestor.alpha<0.01) {
+                visible=NO;break;
+            }
+        }
+        if(!visible)continue;
         CGRect baseFrame=(old && old.ownsFrame && CGRectEqualToRect(node.frame,old.appliedFrame)) ? old.sourceFrame : node.frame;
         CGRect inEntry=[node.superview convertRect:baseFrame toView:entry];
         CGRect inGlass=CGRectOffset(inEntry,-glassFrame.origin.x,-glassFrame.origin.y);
@@ -787,20 +813,26 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
             [candidateIcons addObject:(UIImageView *)node];
         }
     }
-    if(!inlineItems.count) {
+    UIView *content=HGAViewGetter(entry,"contentView",entry) ?: HGAViewGetter(entry,"defaultContentView",entry);
+    UIView *nativeGlyph=HGAViewGetter(content,"imageView",content);
+    UIView *nativeArrow=HGAViewGetter(content,"arrowImageView",content);
+    BOOL waitingForTitle=!inlineItems.count;
+    if(waitingForTitle && (!nativeGlyph || ![candidateIcons containsObject:(UIImageView *)nativeGlyph])) {
         HGARestoreEpisodeLabels(entry);
         return;
     }
-
     UIImageView *trailingIcon=nil;
     for(UIImageView *icon in candidateIcons) {
+        if(waitingForTitle && icon!=nativeGlyph)continue;
         HGAEpisodeForegroundState *old=[byView objectForKey:icon];
         CGRect baseFrame=(old && old.ownsFrame && CGRectEqualToRect(icon.frame,old.appliedFrame)) ? old.sourceFrame : icon.frame;
         CGRect inGlass=CGRectOffset([icon.superview convertRect:baseFrame toView:entry],-glassFrame.origin.x,-glassFrame.origin.y);
-        if(CGRectGetWidth(inGlass)<=18 && CGRectGetMaxX(inGlass)<=glassW-6 &&
-           CGRectGetMinX(inGlass)>glassW*0.78 && CGRectGetMinX(inGlass)>=maxLabelMaxX-2.0) {
+        if(icon==nativeGlyph) {
+            [inlineItems addObject:icon];
+        } else if(CGRectGetWidth(inGlass)<=18 && CGRectGetMaxX(inGlass)<=glassW-6 &&
+           (icon==nativeArrow || (CGRectGetMinX(inGlass)>glassW*0.78 && CGRectGetMinX(inGlass)>=maxLabelMaxX-2.0))) {
             trailingIcon=icon;
-        } else if(CGRectGetMinX(inGlass)<glassW-12.0) {
+        } else if(icon!=nativeArrow && CGRectGetMinX(inGlass)<glassW-12.0) {
             [inlineItems addObject:icon];
         }
     }
@@ -814,14 +846,21 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         return xa<xb ? NSOrderedAscending : (xa>xb ? NSOrderedDescending : NSOrderedSame);
     }];
 
-    CGFloat firstMinX=CGFLOAT_MAX;
+    // Keep the playback/collection glyph in front even when the host centers
+    // it between two title runs. Leave embedded title separators in their order.
+    UIView *leadGlyph=nativeGlyph && [inlineItems containsObject:nativeGlyph] ? nativeGlyph : nil;
     for(UIView *item in inlineItems) {
-        HGAEpisodeForegroundState *old=[byView objectForKey:item];
-        CGRect base=(old && old.ownsFrame && CGRectEqualToRect(item.frame,old.appliedFrame)) ? old.sourceFrame : item.frame;
-        CGRect r=CGRectOffset([item.superview convertRect:base toView:entry],-glassFrame.origin.x,-glassFrame.origin.y);
-        firstMinX=MIN(firstMinX,CGRectGetMinX(r));
+        if(leadGlyph)break;
+        if(![item isKindOfClass:UIImageView.class] || CGRectGetWidth(item.bounds)<=8 ||
+           HGAAncestorNamed(item,@"SSShortVideoBottomDistributionTextView"))continue;
+        leadGlyph=item;
+        break;
     }
-    CGFloat padLeft=isfinite(firstMinX) ? MIN(25.0,MAX(14.0,firstMinX)) : 16.0;
+    if(leadGlyph && inlineItems.firstObject!=leadGlyph) {
+        [inlineItems removeObjectIdenticalTo:leadGlyph];
+        [inlineItems insertObject:leadGlyph atIndex:0];
+    }
+    const CGFloat padLeft=16.0;
     CGFloat rightLimit=glassW-padLeft;
     if(trailingIcon) {
         HGAEpisodeForegroundState *old=[byView objectForKey:trailingIcon];
@@ -830,51 +869,10 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         rightLimit=MIN(rightLimit,CGRectGetMinX(tr)-6.0);
     }
 
-    // Check whether the host's native inline layout already fits inside the
-    // capsule without icon/label overlap or label text truncation. When native
-    // layout is clean (e.g. centered "观看完整短剧 [▶] 全20集" inside 396pt),
-    // leave every native frame untouched so AutoLayout-managed icons never collide.
-    BOOL anyNativeOverlapOrOverflow=NO;
-    BOOL hasNativeSplitGap=NO;
-    CGFloat prevNativeMaxX=-CGFLOAT_MAX;
-    CGFloat prevNativeInkMaxX=-CGFLOAT_MAX;
-    for(UIView *item in inlineItems) {
-        HGAEpisodeForegroundState *old=[byView objectForKey:item];
-        CGRect base=(old && old.ownsFrame && CGRectEqualToRect(item.frame,old.appliedFrame)) ? old.sourceFrame : item.frame;
-        CGRect inGlass=CGRectOffset([item.superview convertRect:base toView:entry],-glassFrame.origin.x,-glassFrame.origin.y);
-        CGRect inkGlass=HGAEpisodeItemInkRect(item,base,entry,glassFrame,byView);
-        if(!trailingIcon && prevNativeInkMaxX>-1e9 && CGRectGetMinX(inkGlass)-prevNativeInkMaxX>24.0) {
-            hasNativeSplitGap=YES;
-            anyNativeOverlapOrOverflow=YES;
-        }
-        if(CGRectGetMinX(inGlass)<11.5 || CGRectGetMaxX(inGlass)>rightLimit+0.5 ||
-           CGRectGetMinX(inGlass)<prevNativeMaxX-0.5) {
-            anyNativeOverlapOrOverflow=YES;
-        }
-        if(!anyNativeOverlapOrOverflow && HGAEpisodeIsTextNode(item)) {
-            NSAttributedString *curRich=HGAEpisodeNodeRichText(item);
-            NSString *curText=HGAEpisodeNodeText(item);
-            BOOL matchesRich=old && old.ownsRichText && [curRich isEqual:old.appliedRichText];
-            BOOL matchesPlain=old && old.ownsText && [curText isEqualToString:old.appliedText ?: @""];
-            NSAttributedString *baseRich=(matchesRich || matchesPlain) ? old.sourceRichText : curRich;
-            NSString *baseText=(matchesRich || matchesPlain) ? old.sourceText : curText;
-            CGFloat fullW=HGAEpisodeSingleLineWidth(item,baseRich,baseText);
-            if(fullW>CGRectGetWidth(inGlass)+1.5 || CGRectGetMinX(inGlass)+fullW>rightLimit+0.5) {
-                anyNativeOverlapOrOverflow=YES;
-            }
-        }
-        prevNativeMaxX=CGRectGetMaxX(inGlass);
-        prevNativeInkMaxX=CGRectGetMaxX(inkGlass);
-    }
-    if(!anyNativeOverlapOrOverflow) {
-        HGARestoreEpisodeLabels(entry);
-        return;
-    }
-
     NSMutableArray<HGAEpisodeForegroundState *> *active=[NSMutableArray array];
     NSMutableArray<HGAEpisodeForegroundState *> *visibleStates=[NSMutableArray array];
     CGFloat cursorX=padLeft;
-    BOOL needsAdjustment=hasNativeSplitGap;
+
 
     // Hide off-capsule trailing stacks (e.g. an uncollapsed right chevron outside glassW)
     // and mark overflowing text stacks for CA clip-mask protection. Never mutate
@@ -888,7 +886,8 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         if(!s.ownsHidden || !stack.hidden)s.sourceHidden=stack.hidden;
         if(!s.ownsClips || !stack.clipsToBounds)s.sourceClips=stack.clipsToBounds;
         CGRect inGlass=CGRectOffset([stack.superview convertRect:s.sourceFrame toView:entry],-glassFrame.origin.x,-glassFrame.origin.y);
-        if(CGRectGetMinX(inGlass)>=glassW-4.0 && CGRectGetWidth(inGlass)<=36.0 && !HGAEpisodeStackContainsText(stack)) {
+        if(CGRectGetMinX(inGlass)>=glassW-4.0 && CGRectGetWidth(inGlass)<=36.0 &&
+           ![leadGlyph isDescendantOfView:stack] && !HGAEpisodeStackContainsText(stack)) {
             s.ownsHidden=YES;
             if(!stack.hidden)stack.hidden=YES;
             [byView setObject:s forKey:stack];
@@ -899,15 +898,6 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
             if(CGRectGetMaxX(inGlass)>rightLimit+0.5) {
                 s.ownsClips=YES;
                 if(!stack.clipsToBounds)stack.clipsToBounds=YES;
-                CGFloat cappedW=rightLimit-CGRectGetMinX(inGlass);
-                if(stack.translatesAutoresizingMaskIntoConstraints && !hasNativeSplitGap && cappedW>=24.0) {
-                    CGRect capped=inGlass;
-                    capped.size.width=cappedW;
-                    CGRect targetInEntry=CGRectOffset(capped,glassFrame.origin.x,glassFrame.origin.y);
-                    CGRect targetFrame=[stack.superview convertRect:targetInEntry fromView:entry];
-                    s.appliedFrame=targetFrame;s.ownsFrame=YES;
-                    if(!CGRectEqualToRect(stack.frame,targetFrame))stack.frame=targetFrame;
-                }
                 [byView setObject:s forKey:stack];
                 [active addObject:s];
             }
@@ -917,7 +907,8 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
     BOOL hasVisibleText=NO;
     for(NSUInteger idx=0;idx<inlineItems.count;idx++) {
         UIView *item=inlineItems[idx];
-        BOOL inStack=[item.superview isKindOfClass:UIStackView.class];
+        BOOL inStack=HGAEpisodeTopStackContainer(item,entry)!=nil ||
+            HGAAncestorNamed(item,@"SSShortVideoBottomDistributionTextView")!=nil;
         BOOL nextIsIcon=(idx+1<inlineItems.count) && [inlineItems[idx+1] isKindOfClass:UIImageView.class];
         if([item isKindOfClass:UIImageView.class]) {
             UIImageView *icon=(UIImageView *)item;
@@ -926,15 +917,11 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
             if(!s.ownsHidden || !icon.hidden)s.sourceHidden=icon.hidden;
             s.view=icon;
             CGRect inGlass=CGRectOffset([icon.superview convertRect:s.sourceFrame toView:entry],-glassFrame.origin.x,-glassFrame.origin.y);
-            if(CGRectGetMinX(inGlass)<cursorX-0.25) {
-                inGlass.origin.x=cursorX;
-                needsAdjustment=YES;
-            }
+            inGlass.origin.x=cursorX;
             if(CGRectGetMaxX(inGlass)>rightLimit+0.5) {
                 if(s.ownsFrame && CGRectEqualToRect(icon.frame,s.appliedFrame))icon.frame=s.sourceFrame;
                 s.ownsFrame=NO;s.ownsHidden=YES;
                 if(!icon.hidden)icon.hidden=YES;
-                needsAdjustment=YES;
                 [active addObject:s];
                 continue;
             }
@@ -975,12 +962,8 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
 
         CGRect inEntry=[lbl.superview convertRect:s.sourceFrame toView:entry];
         CGRect inGlass=CGRectOffset(inEntry,-glassFrame.origin.x,-glassFrame.origin.y);
-        if(CGRectGetMinX(inGlass)<cursorX-0.25) {
-            inGlass.origin.x=cursorX;
-            needsAdjustment=YES;
-        }
-        CGFloat effectiveX=(hasNativeSplitGap && CGRectGetMinX(inGlass)>cursorX+24.0) ? cursorX : CGRectGetMinX(inGlass);
-        CGFloat availW=rightLimit-effectiveX;
+        inGlass.origin.x=cursorX;
+        CGFloat availW=rightLimit-cursorX;
         NSUInteger fitLen=HGAEpisodeFittingPrefixLength(lbl,baseRich,baseText,availW);
         // Never leave a multi-character trailing tag chopped to a single dangling
         // character at the right border (e.g. "· 全80集" -> "· 全"), and never hide
@@ -1022,12 +1005,12 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
                     }
                 }
             }
-            needsAdjustment=YES;
             [active addObject:s];
             continue;
         }
         if(!hasVisibleText && (fitLen==0 || availW<12.0)) {
             // Primary text cannot fit in current transient geometry; keep native text visible.
+            for(HGAEpisodeForegroundState *applied in active)HGARestoreEpisodeForegroundItem(applied);
             HGARestoreEpisodeLabels(entry);
             return;
         }
@@ -1036,7 +1019,6 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         s.ownsHidden=NO;
 
         BOOL trimmed=(fitLen<full.length);
-        if(trimmed)needsAdjustment=YES;
         if(baseRich.length) {
             NSAttributedString *clipped=HGAClippedEpisodeRichText(baseRich,fitLen);
             if(clipped && (trimmed || ![baseRich isEqual:clipped])) {
@@ -1076,164 +1058,84 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         [visibleStates addObject:s];
     }
 
-    if(!hasVisibleText || !visibleStates.count) {
+    if((!hasVisibleText && !waitingForTitle) || !visibleStates.count) {
         HGARestoreEpisodeLabels(entry);
         return;
     }
 
-    // Center the visible [icon + whole-character labels] group horizontally inside
-    // the capsule so left and right empty margins match identically. Also collapse
-    // abnormal icon-to-text split gaps (>24pt) produced when the host stretches a
-    // short "观看完整短剧 · 全N集" row across a wide container.
-    if(!trailingIcon && visibleStates.count) {
-        CGFloat minInk=CGFLOAT_MAX,maxInk=0;
-        BOOL usesStacks=NO;
-        BOOL hasSplitGap=NO;
-        NSMutableArray<NSValue *> *inkRects=[NSMutableArray arrayWithCapacity:visibleStates.count];
-        CGFloat prevInkMax=-CGFLOAT_MAX;
-        for(HGAEpisodeForegroundState *s in visibleStates) {
-            UIView *v=s.view;
-            if(HGAEpisodeTopStackContainer(v,entry))usesStacks=YES;
-            CGRect base=(hasNativeSplitGap && s.ownsFrame && CGRectEqualToRect(v.frame,s.appliedFrame)) ? s.sourceFrame : v.frame;
-            CGRect r=HGAEpisodeItemInkRect(v,base,entry,glassFrame,byView);
-            [inkRects addObject:[NSValue valueWithCGRect:r]];
-            if(prevInkMax>-1e9 && CGRectGetMinX(r)-prevInkMax>24.0)hasSplitGap=YES;
-            prevInkMax=CGRectGetMaxX(r);
-            minInk=MIN(minInk,CGRectGetMinX(r));
-            maxInk=MAX(maxInk,CGRectGetMaxX(r));
+    // Move an arranged group using its displayed ink. Keep native constraints
+    // and native tap targets; this is also valid when the title is right-aligned.
+    NSMutableArray<NSValue *> *inkRects=[NSMutableArray arrayWithCapacity:visibleStates.count];
+    for(HGAEpisodeForegroundState *state in visibleStates) {
+        UIView *v=state.view;
+        [inkRects addObject:[NSValue valueWithCGRect:HGAEpisodeItemInkRect(v,v.frame,entry,glassFrame)]];
+    }
+    NSMapTable<UIView *,NSNumber *> *containerShifts=[NSMapTable strongToStrongObjectsMapTable];
+    NSMutableSet<UIView *> *placedAncestors=[NSMutableSet set];
+    Class titleClass=objc_lookUpClass("SSShortVideoBottomDistributionTextView");
+    CGFloat destX=padLeft;
+    for(NSUInteger i=0;i<visibleStates.count;i++) {
+        HGAEpisodeForegroundState *state=visibleStates[i];
+        UIView *v=state.view;
+        CGRect ink=inkRects[i].CGRectValue;
+        CGFloat delta=destX-CGRectGetMinX(ink);
+        UIView *target=v;
+        for(UIView *node=v;node && node!=entry;node=node.superview) {
+            delta-=[[containerShifts objectForKey:node] doubleValue];
+            if(([node isKindOfClass:UIStackView.class] || [node isKindOfClass:titleClass]) &&
+               ![placedAncestors containsObject:node])target=node;
         }
-        if(isfinite(minInk) && maxInk>minInk) {
-            CGFloat finalLeftPad=padLeft;
-            CGFloat finalRightInk=maxInk;
-            if(hasSplitGap && visibleStates.count>=2) {
-                CGFloat totalW=0;
-                for(NSUInteger i=0;i<visibleStates.count;i++) {
-                    totalW+=CGRectGetWidth(inkRects[i].CGRectValue);
-                    if(i+1<visibleStates.count) {
-                        BOOL gapForIcon=[visibleStates[i].view isKindOfClass:UIImageView.class] ||
-                            [visibleStates[i+1].view isKindOfClass:UIImageView.class];
-                        totalW+=(gapForIcon ? 6.0 : 2.0);
-                    }
-                }
-                CGFloat destX=MAX(12.0,(glassW-totalW)*0.5);
-                finalLeftPad=destX;
-                finalRightInk=destX+totalW;
-                NSMapTable<UIView *,NSNumber *> *containerShifts=[NSMapTable strongToStrongObjectsMapTable];
-                for(NSUInteger i=0;i<visibleStates.count;i++) {
-                    HGAEpisodeForegroundState *s=visibleStates[i];
-                    UIView *v=s.view;
-                    CGRect r=inkRects[i].CGRectValue;
-                    CGFloat delta=destX-CGRectGetMinX(r);
-                    BOOL gapForIcon=[v isKindOfClass:UIImageView.class] ||
-                        (i+1<visibleStates.count && [visibleStates[i+1].view isKindOfClass:UIImageView.class]);
-                    destX+=CGRectGetWidth(r)+(i+1<visibleStates.count ? (gapForIcon ? 6.0 : 2.0) : 0.0);
-                    if(usesStacks) {
-                        UIView *topContainer=HGAEpisodeTopStackContainer(v,entry);
-                        NSNumber *parentShift=topContainer ? [containerShifts objectForKey:topContainer] : nil;
-                        UIView *target=(topContainer && !parentShift) ? topContainer : v;
-                        CGFloat appliedDelta=parentShift ? (delta-parentShift.doubleValue) : delta;
-                        if(target==topContainer)[containerShifts setObject:@(appliedDelta) forKey:topContainer];
-                        if(fabs(appliedDelta)>0.25) {
-                            HGAEpisodeForegroundState *ts=[byView objectForKey:target] ?: [HGAEpisodeForegroundState new];
-                            ts.view=target;
-                            HGASetGeometry(target,appliedDelta,0,1);
-                            ts.ownsShift=YES;
-                            ts.appliedShiftX=appliedDelta;
-                            [byView setObject:ts forKey:target];
-                            if(![active containsObject:ts])[active addObject:ts];
-                        }
-                    } else {
-                        CGRect base=(s.ownsFrame && CGRectEqualToRect(v.frame,s.appliedFrame)) ? s.sourceFrame : v.frame;
-                        CGRect inEntry=[v.superview convertRect:base toView:entry];
-                        inEntry.origin.x+=delta;
-                        CGRect shifted=[v.superview convertRect:inEntry fromView:entry];
-                        s.appliedFrame=shifted;s.ownsFrame=YES;
-                        if(!CGRectEqualToRect(v.frame,shifted))v.frame=shifted;
-                    }
-                }
+        // A shared stack may have already moved with the glyph. Move the
+        // title's own wrapper by the remaining distance so its clipping
+        // ancestors still enclose the label.
+        for(UIView *node=v;node && node!=entry;node=node.superview)[placedAncestors addObject:node];
+        if(fabs(delta)>0.25) {
+            HGAEpisodeForegroundState *shift=[byView objectForKey:target] ?: [HGAEpisodeForegroundState new];
+            shift.view=target;
+            BOOL arranged=[target.superview isKindOfClass:UIStackView.class] &&
+                [((UIStackView *)target.superview).arrangedSubviews containsObject:target];
+            if(target.translatesAutoresizingMaskIntoConstraints && !arranged) {
+                // A native frame write on reuse remains observable in the same
+                // coordinates. Constraint-managed groups use a visual translation.
+                if(!shift.ownsFrame || !CGRectEqualToRect(target.frame,shift.appliedFrame))shift.sourceFrame=target.frame;
+                CGRect f=target.frame;f.origin.x+=delta;target.frame=f;
+                shift.ownsFrame=YES;shift.appliedFrame=target.frame;
             } else {
-                // Tighten any frame-capped text UIStackView to the trimmed visible ink so
-                // symmetric horizontal centering never pushes its clipped bounds past rightLimit.
-                if(usesStacks) {
-                    for(UIStackView *stack in stacks) {
-                        HGAEpisodeForegroundState *ss=[byView objectForKey:stack];
-                        if(!ss || !ss.ownsClips || !ss.ownsFrame || !stack.translatesAutoresizingMaskIntoConstraints)continue;
-                        CGRect sInGlass=CGRectOffset([stack.superview convertRect:stack.frame toView:entry],
-                            -glassFrame.origin.x,-glassFrame.origin.y);
-                        CGFloat tightW=MAX(0,MIN(CGRectGetWidth(sInGlass),maxInk-CGRectGetMinX(sInGlass)+2.0));
-                        if(tightW>=24.0 && tightW<CGRectGetWidth(sInGlass)-0.5) {
-                            CGRect tightened=sInGlass;tightened.size.width=tightW;
-                            CGRect targetInEntry=CGRectOffset(tightened,glassFrame.origin.x,glassFrame.origin.y);
-                            CGRect targetFrame=[stack.superview convertRect:targetInEntry fromView:entry];
-                            ss.appliedFrame=targetFrame;
-                            if(!CGRectEqualToRect(stack.frame,targetFrame))stack.frame=targetFrame;
-                        }
-                    }
-                }
-                CGFloat rightPad=glassW-maxInk;
-                CGFloat shift=(rightPad-minInk)*0.5;
-                CGFloat appliedShift=0;
-                if(fabs(shift)>0.25 && (needsAdjustment || minInk<11.0 || rightPad<11.0 || fabs(rightPad-minInk)>3.0) &&
-                   minInk+shift>=8.0 && glassW-(maxInk+shift)>=8.0) {
-                    appliedShift=shift;
-                    if(usesStacks) {
-                        NSMutableSet<UIView *> *shiftedTargets=[NSMutableSet set];
-                        for(HGAEpisodeForegroundState *s in visibleStates) {
-                            UIView *target=HGAEpisodeTopStackContainer(s.view,entry) ?: s.view;
-                            if([shiftedTargets containsObject:target])continue;
-                            [shiftedTargets addObject:target];
-                            HGAEpisodeForegroundState *ts=[byView objectForKey:target] ?: [HGAEpisodeForegroundState new];
-                            ts.view=target;
-                            HGASetGeometry(target,shift,0,1);
-                            ts.ownsShift=YES;
-                            ts.appliedShiftX=shift;
-                            [byView setObject:ts forKey:target];
-                            if(![active containsObject:ts])[active addObject:ts];
-                        }
-                    } else {
-                        for(HGAEpisodeForegroundState *s in visibleStates) {
-                            UIView *v=s.view;
-                            CGRect base=s.ownsFrame ? s.appliedFrame : s.sourceFrame;
-                            CGRect inEntry=[v.superview convertRect:base toView:entry];
-                            inEntry.origin.x+=shift;
-                            CGRect shifted=[v.superview convertRect:inEntry fromView:entry];
-                            s.appliedFrame=shifted;s.ownsFrame=YES;
-                            if(!CGRectEqualToRect(v.frame,shifted))v.frame=shifted;
-                        }
-                    }
-                }
-                finalLeftPad=MAX(12.0,MIN(padLeft,minInk+appliedShift));
-                finalRightInk=maxInk+appliedShift;
+                HGASetGeometry(target,delta,0,1);
+                shift.ownsShift=YES;shift.appliedShiftX=delta;
             }
-            // Install a CoreAnimation clip mask on any overflowing text UIStackView so
-            // AutoLayout stays completely untouched while zero ink renders past the margin.
-            if(usesStacks) {
-                CGFloat safeRightInEntry=glassFrame.origin.x+MIN(glassW-10.0,MAX(glassW-finalLeftPad,finalRightInk+2.0));
-                CGFloat safeLeftInEntry=glassFrame.origin.x+MAX(4.0,MIN(finalLeftPad-2.0,10.0));
-                for(UIStackView *stack in stacks) {
-                    if(stack.hidden)continue;
-                    HGAEpisodeForegroundState *ss=[byView objectForKey:stack];
-                    if(!ss || !ss.ownsClips)continue;
-                    CGRect allowedInEntry=CGRectMake(safeLeftInEntry,-16.0,
-                        MAX(0,safeRightInEntry-safeLeftInEntry),CGRectGetHeight(entry.bounds)+32.0);
-                    CGRect allowedInStack=[entry convertRect:allowedInEntry toView:stack];
-                    if(CGRectGetWidth(allowedInStack)<=1.0 || CGRectGetHeight(allowedInStack)<=1.0)continue;
-                    if(!ss.clipMask)ss.clipMask=[CAShapeLayer layer];
-                    ss.clipMask.path=[UIBezierPath bezierPathWithRect:allowedInStack].CGPath;
-                    if(stack.layer.mask!=ss.clipMask) {
-                        ss.sourceMask=stack.layer.mask;
-                        stack.layer.mask=ss.clipMask;
-                    }
-                    ss.ownsMask=YES;
-                }
-            }
+            [containerShifts setObject:@(delta) forKey:target];
+            [byView setObject:shift forKey:target];
+            if(![active containsObject:shift])[active addObject:shift];
         }
+        BOOL besideIcon=[v isKindOfClass:UIImageView.class] ||
+            (i+1<visibleStates.count && [visibleStates[i+1].view isKindOfClass:UIImageView.class]);
+        destX+=CGRectGetWidth(ink)+(besideIcon ? 6.0 : 2.0);
+    }
+    CGRect allowedInEntry=CGRectMake(glassFrame.origin.x+padLeft,-16.0,
+        rightLimit-padLeft,CGRectGetHeight(entry.bounds)+32.0);
+    for(UIStackView *stack in stacks) {
+        HGAEpisodeForegroundState *state=[byView objectForKey:stack];
+        if(!state.ownsClips || stack.hidden)continue;
+        CGRect local=[entry convertRect:allowedInEntry toView:stack];
+        if(CGRectIsEmpty(local))continue;
+        if(stack.translatesAutoresizingMaskIntoConstraints && CGRectGetMinX(local)<=0.25 &&
+           CGRectGetMaxX(local)>=24 && CGRectGetMaxX(local)<CGRectGetWidth(stack.bounds)-0.5) {
+            CGRect target=stack.frame;target.size.width=CGRectGetMaxX(local);
+            stack.frame=target;state.appliedFrame=stack.frame;state.ownsFrame=YES;
+        }
+        if(!state.clipMask)state.clipMask=[CAShapeLayer layer];
+        state.clipMask.path=[UIBezierPath bezierPathWithRect:local].CGPath;
+        if(stack.layer.mask!=state.clipMask) {
+            state.sourceMask=stack.layer.mask;stack.layer.mask=state.clipMask;
+        }
+        state.ownsMask=YES;
     }
 
     for(HGAEpisodeForegroundState *old in previous)
         if(![active containsObject:old])HGARestoreEpisodeForegroundItem(old);
     objc_setAssociatedObject(entry,&HGAEpisodeLabelsKey,active,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    NSString *fastKey=HGAEpisodeLabelFastKey(glassFrame,active);
+    NSNumber *fastKey=HGAEpisodeLabelFastKey(glassFrame,nodes,active);
     objc_setAssociatedObject(entry,&HGAEpisodeLabelsCacheKey,fastKey,OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 

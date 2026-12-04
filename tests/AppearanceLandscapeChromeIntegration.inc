@@ -151,15 +151,21 @@ static BOOL HGALandscapeFixtureIsCircle(UIView *glass) {
 @property(nonatomic,weak) UIView *rotatedView;
 @property(nonatomic,strong) UIViewController *fullScreenVC;
 @property(nonatomic) BOOL sawHiddenOnRootDuringTransition;
-- (void)enterFullScreen:(BOOL)animated completion:(void (^)(void))completion;
-- (void)_enterFullScreen:(BOOL)animated completion:(void (^)(void))completion;
-- (void)exitFullScreen:(BOOL)animated completion:(void (^)(void))completion;
+@property(nonatomic,copy) void (^lastEntryCompletion)(BOOL);
+- (void)enterFullScreen:(BOOL)animated completion:(void (^)(BOOL))completion;
+- (void)_enterFullScreen:(BOOL)animated completion:(void (^)(BOOL))completion;
+- (void)exitFullScreen:(BOOL)animated completion:(void (^)(BOOL))completion;
 @end
 @implementation FQVPresentRotateScreen
-- (void)enterFullScreen:(BOOL)animated completion:(void (^)(void))completion {
+- (void)enterFullScreen:(BOOL)animated completion:(void (^)(BOOL))completion {
     [self _enterFullScreen:animated completion:completion];
 }
-- (void)_enterFullScreen:(BOOL)animated completion:(void (^)(void))completion {
+- (void)_enterFullScreen:(BOOL)animated completion:(void (^)(BOOL))completion {
+    self.lastEntryCompletion=completion;
+    if(!self.topPresentedViewController) {
+        if(completion)completion(NO);
+        return;
+    }
     UIViewController *rootVC=self.topPresentedViewController.viewIfLoaded.window.rootViewController;
     self.sawHiddenOnRootDuringTransition=[rootVC prefersHomeIndicatorAutoHidden];
     if(!self.fullScreenVC)self.fullScreenVC=[FQVShortVideoLandscapeViewController new];
@@ -167,14 +173,18 @@ static BOOL HGALandscapeFixtureIsCircle(UIView *glass) {
     [self.topPresentedViewController presentViewController:self.fullScreenVC animated:NO completion:^{
         if([self.fullScreenVC respondsToSelector:@selector(enterFullscreenDidAnimated)])
             [(FQVShortVideoLandscapeViewController *)self.fullScreenVC enterFullscreenDidAnimated];
-        if(completion)completion();
+        if(completion)completion(YES);
     }];
 }
-- (void)exitFullScreen:(BOOL)animated completion:(void (^)(void))completion {
+- (void)exitFullScreen:(BOOL)animated completion:(void (^)(BOOL))completion {
+    if(!self.fullScreenVC) {
+        if(completion)completion(NO);
+        return;
+    }
     UIViewController *presenting=self.fullScreenVC.presentingViewController ?: self.topPresentedViewController;
     [presenting dismissViewControllerAnimated:NO completion:^{
         self.fullScreenVC=nil;
-        if(completion)completion();
+        if(completion)completion(YES);
     }];
 }
 @end
@@ -418,7 +428,8 @@ static void RunLandscapeChromeChecks(SSTabBarController *host) {
     rotator.topPresentedViewController=fsRoot;
     rotator.rotatedView=fsRoot.view;
     __block BOOL enteredFullscreen=NO;
-    [rotator enterFullScreen:NO completion:^{ enteredFullscreen=YES; }];
+    void (^entryCompletion)(BOOL)=[^(BOOL success){ enteredFullscreen=success; } copy];
+    [rotator enterFullScreen:NO completion:entryCompletion];
     NSDate *enterDeadline=[NSDate dateWithTimeIntervalSinceNow:1.5];
     while(!enteredFullscreen && enterDeadline.timeIntervalSinceNow>0)
         [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
@@ -430,7 +441,7 @@ static void RunLandscapeChromeChecks(SSTabBarController *host) {
         [fsRoot prefersHomeIndicatorAutoHidden] &&
         presentedFS.homeIndicatorRefreshCount>=2;
     __block BOOL exitedFullscreen=NO;
-    [rotator exitFullScreen:NO completion:^{ exitedFullscreen=YES; }];
+    [rotator exitFullScreen:NO completion:^(BOOL success){ exitedFullscreen=success; }];
     NSDate *exitDeadline=[NSDate dateWithTimeIntervalSinceNow:1.5];
     while(!exitedFullscreen && exitDeadline.timeIntervalSinceNow>0)
         [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
@@ -442,6 +453,15 @@ static void RunLandscapeChromeChecks(SSTabBarController *host) {
     fsWin.windowScene=nil;
     Check(defaultPortraitVisible && delegatedDuringFullscreen && restoredAfterExit,
         @"fullscreen watch pre-arms Home Indicator auto-hide on SSRootViewController before rotation, delegates to FQVShortVideoLandscapeViewController, and restores portrait visibility on exit");
+    BOOL originalEntryBlock=rotator.lastEntryCompletion==entryCompletion;
+    rotator.topPresentedViewController=nil;
+    rotator.rotatedView=nil;
+    [rotator enterFullScreen:NO completion:nil];
+    __block NSUInteger declinedExitCalls=0;
+    __block BOOL declinedExitResult=YES;
+    [rotator exitFullScreen:NO completion:^(BOOL success){ declinedExitCalls++; declinedExitResult=success; }];
+    Check(originalEntryBlock && !rotator.lastEntryCompletion && declinedExitCalls==1 && !declinedExitResult,
+        @"fullscreen forwards the original entry callback, preserves nil, and leaves native exit results intact");
 
     window.hidden=YES;
     HGAppearanceApply(saved,nil);

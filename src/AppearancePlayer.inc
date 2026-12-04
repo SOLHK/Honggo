@@ -80,6 +80,16 @@ static BOOL HGAWaitForPlayerTransition(UIView *render,UIView *canvas) {
     UIViewController *owner=HGAOwner(canvas);
     id<UIViewControllerTransitionCoordinator> transition=owner.transitionCoordinator;
     if(!transition)return NO;
+    // A push/pop slides the containing controllers. Once the borrowed
+    // renderer is attached, it can fill its own canvas during that slide.
+    // Reparenting, rotation and modal presentations retain their native guards.
+    if(CGAffineTransformIsIdentity(transition.targetTransform) &&
+       (transition.presentationStyle==UIModalPresentationNone || transition.presentationStyle==UIModalPresentationCustom) &&
+       HGVideoBackdropIsNavigationTransition(transition,owner)) {
+        UIViewController *from=[transition viewControllerForKey:UITransitionContextFromViewControllerKey];
+        UIViewController *to=[transition viewControllerForKey:UITransitionContextToViewControllerKey];
+        if(from && to && from.presentingViewController!=to && to.presentingViewController!=from)return NO;
+    }
     HGAPlayerFillState *state=HGAPlayerState(render,YES);
     if(state.transition!=transition) {
         state.transition=transition;
@@ -185,6 +195,11 @@ static CGRect HGALandscapeFeedFullCanvasRect(UIView *canvas) {
 static void HGAApplyFullScreen(UIView *render) {
     HGAPlayerFillState *state=HGAPlayerState(render,NO);
     UIView *canvas=HGAPlayerCanvas(render);
+    if(!canvas && render.window) {
+        UIView *placeholder=HGPlayerPlaceholderPage(render.superview);
+        if(placeholder && CGSizeEqualToSize(placeholder.bounds.size,render.window.bounds.size) &&
+           CGRectEqualToRect(render.superview.frame,placeholder.bounds))canvas=placeholder;
+    }
     HGAPlayerFillState *canvasState=HGAPlayerState(canvas,NO);
     // Keep the existing preference key so an upgrade preserves the setting,
     // but fill is now strictly limited to landscape playback. A wide video
