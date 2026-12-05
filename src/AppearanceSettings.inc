@@ -517,7 +517,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         HGAAddDefs(rows,@[@"video.blockedKeywords",@"player.hideFollowRecommendUsers"]);
         section(@"全集入口");
         HGAAddDefs(rows,@[@"player.homePreviewRepair",@"player.disableAutoEnterSeries",@"player.hideExitCollectPopup"]);
-        HGAAddDefs(rows,@[@"player.episodeGlass",@"player.episodeDockWidth",@"player.separateProgress"]);
+        HGAAddDefs(rows,@[@"player.episodeGlass",@"player.episodeDockWidth",@"player.separateProgress",@"fonts.episodeSize"]);
         [rows addObject:HGARoleEntry(@"episodes")];
         section(@"剧集信息");
         HGAAddDefs(rows,@[@"player.hide.followRank",@"player.hide.seriesBadge",@"player.hideAIFictionNotice"]);
@@ -552,7 +552,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         section(@"材质");
         HGAAddDefs(rows,@[@"panels.material",@"panels.opacity"]);
     } else if([self.group isEqual:@"fonts"]) {
-        HGAAddDefs(rows,@[@"fonts.enabled",@"fonts.scale"]);
+        HGAAddDefs(rows,@[@"fonts.enabled",@"fonts.scale",@"fonts.episodeSize"]);
         section(@"字体来源");
         HGAAddDefs(rows,@[@"fonts.name",@"fonts.asset"]);
         section(@"");
@@ -782,7 +782,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         [self reloadRows];
         return;
     }
-    if([key isEqual:@"@fonts.reset"]){HGAppearanceApply(@{@"fonts.enabled":@NO,@"fonts.name":@"",@"fonts.asset":@"",@"fonts.scale":@1},nil);[self reloadRows];return;}
+    if([key isEqual:@"@fonts.reset"]){HGAppearanceApply(@{@"fonts.enabled":@NO,@"fonts.name":@"",@"fonts.asset":@"",@"fonts.scale":@1,@"fonts.episodeSize":@16},nil);[self reloadRows];return;}
     if([kind isEqual:@"choice"]) {
         UIAlertController *a=[UIAlertController alertControllerWithTitle:row[@"title"] message:nil preferredStyle:UIAlertControllerStyleActionSheet];
         NSArray *values=row[@"choices"],*labels=row[@"labels"];

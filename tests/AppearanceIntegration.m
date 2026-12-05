@@ -209,7 +209,9 @@
 @property(nonatomic,strong) UIView *effectViewContentView;
 @end
 @implementation FQVShortVideoSettingsViewController @end
-@interface FQVShortVideoNewSpeedSelectController : UIViewController @end
+@interface FQVShortVideoNewSpeedSelectController : UIViewController
+@property(nonatomic,strong) UITableView *tableView;
+@end
 @implementation FQVShortVideoNewSpeedSelectController @end
 @interface FQCShortVideoCommentPanelTitleView : UIView @end
 @implementation FQCShortVideoCommentPanelTitleView @end

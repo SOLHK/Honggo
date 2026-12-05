@@ -319,6 +319,14 @@ int main(void) {@autoreleasepool {
         @"keyword storage trims, deduplicates case and width, rejects malformed updates and survives visual presets");
     [NSNotificationCenter.defaultCenter removeObserver:observer];
     Check(HGAppearanceSet(@"fonts.name",@"HelveticaNeue-Bold",nil),@"font name accepted");
+    Check(fabs(HGAppearanceNumber(@"fonts.episodeSize")-16.0)<0.01 &&
+        HGAppearanceSet(@"fonts.episodeSize",@14,nil) &&
+        fabs(HGAppearanceNumber(@"fonts.episodeSize")-14.0)<0.01 &&
+        !HGAppearanceSet(@"fonts.episodeSize",@99,nil) &&
+        HGAppearanceSearch(@"观看完整剧集").count>=1 &&
+        HGAppearanceSearch(@"清晰度").count>=1,
+        @"episode font size defaults to 16pt matching top channels, validates 10..22 bounds, and search finds episode size and resolution glass");
+    HGAppearanceSet(@"fonts.episodeSize",@16,nil);
     NSDictionary *before=HGAppearanceValues();
     Check(!HGAppearanceApply(@{@"enabled":@YES,@"layout.like.x":@999},nil) && [before isEqual:HGAppearanceValues()],@"one invalid field rejects the whole update");
     Check(!HGAppearanceApply(@{@"dock.hide.home":@YES,@"dock.hide.theater":@YES,@"dock.hide.store":@YES,@"dock.hide.mine":@YES},nil),@"at least one navigation item remains");

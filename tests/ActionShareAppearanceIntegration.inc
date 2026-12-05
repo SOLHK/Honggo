@@ -3,8 +3,56 @@
 @interface FQVTransitionView : UIView
 @property(nonatomic,strong) UIView *bgView;
 @property(nonatomic,strong) UIView *topContentView;
+@property(nonatomic,strong) UIView *arrowView;
+@property(nonatomic) BOOL bubbleStyleEnabled;
+- (void)layout;
 @end
-@implementation FQVTransitionView @end
+@implementation FQVTransitionView
+- (void)layout {
+    if(self.bubbleStyleEnabled)self.arrowView.hidden=NO;
+}
+@end
+@interface SSShortVideoDefaultPlayRateEntranceView : UIView
+@property(nonatomic,strong) UILabel *titleLabel;
+@property(nonatomic,strong) UIImageView *arrowImageView;
+- (void)configureAppearanceWithLandscapeStyleEnabled:(BOOL)landscape;
+@end
+@implementation SSShortVideoDefaultPlayRateEntranceView
+- (void)configureAppearanceWithLandscapeStyleEnabled:(BOOL)landscape {
+    self.backgroundColor=landscape ? UIColor.blackColor : UIColor.whiteColor;
+    self.titleLabel.textColor=landscape ? UIColor.whiteColor : UIColor.blackColor;
+}
+@end
+@interface FQVShortVideoSelectViewControllerCell : UITableViewCell {
+    UILabel *_titleLabel;
+    UIImageView *_checkView;
+    UIView *_selectedView;
+}
+@property(nonatomic,strong) UILabel *titleLabel;
+@property(nonatomic,strong) UIImageView *checkView;
+@property(nonatomic,strong) UIView *selectedView;
+- (void)setSelect:(BOOL)selected;
+- (void)adaptiveSubViews;
+@end
+@implementation FQVShortVideoSelectViewControllerCell
+@synthesize titleLabel=_titleLabel,checkView=_checkView,selectedView=_selectedView;
+- (void)setSelect:(BOOL)selected {
+    self.selectedView.backgroundColor=selected ? [UIColor colorWithWhite:0.95 alpha:1.0] : UIColor.whiteColor;
+    self.titleLabel.textColor=selected ? UIColor.systemOrangeColor : UIColor.blackColor;
+}
+- (void)adaptiveSubViews {}
+@end
+@interface FQVShortVideoSelectViewController : UIViewController
+@property(nonatomic,strong) UITableView *tableView;
+@property(nonatomic,strong) UIVisualEffectView *blurView;
+@property(nonatomic,strong) UIView *effectViewContentView;
+- (void)updateDarkModeIfNeed;
+- (void)layoutAdaptiveSubViews;
+@end
+@implementation FQVShortVideoSelectViewController
+- (void)updateDarkModeIfNeed {}
+- (void)layoutAdaptiveSubViews {}
+@end
 @interface HGASheetPlayerContainerFixture : UIView
 @property(nonatomic,weak) UIView *realPlayerView;
 @end
@@ -1182,6 +1230,85 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         [fullScreen.view removeFromSuperview];[fullScreen removeFromParentViewController];
         Check(!dock.hidden && [transition.bgView.backgroundColor isEqual:scrim],
             @"native share dismissal restores the Dock and separate scrim when the sheet detaches");
+
+        // 7.4.7.32 Speed popover (with white SSShortVideoDefaultPlayRateEntranceView + bubble arrow)
+        // and Resolution popover (FQVShortVideoSelectViewController, 1080P/720P) under panels.speed:
+        HGAppearanceApply(@{@"enabled":@YES,@"panels.speed":@YES,@"panels.material":@"clear"},nil);
+        FQVTransitionView *speedTrans=[[FQVTransitionView alloc] initWithFrame:root.bounds];
+        speedTrans.backgroundColor=UIColor.blackColor;
+        speedTrans.bubbleStyleEnabled=YES;
+        UIImageView *speedArrow=[[UIImageView alloc] initWithFrame:CGRectMake(260,460,16,8)];
+        speedTrans.arrowView=speedArrow;[speedTrans addSubview:speedArrow];
+        [root addSubview:speedTrans];
+
+        FQVShortVideoNewSpeedSelectController *speedVC=[FQVShortVideoNewSpeedSelectController new];
+        [host addChildViewController:speedVC];[speedVC loadViewIfNeeded];
+        speedVC.view.frame=CGRectMake(190,220,168,240);
+        speedVC.view.backgroundColor=UIColor.whiteColor;
+        UITableView *speedTable=[[UITableView alloc] initWithFrame:CGRectMake(0,0,168,196) style:UITableViewStylePlain];
+        speedTable.backgroundColor=UIColor.whiteColor;
+        speedVC.tableView=speedTable;[speedVC.view addSubview:speedTable];
+        SSShortVideoDefaultPlayRateEntranceView *entrance=[[SSShortVideoDefaultPlayRateEntranceView alloc] initWithFrame:CGRectMake(0,196,168,44)];
+        entrance.backgroundColor=UIColor.whiteColor;
+        entrance.titleLabel=[[UILabel alloc] initWithFrame:CGRectMake(12,10,120,24)];
+        entrance.titleLabel.text=@"默认倍速设置";entrance.titleLabel.textColor=UIColor.blackColor;
+        entrance.arrowImageView=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
+        entrance.arrowImageView.frame=CGRectMake(140,14,12,16);entrance.arrowImageView.tintColor=UIColor.blackColor;
+        [entrance addSubview:entrance.titleLabel];[entrance addSubview:entrance.arrowImageView];
+        [speedVC.view addSubview:entrance];
+        [speedTrans addSubview:speedVC.view];[speedVC didMoveToParentViewController:host];
+        [speedVC viewDidLayoutSubviews];
+        [entrance configureAppearanceWithLandscapeStyleEnabled:NO];
+        [speedTrans layout];
+        CGFloat entR=0,entG=0,entB=0,entA=0;
+        [[entrance.titleLabel.textColor resolvedColorWithTraitCollection:speedVC.view.traitCollection]
+            getRed:&entR green:&entG blue:&entB alpha:&entA];
+        BOOL speedClearGlass=Find(speedVC.view,@"honggo.appearance.material")!=nil &&
+            [entrance.backgroundColor isEqual:UIColor.clearColor] &&
+            speedArrow.hidden &&
+            (!nativeGlass || (0.2126*entR+0.7152*entG+0.0722*entB)>0.75);
+        [speedVC.view removeFromSuperview];[speedVC removeFromParentViewController];
+        Check(speedClearGlass && !speedArrow.hidden,
+            @"speed popover clears default-speed entrance white block, keeps bubble arrow hidden across FQVTransitionView layout, and restores arrow on dismiss");
+
+        FQVShortVideoSelectViewController *resVC=[FQVShortVideoSelectViewController new];
+        [host addChildViewController:resVC];[resVC loadViewIfNeeded];
+        resVC.view.frame=CGRectMake(210,240,140,220);
+        resVC.view.backgroundColor=UIColor.whiteColor;
+        UITableView *resTable=[[UITableView alloc] initWithFrame:resVC.view.bounds style:UITableViewStylePlain];
+        resTable.backgroundColor=UIColor.whiteColor;
+        resVC.tableView=resTable;[resVC.view addSubview:resTable];
+        FQVShortVideoSelectViewControllerCell *sel1080=[[FQVShortVideoSelectViewControllerCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        sel1080.frame=CGRectMake(0,0,140,44);sel1080.backgroundColor=UIColor.whiteColor;
+        sel1080.selectedView=[[UIView alloc] initWithFrame:sel1080.bounds];sel1080.selectedView.backgroundColor=UIColor.whiteColor;
+        sel1080.titleLabel=[[UILabel alloc] initWithFrame:CGRectMake(12,10,80,24)];sel1080.titleLabel.text=@"1080P";
+        [sel1080.contentView addSubview:sel1080.selectedView];[sel1080.contentView addSubview:sel1080.titleLabel];
+        [resTable addSubview:sel1080];
+        FQVShortVideoSelectViewControllerCell *unsel720=[[FQVShortVideoSelectViewControllerCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        unsel720.frame=CGRectMake(0,44,140,44);unsel720.backgroundColor=UIColor.whiteColor;
+        unsel720.selectedView=[[UIView alloc] initWithFrame:unsel720.bounds];unsel720.selectedView.backgroundColor=UIColor.whiteColor;
+        unsel720.titleLabel=[[UILabel alloc] initWithFrame:CGRectMake(12,10,80,24)];unsel720.titleLabel.text=@"720P";
+        [unsel720.contentView addSubview:unsel720.selectedView];[unsel720.contentView addSubview:unsel720.titleLabel];
+        [resTable addSubview:unsel720];
+        [speedTrans addSubview:resVC.view];[resVC didMoveToParentViewController:host];
+        [sel1080 setSelect:YES];[unsel720 setSelect:NO];
+        [resVC viewDidLayoutSubviews];[resVC updateDarkModeIfNeed];
+        [speedTrans layout];
+        CGFloat oR=0,oG=0,oB=0,oA=0,wR=0,wG=0,wB=0,wA=0;
+        [[sel1080.titleLabel.textColor resolvedColorWithTraitCollection:resVC.view.traitCollection] getRed:&oR green:&oG blue:&oB alpha:&oA];
+        [[unsel720.titleLabel.textColor resolvedColorWithTraitCollection:resVC.view.traitCollection] getRed:&wR green:&wG blue:&wB alpha:&wA];
+        BOOL resGlassOK=Find(resVC.view,@"honggo.appearance.material")!=nil &&
+            [resTable.backgroundColor isEqual:UIColor.clearColor] &&
+            [sel1080.selectedView.backgroundColor isEqual:UIColor.clearColor] &&
+            [unsel720.backgroundColor isEqual:UIColor.clearColor] &&
+            speedArrow.hidden && (oR-oB)>0.3 &&
+            (!nativeGlass || (0.2126*wR+0.7152*wG+0.0722*wB)>0.75);
+        HGAppearanceSet(@"panels.speed",@NO,nil);
+        BOOL resRestored=Find(resVC.view,@"honggo.appearance.material")==nil && !speedArrow.hidden;
+        [resVC.view removeFromSuperview];[resVC removeFromParentViewController];
+        [speedTrans removeFromSuperview];
+        Check(resGlassOK && resRestored,
+            @"resolution popover (FQVShortVideoSelectViewController) adopts clear Liquid Glass, preserves orange selection, hides bubble arrow, and restores cleanly");
     }@finally {
         [panel.view removeFromSuperview];[panel removeFromParentViewController];
         [transition removeFromSuperview];

@@ -231,6 +231,8 @@ static NSUInteger HGAQualityMenuExperiment;
 @property(nonatomic) CGSize videoSize;
 - (CGRect)videoPlayerViewFrameWithModel:(id)model;
 - (CGRect)videoPlayerViewFrameWithModel:(id)model sourcePlayer:(id)sourcePlayer inheritedOriginY:(id)originY;
+@property(nonatomic) CGRect avoidanceResult;
+- (CGRect)horizontalVideoAvoidanceFrameFromDefaultFrame:(CGRect)frame model:(id)model;
 @property(nonatomic) BOOL enableResolutionEntrance;
 @property(nonatomic,copy) NSDictionary *videoAllowResolutionDict;
 @property(nonatomic,strong) TTVideoEngineModel *currentVideoDataModel;
@@ -241,6 +243,7 @@ static NSUInteger HGAQualityMenuExperiment;
 - (id)canvasParams { return self; }
 - (CGRect)videoPlayerViewFrameWithModel:(id)model { return self.startupFrame; }
 - (CGRect)videoPlayerViewFrameWithModel:(id)model sourcePlayer:(id)sourcePlayer inheritedOriginY:(id)originY { return self.startupFrame; }
+- (CGRect)horizontalVideoAvoidanceFrameFromDefaultFrame:(CGRect)frame model:(__unused id)model { return CGRectIsEmpty(self.avoidanceResult) ? frame : self.avoidanceResult; }
 - (id)listVCContext { return self; }
 - (id)config { return self; }
 - (FQVPlayerEngineDataResolutionItem *)resolutionItemWithModel:(TTVideoEngineModel *)model {

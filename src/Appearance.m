@@ -286,6 +286,13 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             CGRect native=((CGRect(*)(id,SEL,id,id,id))original)(component,selector,model,sourcePlayer,inheritedOriginY);
             return HGAPadInitialVideoRect(component,native);
         });
+    } else if([className isEqual:@"FQVShortVideoListVCPlayerComponent"] &&
+              selector==sel_registerName("horizontalVideoAvoidanceFrameFromDefaultFrame:model:") &&
+              !strcmp(encoding,"{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48")) {
+        replacement=imp_implementationWithBlock(^CGRect(id component,CGRect defaultFrame,id model) {
+            CGRect native=((CGRect(*)(id,SEL,CGRect,id))original)(component,selector,defaultFrame,model);
+            return HGAPadAvoidanceFrame(component,defaultFrame,native);
+        });
     } else if (((mediaPlayer && (selector==sel_registerName("playerViewFrame") || selector==sel_registerName("containerViewFrame"))) ||
                 (playerCanvas && selector==sel_registerName("getPlayerViewFrame"))) &&
                !strcmp(encoding,"{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8")) {
@@ -1143,10 +1150,10 @@ static void HGAPadInstallWindowSceneReconciler(void) {
                 CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
                 if (HGAPadRectNeedsSceneReconcile(win.frame, win.bounds, sceneBounds)) {
                     reconcileWindowNow(win, sceneBounds);
-                } else if(sceneBounds.size.height>=600 && sceneBounds.size.width>sceneBounds.size.height &&
+                } else if(MIN(sceneBounds.size.width,sceneBounds.size.height)>=600 &&
                           CGSizeEqualToSize(sceneBounds.size,win.bounds.size)) {
-                    // At cold launch UIKit can correct the window itself after
-                    // the feed has already attached portrait-sized children.
+                    // Track both portrait and landscape scene transitions so rotating
+                    // landscape -> portrait -> landscape always reconciles children.
                     NSValue *last=objc_getAssociatedObject(win,&lastSceneSizeKey);
                     if(!CGSizeEqualToSize(last.CGSizeValue,sceneBounds.size))notifySyncedScene(win,sceneBounds);
                 }
@@ -1251,6 +1258,20 @@ void HGInstallAppearance(void) {
             if(class_getInstanceMethod(playerComponent,sel_registerName("videoPlayerViewFrameWithModel:sourcePlayer:inheritedOriginY:")))
                 HGAHook(playerComponent,sel_registerName("videoPlayerViewFrameWithModel:sourcePlayer:inheritedOriginY:"),
                     "{CGRect={CGPoint=dd}{CGSize=dd}}40@0:8@16@24@32",NO);
+            if(class_getInstanceMethod(playerComponent,sel_registerName("horizontalVideoAvoidanceFrameFromDefaultFrame:model:")))
+                HGAHook(playerComponent,sel_registerName("horizontalVideoAvoidanceFrameFromDefaultFrame:model:"),
+                    "{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48",NO);
+        }
+        static IMP originalTransitionLayout;
+        Class transitionViewCls=objc_lookUpClass("FQVTransitionView");
+        if([transitionViewCls isSubclassOfClass:UIView.class] && !originalTransitionLayout) {
+            SEL layoutSel=sel_registerName("layout");
+            IMP layoutHook=imp_implementationWithBlock(^(UIView *transition) {
+                ((void (*)(id,SEL))originalTransitionLayout)(transition,layoutSel);
+                if(NSThread.isMainThread)HGAMaintainTransitionBubbleArrow(transition);
+            });
+            originalTransitionLayout=HGInstallVerifiedHook(transitionViewCls,layoutSel,"v16@0:8",layoutHook,@"appearance");
+            if(!originalTransitionLayout)imp_removeBlock(layoutHook);
         }
         Class resolutionItem=objc_lookUpClass("FQVPlayerEngineDataResolutionItem");
         if(playerComponent && resolutionItem) {
@@ -1514,6 +1535,15 @@ void HGInstallAppearance(void) {
                 HGAHook(cls,sel_registerName("setOptionSelected:"),"v20@0:8B16",NO);
             if([name isEqual:@"FQVShortVideoSettingsCell"])
                 HGAHook(cls,sel_registerName("refreshUIWhenApplayNewStyle"),"v16@0:8",NO);
+            if([name isEqual:@"SSShortVideoDefaultPlayRateEntranceView"] &&
+               class_getInstanceMethod(cls,sel_registerName("configureAppearanceWithLandscapeStyleEnabled:")))
+                HGAHook(cls,sel_registerName("configureAppearanceWithLandscapeStyleEnabled:"),"v20@0:8B16",NO);
+            if([name isEqual:@"FQVShortVideoSelectViewControllerCell"]) {
+                if(class_getInstanceMethod(cls,sel_registerName("setSelect:")))
+                    HGAHook(cls,sel_registerName("setSelect:"),"v20@0:8B16",NO);
+                if(class_getInstanceMethod(cls,sel_registerName("adaptiveSubViews")))
+                    HGAHook(cls,sel_registerName("adaptiveSubViews"),"v16@0:8",NO);
+            }
             if([name isEqual:@"SSShortVideoEpisodePanelCollectView"])
                 HGAHook(cls,sel_registerName("updateCollectStatus:collectText:"),"v28@0:8B16@20",NO);
             if([name isEqual:@"TTPlayerView"]) {
@@ -1678,6 +1708,12 @@ void HGInstallAppearance(void) {
             }
             if([panelKind isEqual:@"episode-page"]) {
                 HGAHook(cls,sel_registerName("onDarkModeChange:"),"v20@0:8B16",YES);
+            }
+            if([name isEqual:@"FQVShortVideoSelectViewController"]) {
+                if(class_getInstanceMethod(cls,sel_registerName("updateDarkModeIfNeed")))
+                    HGAHook(cls,sel_registerName("updateDarkModeIfNeed"),"v16@0:8",YES);
+                if(class_getInstanceMethod(cls,sel_registerName("layoutAdaptiveSubViews")))
+                    HGAHook(cls,sel_registerName("layoutAdaptiveSubViews"),"v16@0:8",YES);
             }
             if([HGAFinderControllers() containsObject:name]) {
                 HGAHook(cls,@selector(viewWillAppear:),"v20@0:8B16",YES);

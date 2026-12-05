@@ -352,9 +352,17 @@ static void HGAGateSharedFlexGlassTouches(UIWindow *win,UIEvent *event,BOOL afte
             // received the touch directly and is unrelated to this material, skip it.
             if([hitView isKindOfClass:UIControl.class] && hitView!=host &&
                ![mat isDescendantOfView:hitView] && ![hitView isDescendantOfView:mat.superview])continue;
-            CGPoint local=[t locationInView:mat];
-            if(!CGRectContainsPoint(CGRectInset(mat.bounds,-3.0,-3.0),local))continue;
             CGPoint centerWin=[mat convertPoint:CGPointMake(CGRectGetMidX(mat.bounds),CGRectGetMidY(mat.bounds)) toView:win];
+            CGFloat hitInset=-3.0;
+            for(HGAAppearanceMaterial *other in candidates) {
+                if(other==mat)continue;
+                UIView *otherHost=other.trackedFlexHost ?: other.flexTouchHost;
+                if(otherHost!=host)continue;
+                CGPoint otherCenter=[other convertPoint:CGPointMake(CGRectGetMidX(other.bounds),CGRectGetMidY(other.bounds)) toView:win];
+                if(hypot(otherCenter.x-centerWin.x,otherCenter.y-centerWin.y)<52.0){hitInset=0.0;break;}
+            }
+            CGPoint local=[t locationInView:mat];
+            if(!CGRectContainsPoint(CGRectInset(mat.bounds,hitInset,hitInset),local))continue;
             CGFloat dx=ptWin.x-centerWin.x,dy=ptWin.y-centerWin.y;
             CGFloat distSq=dx*dx+dy*dy;
             NSNumber *prevDist=[bestDistByHost objectForKey:host];
@@ -1016,7 +1024,7 @@ static UIView *HGAIvarView(UIView *owner,const char *ivarName) {
 static CGFloat HGAPlayerHarmonizedTargetSize(UIView *view) {
     if(!view)return 0;
     if([objc_getAssociatedObject(view,&HGAPlayerNavTitleTagKey) boolValue])return 15.5;
-    static Class leftCls,aiCls,epInfoCls,insertCls,landRightCls;
+    static Class leftCls,aiCls,epInfoCls,insertCls,landRightCls,distCls,distTextCls,distContentCls;
     static dispatch_once_t once;
     dispatch_once(&once,^{
         leftCls=objc_lookUpClass("FQVShortVideoBaseLeftContainerView");
@@ -1024,8 +1032,20 @@ static CGFloat HGAPlayerHarmonizedTargetSize(UIView *view) {
         epInfoCls=objc_lookUpClass("FQVShortVideoVPlayerEpisodeInfoView");
         insertCls=objc_lookUpClass("SSShortVideoBottomInsertView");
         landRightCls=objc_lookUpClass("FQVShortVideoLandscapeBottomRightView");
+        distCls=objc_lookUpClass("SSShortVideoBottomDistributionView");
+        distTextCls=objc_lookUpClass("SSShortVideoBottomDistributionTextView");
+        distContentCls=objc_lookUpClass("SSShortVideoDistributionContentView");
     });
+    if((distTextCls && [view isKindOfClass:distTextCls]) ||
+       (distContentCls && [view isKindOfClass:distContentCls]) ||
+       (distCls && [view isKindOfClass:distCls])) {
+        return HGAppearanceNumber(@"fonts.episodeSize");
+    }
     for(UIView *anc=view.superview;anc;anc=anc.superview) {
+        if((distCls && [anc isKindOfClass:distCls]) ||
+           (distTextCls && [anc isKindOfClass:distTextCls]) ||
+           (distContentCls && [anc isKindOfClass:distContentCls]))
+            return HGAppearanceNumber(@"fonts.episodeSize");
         if(aiCls && [anc isKindOfClass:aiCls])return 11.5;
         if(epInfoCls && [anc isKindOfClass:epInfoCls])return 13.5;
         if(landRightCls && [anc isKindOfClass:landRightCls])return 13.5;
@@ -1126,6 +1146,7 @@ static NSDictionary<NSString *,NSString *> *HGAPanelControllers(void) {
         @"FQVShortVideoCommentPanelViewController":@"comment",
         @"FQVShortVideoSettingsViewController":@"longpress",
         @"FQVShortVideoNewSpeedSelectController":@"speed",
+        @"FQVShortVideoSelectViewController":@"speed",
         @"SSUGKmpSharePanelContainerViewController":@"share",
         @"SSVideoSharePanelViewController":@"share",
         @"SSVideoSharePanelControllerViewController":@"share",
@@ -1487,6 +1508,26 @@ static CGRect HGAPadInitialVideoRect(id component,CGRect native) {
     return HGAPadLandscapeVideoRect(native,page,scene);
 }
 
+// 7.4.7's horizontalVideoAvoidanceFrameFromDefaultFrame:model: can pin a 16:9
+// horizontal video to y=0 (overlapping the status bar and top channel pills)
+// after rotating from landscape back to portrait on iPad.
+static CGRect HGAPadAvoidanceFrame(id component,CGRect defaultFrame,CGRect result) {
+    if(!NSThread.isMainThread || CGRectIsEmpty(defaultFrame) || CGRectIsEmpty(result))return result;
+    UIViewController *owner=HGReadObjectGetter(component,"viewController");
+    if(![owner isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")])return result;
+    UIWindow *window=owner.viewIfLoaded.window;
+    for(UIViewController *parent=owner.parentViewController;!window && parent;parent=parent.parentViewController)
+        window=parent.viewIfLoaded.window;
+    CGSize win=window ? window.bounds.size : CGSizeZero;
+    if(win.height<900.0 || win.width>=win.height)return result;
+    if(defaultFrame.size.width>defaultFrame.size.height &&
+       defaultFrame.origin.y>=120.0 &&
+       result.origin.y<88.0) {
+        return defaultFrame;
+    }
+    return result;
+}
+
 static CGSize (*HGAPadOriginalVideoSize)(id,SEL);
 static CGSize HGAPadVideoSize(id component, SEL selector) {
     CGSize native=HGAPadOriginalVideoSize(component,selector);
@@ -1520,9 +1561,8 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
         CGFloat curW=CGRectGetWidth(listRoot.frame),curH=CGRectGetHeight(listRoot.frame);
         if(MIN(supW,supH)>=600.0 && fabs(supW-supH)>2.0 &&
            fabs(listRoot.frame.origin.x)<1.0 && fabs(listRoot.frame.origin.y)<1.0 &&
-           curW>=600.0 && curH>=600.0 &&
-           ((fabs(curW-supH)<2.0 && fabs(curH-supW)<2.0) ||
-            (fabs(curW-supW)<2.0 && fabs(curH-supW)<2.0 && fabs(supH-supW)>2.0))) {
+           curW>=600.0 && curH>=500.0 &&
+           (fabs(curW-supH)<2.0 || (fabs(curH-supW)<2.0 && fabs(supH-supW)>2.0))) {
             [UIView performWithoutAnimation:^{ listRoot.frame=rootParent.bounds; }];
         }
     }
@@ -1543,9 +1583,9 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
         for(UIView *direct in listRoot.subviews) {
             if(touchIgnoreCls && [direct isKindOfClass:touchIgnoreCls] &&
                fabs(direct.frame.origin.x)<1.0 && fabs(direct.frame.origin.y)<1.0 &&
-               CGRectGetHeight(direct.frame)>=600.0 &&
-               (fabs(CGRectGetWidth(direct.frame)-targetRootH)<2.0 || fabs(CGRectGetWidth(direct.frame)-targetW)<2.0) &&
-               fabs(CGRectGetHeight(direct.frame)-targetW)<2.0) {
+               CGRectGetWidth(direct.frame)>=600.0 && CGRectGetHeight(direct.frame)>=500.0 &&
+               (fabs(CGRectGetWidth(direct.frame)-targetRootH)<2.0 ||
+                fabs(CGRectGetHeight(direct.frame)-targetW)<2.0)) {
                 direct.frame=listRoot.bounds;
             } else if(navBarCls && [direct isKindOfClass:navBarCls] &&
                       fabs(direct.frame.origin.x)<1.0 && fabs(CGRectGetWidth(direct.frame)-targetRootH)<2.0) {
@@ -1663,6 +1703,10 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                     }
                 }
             }
+            if(newViewport && targetW<targetRootH) {
+                id playerComp=HGReadObjectGetter(HGReadObjectGetter(controller,"listPlayer"),"playerComponent");
+                HGAPadInvokeVoidIfPresent(playerComp,"resetHorizontalVideoAvoidance");
+            }
             for(UIView *sub in col.subviews) {
                 if(![sub isKindOfClass:UICollectionViewCell.class])continue;
                 UICollectionViewCell *cell=(UICollectionViewCell *)sub;
@@ -1681,6 +1725,15 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                     }
                     cell.contentView.frame=cell.bounds;
                     mutated=YES;
+                }
+                if(newViewport && targetW<targetRootH) {
+                    Class cellViewCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
+                    for(UIView *desc in HGADescendants(cell,8)) {
+                        if(cellViewCls && [desc isKindOfClass:cellViewCls]) {
+                            HGAPadInvokeVoidIfPresent(desc,"resetHorizontalVideoAvoidance");
+                            break;
+                        }
+                    }
                 }
                 if(HGAPadReconcileShortVideoCellSubtree(cell))mutated=YES;
             }
@@ -1782,6 +1835,8 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
                             if(g && !CGRectEqualToRect(g.frame,epFrame))g.frame=epFrame;
                         }
                     }
+                    HGAEpisodeRestoreRichTextBeforeTypography(parent);
+                    HGAApplyTypography(parent);
                     HGAApplyEpisodeLabels(parent,HGAEpisodeGlassFrame(parent),epStyled);
                     break;
                 }
@@ -1916,6 +1971,7 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
             HGARemoveGlass(view);
             if(episode && outer)HGALogEpisodeGlassState(view,nil,!view.window ? @"detached" : (!glass ? @"disabled" : @"hidden"));
         }
+        if(episode && outer)HGAEpisodeRestoreRichTextBeforeTypography(view);
         HGAApplyTypography(view);
         if(episode && outer)HGAApplyEpisodeLabels(view,episodeFrame,episodeStyled);
     }@finally {

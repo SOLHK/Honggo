@@ -28,21 +28,18 @@ static _Atomic(IMP) HGOriginalPreDecodeWillPlay;
 static _Atomic(IMP) HGOriginalPreDecodeRestore;
 
 // Eggplant 7.4.7.32 runs -[FQVPlayer updateDropFrameStrategyWithPlayRate:resolutionType:]
-// from both prepareWithVideoInfo:async: (at 1.0x) and setPlayRate:. Even at 1.0x,
-// FQVShortVideoDropFrameConfig.enableConditionDropFrame writes codec/HW drop-frame
-// engine options (0x9c6e/0x9c6f/0x9c70), and the 1.0x reset branch only clears
-// 0x6012/0xb3d0, leaving conditional codec/HW frame drops active and corrupting
-// inter-frame reference blocks (e.g., subtitle CTUs) across cuts.
+// from both prepareWithVideoInfo:async: (at 1.0x) and setPlayRate:. Restrict
+// explicit clears to the exact 4 options cleared by host's own
+// -[FQVPlayer disableDropFrameStrategy], and apply them BEFORE prepareToPlay
+// so we never mutate retain-frame options (0x6013/0x6014) after engine start.
 static _Atomic(IMP) HGOriginalDropFrameConfigEnable;
 static _Atomic(IMP) HGOriginalUpdateDropFrameStrategy;
 static _Atomic(IMP) HGOriginalPlayerPrepareToPlay;
+static _Atomic(IMP) HGOriginalPlayerDidFinishError;
 static const NSInteger HGDropFrameEngineOptions[] = {
     0x9c6e, // enableHWDropFrameWhenVOIsInDropState
     0x9c6f, // enableHWDropFrameWhenAVOut
-    0x9c70, // conditionCodecDropFrameCount
     0x6012, // enableNoConditionDropFrame
-    0x6013, // retainFrameCount
-    0x6014, // codecDropFrameCount
     0xb3d0, // playRateDropFrameSwitch
 };
 
@@ -222,9 +219,21 @@ static void HGUpdateDropFrameStrategy(id object, SEL selector, float playRate, N
 }
 
 static void HGPlayerPrepareToPlay(id object, SEL selector) {
+    HGClearPlayerDropFrameOptions(object);
     IMP original = atomic_load_explicit(&HGOriginalPlayerPrepareToPlay, memory_order_acquire);
     if (original) ((void (*)(id, SEL))original)(object, selector);
-    HGClearPlayerDropFrameOptions(object);
+}
+
+static void HGPlayerDidFinishError(id object, SEL selector, id engine, id error) {
+    if (error && HGEnhancedDiagnostics()) {
+        NSError *err = [error isKindOfClass:NSError.class] ? (NSError *)error : nil;
+        HGLog(@"playback.engine-error", @{
+            @"domain": err.domain ?: @"",
+            @"code": @(err ? err.code : 0),
+        });
+    }
+    IMP original = atomic_load_explicit(&HGOriginalPlayerDidFinishError, memory_order_acquire);
+    if (original) ((void (*)(id, SEL, id, id))original)(object, selector, engine, error);
 }
 
 static void HGInstallDropFrameRepair(void) {
@@ -242,6 +251,28 @@ static void HGInstallDropFrameRepair(void) {
         {"FQVPlayer", "prepareToPlay", "v16@0:8",
             (IMP)HGPlayerPrepareToPlay, &HGOriginalPlayerPrepareToPlay},
     };
+    Class fqvPlayer = objc_lookUpClass("FQVPlayer");
+    if (fqvPlayer) {
+        SEL errSel = sel_registerName("videoEngineDidFinish:error:");
+        @synchronized (fqvPlayer) {
+            Method em = class_getInstanceMethod(fqvPlayer, errSel);
+            const char *eenc = em ? method_getTypeEncoding(em) : NULL;
+            if (eenc && strcmp(eenc, "v32@0:8@16@24") == 0) {
+                static BOOL errCaptured;
+                if (!errCaptured) {
+                    IMP cur = method_getImplementation(em);
+                    if (cur && cur != (IMP)HGPlayerDidFinishError)
+                        atomic_store_explicit(&HGOriginalPlayerDidFinishError, cur, memory_order_release);
+                }
+                IMP orig = HGInstallVerifiedHook(fqvPlayer, errSel, "v32@0:8@16@24",
+                    (IMP)HGPlayerDidFinishError, @"playback");
+                if (orig && orig != (IMP)HGPlayerDidFinishError) {
+                    atomic_store_explicit(&HGOriginalPlayerDidFinishError, orig, memory_order_release);
+                    errCaptured = YES;
+                }
+            }
+        }
+    }
     static BOOL dropFrameCaptured[sizeof(hooks) / sizeof(hooks[0])];
     NSUInteger available = 0, installed = 0;
     for (NSUInteger index = 0; index < sizeof(hooks) / sizeof(hooks[0]); index++) {

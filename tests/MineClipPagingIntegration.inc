@@ -13,6 +13,7 @@
     outer.contentSize = CGSizeMake(w, h * 8); outer.clipsToBounds = YES;
     owner.scrollView = outer;
     HGClipTabsFixture *tabs = [[HGClipTabsFixture alloc] initWithFrame:CGRectMake(0, 310, w, h - 175)];
+    tabs.backgroundColor = [UIColor colorWithWhite:0.09 alpha:1.0];
     tabs.clipsToBounds = YES; owner.bottomView = tabs;
     UIScrollView *pager = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 50, w, h - 225)];
     pager.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
@@ -111,12 +112,23 @@
     [self check:subpagers[1].layer.mask == nil && !subpagers[1].clipsToBounds
         name:@"removing the host mask returns to a mask-free horizontal viewport"];
 
-    // Login/logout can temporarily remove the current leaf while the category
-    // controls remain. Restore the old path immediately instead of retaining it.
+    // Login/logout or switching to an empty tab can remove the current leaf while
+    // the tabs surface stays pinned above the Dock. Restore the old clip path
+    // immediately AND keep the non-interactive bottom surface extension below outer.
+    tabs.frame = CGRectMake(0, 85, w, h - 145);
     tabs.currentVCScrollView = nil; [outer layoutSubviews];
+    UIView *bottomExt = nil;
+    for (UIView *sub in page.subviews)
+        if ([sub.accessibilityIdentifier isEqual:@"honggo.mine.bottomExtension"]) bottomExt = sub;
+    NSUInteger extIdx = bottomExt ? [page.subviews indexOfObjectIdenticalTo:bottomExt] : NSNotFound;
+    NSUInteger outerIdx = [page.subviews indexOfObjectIdenticalTo:outer];
     [self check:pager.clipsToBounds && pager.layer.mask == nil && subpagers[1].clipsToBounds &&
-        lists[1].clipsToBounds && lists[1].layer.mask == nil && outer.layer.mask
-        name:@"replacing a Mine list restores the removed ancestor path without losing the outer crop"];
+        lists[1].clipsToBounds && lists[1].layer.mask == nil && outer.layer.mask &&
+        bottomExt != nil && !bottomExt.hidden && !bottomExt.userInteractionEnabled &&
+        extIdx < outerIdx && fabs(CGRectGetMaxY(bottomExt.frame) - h) < 1.0 &&
+        [bottomExt.backgroundColor isEqual:tabs.backgroundColor]
+        name:@"replacing a Mine list restores the removed ancestor path while extending the tab surface below outer to the screen bottom"];
+    tabs.frame = CGRectMake(0, 310, w, h - 175);
     tabs.currentVCScrollView = lists[0]; [pager setContentOffset:CGPointZero animated:NO];
     [subpagers[0] setContentOffset:CGPointZero animated:NO]; [outer layoutSubviews];
     [self check:!pager.clipsToBounds && pager.layer.mask == nil &&
@@ -131,7 +143,8 @@
     [page removeFromSuperview];
     [self check:outer.clipsToBounds && outer.layer.mask == nil && tabs.clipsToBounds && tabs.layer.mask == nil &&
         pager.clipsToBounds && pager.layer.mask == nil && subpagers[0].clipsToBounds &&
-        subpagers[0].layer.mask == nil && lists[0].clipsToBounds && lists[0].layer.mask == nil
-        name:@"leaving Mine restores both stationary masks and horizontal pager clipping"];
+        subpagers[0].layer.mask == nil && lists[0].clipsToBounds && lists[0].layer.mask == nil &&
+        bottomExt.superview == nil
+        name:@"leaving Mine restores stationary masks, horizontal pager clipping, and removes the bottom surface extension"];
     [owner removeFromParentViewController];
 }

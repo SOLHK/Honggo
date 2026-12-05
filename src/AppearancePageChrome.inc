@@ -1349,13 +1349,14 @@ static void HGAUpdateMineMenu(UIViewController *controller,UIView *titleBar,NSMu
             CGFloat rightCandidate=MIN(CGRectGetMaxX(titleBar.bounds)-22,midX+40);
             if(rightCandidate-midX>=38) {
                 x=rightCandidate;
-                if(rightCandidate-midX<40)circleDiameter=floor(rightCandidate-midX-4.0);
             } else {
                 x=midX-42;
             }
         } else if(x<midX && midX-x<40) {
             x=midX-42;
         }
+        CGFloat dx=fabs(x-midX);
+        if(dx>0 && dx<48.0)circleDiameter=MAX(26.0,MIN(32.0,floor(dx-10.0)));
     }
     if(glass && button.configuration) {
         UIButtonConfiguration *cfg=button.configuration;
@@ -1514,13 +1515,13 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
         CGRect r0=[targets[0] convertRect:targets[0].bounds toView:titleBar];
         CGRect r1=[targets[1] convertRect:targets[1].bounds toView:titleBar];
         CGFloat dx=fabs(CGRectGetMidX(r1)-CGRectGetMidX(r0));
-        if(dx>0 && dx<38.0)side=MAX(28.0,floor(dx-4.0));
+        if(dx>0 && dx<48.0)side=MAX(26.0,MIN(32.0,floor(dx-10.0)));
     } else if(targets.count==1) {
         UIView *replacementMenu=objc_getAssociatedObject(controller,&HGAMineMenuButtonKey);
         if(replacementMenu.superview==titleBar && !replacementMenu.hidden) {
             CGRect r0=[targets[0] convertRect:targets[0].bounds toView:titleBar];
             CGFloat dx=fabs(CGRectGetMidX(replacementMenu.frame)-CGRectGetMidX(r0));
-            if(dx>0 && dx<40.0)side=MAX(28.0,floor(dx-4.0));
+            if(dx>0 && dx<48.0)side=MAX(26.0,MIN(32.0,floor(dx-10.0)));
         }
     }
     for(NSUInteger index=0;index<targets.count;index++) {

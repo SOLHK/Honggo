@@ -2057,6 +2057,34 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
          (unsigned long)tightBackings.count,(unsigned long)hostGRCount,(unsigned long)gr0Count,(unsigned long)gr1Count]);
     [tightMine willMoveToParentViewController:nil];[tightMine.view removeFromSuperview];[tightMine removeFromParentViewController];
 
+    // iPad 40pt Compose Mine title glyphs ([1078,24] & [1118,24]) must shrink glass circles
+    // below 32pt (leaving >=10pt edge gap) so interactive expansion never overlaps adjacent buttons.
+    SSMine737KMPViewController *padMine=[SSMine737KMPViewController new];
+    [host addChildViewController:padMine];
+    padMine.view.frame=CGRectMake(0,0,1180,150);[root addSubview:padMine.view];
+    [padMine didMoveToParentViewController:host];
+    padMine.minePageKMPHandle=[HGAMineTitleHandleFixture new];
+    UIView *padTitle=PageChromeControl(padMine.view,CGRectMake(0,0,1180,64));
+    padMine.minePageKMPHandle.titleBarView=padTitle;
+    UIView *padRenderer=[[rendererClass alloc] initWithFrame:padTitle.bounds];[padTitle addSubview:padRenderer];
+    UIView *padMoon=[[glyphClass alloc] initWithFrame:CGRectMake(1084,30,24,24)];[padRenderer addSubview:padMoon];
+    UIView *padMenu=[[glyphClass alloc] initWithFrame:CGRectMake(1124,30,24,24)];[padRenderer addSubview:padMenu];
+    HGAppearanceProcessController(padMine);
+    NSMutableArray<UIView *> *padBackings=[NSMutableArray array];
+    for(UIView *b in padTitle.subviews)
+        if([b.accessibilityIdentifier isEqual:@"honggo.appearance.mine.title"])[padBackings addObject:b];
+    CGFloat padGap=0;
+    if(padBackings.count==2) {
+        CGRect f0=padBackings[0].frame,f1=padBackings[1].frame;
+        CGRect left=f0.origin.x<f1.origin.x ? f0 : f1;
+        CGRect right=f0.origin.x<f1.origin.x ? f1 : f0;
+        padGap=CGRectGetMinX(right)-CGRectGetMaxX(left);
+    }
+    Check(padBackings.count==2 && CGRectGetWidth(padBackings[0].frame)<=30.5 && padGap>=9.5,
+        [NSString stringWithFormat:@"40pt Mine title glyphs shrink glass circles to keep >=10pt clearance (w=%.1f gap=%.1f)",
+         padBackings.count ? CGRectGetWidth(padBackings[0].frame) : 0.0, padGap]);
+    [padMine willMoveToParentViewController:nil];[padMine.view removeFromSuperview];[padMine removeFromParentViewController];
+
     HGAppearanceApply(@{@"mine.show.theme":@NO,@"mine.hide.shortcut.more":@YES},nil);
     SSMine737KMPViewController *skinHidden=[SSMine737KMPViewController new];
     skinHidden.nativeSkinAvailable=YES;
@@ -2384,6 +2412,25 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Check(CGRectEqualToRect([startup videoPlayerViewFrameWithModel:nil],CGRectMake(0,48.125,1180,663.75)) &&
         CGRectEqualToRect([startup videoPlayerViewFrameWithModel:nil sourcePlayer:nil inheritedOriginY:@74],CGRectMake(0,48.125,1180,663.75)),
         @"top-avoidance 16:9 horizontal video inheriting stale 820pt portrait width centers cleanly across both frame entry points");
+    // iPad portrait horizontal-video avoidance pinning 16:9 video to y=0 (overlapping status bar/pills)
+    // must fall back to defaultFrame while allowing normal shifts >= 88pt; returning to landscape with
+    // a stale 820x820 listRoot must expand back to 1180x820.
+    CGRect savedPadWin=padWin.frame;
+    padWin.mockSceneBounds=CGRectMake(0,0,820,1180);
+    padWin.frame=CGRectMake(0,0,820,1180);padRoot.view.frame=padWin.bounds;padList.view.frame=padWin.bounds;
+    CGRect portraitDefault=CGRectMake(0,329.375,820,461.25);
+    startup.avoidanceResult=CGRectMake(0,0,820,461.25);
+    CGRect blockedPin=[startup horizontalVideoAvoidanceFrameFromDefaultFrame:portraitDefault model:nil];
+    startup.avoidanceResult=CGRectMake(0,220,820,461.25);
+    CGRect allowedShift=[startup horizontalVideoAvoidanceFrameFromDefaultFrame:portraitDefault model:nil];
+    padWin.mockSceneBounds=savedPadWin;
+    padWin.frame=savedPadWin;padRoot.view.frame=padWin.bounds;
+    padList.view.frame=CGRectMake(0,0,820,820);
+    [padList viewDidLayoutSubviews];
+    Check(CGRectEqualToRect(blockedPin,portraitDefault) &&
+        CGRectEqualToRect(allowedShift,CGRectMake(0,220,820,461.25)) &&
+        CGRectEqualToRect(padList.view.frame,CGRectMake(0,0,1180,820)),
+        @"portrait avoidance rejects y=0 status-bar overlap while preserving gentle shifts, and stale 820x820 listRoot expands to 1180x820 on landscape return");
     UICollectionViewFlowLayout *padFlow=[UICollectionViewFlowLayout new];
     padFlow.itemSize=CGSizeMake(820,1120);
     FQVCollectionView *padCollection=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,1180,1120)

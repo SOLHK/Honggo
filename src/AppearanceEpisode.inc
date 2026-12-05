@@ -814,8 +814,16 @@ static NSNumber *HGAEpisodeLabelFastKey(CGRect glassFrame,NSArray<UIView *> *nod
             (uintptr_t)llround(tx.tx*64),(uintptr_t)llround(tx.ty*64),(uintptr_t)(v.hidden || v.alpha<0.01)};
         for(NSUInteger i=0;i<sizeof(values)/sizeof(values[0]);i++)hash=(hash^values[i])*1099511628211ull;
         if(text) {
-            hash=(hash^(HGAEpisodeNodeRichText(v).string ?: HGAEpisodeNodeText(v)).hash)*1099511628211ull;
-            hash=(hash^(uintptr_t)(__bridge void *)HGAEpisodeNodeFont(v))*1099511628211ull;
+            NSAttributedString *rich=HGAEpisodeNodeRichText(v);
+            hash=(hash^(rich.string ?: HGAEpisodeNodeText(v)).hash)*1099511628211ull;
+            UIFont *nodeFont=nil;
+            if(rich.length) {
+                id attrFont=[rich attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+                if([attrFont isKindOfClass:UIFont.class])nodeFont=attrFont;
+            }
+            if(!nodeFont)nodeFont=HGAEpisodeNodeFont(v);
+            hash=(hash^(uintptr_t)(__bridge void *)nodeFont)*1099511628211ull;
+            if(nodeFont)hash=(hash^(uint64_t)llround(nodeFont.pointSize*64))*1099511628211ull;
             hash=(hash^(uintptr_t)HGAEpisodeTextAlignment(v))*1099511628211ull;
         }
     }
@@ -825,6 +833,22 @@ static NSNumber *HGAEpisodeLabelFastKey(CGRect glassFrame,NSArray<UIView *> *nod
            (state.ownsRichText && ![HGAEpisodeNodeRichText(v) isEqual:state.appliedRichText]))return nil;
     }
     return @(hash);
+}
+
+static void HGAEpisodeRestoreRichTextBeforeTypography(UIView *entry) {
+    NSArray<HGAEpisodeForegroundState *> *previous=objc_getAssociatedObject(entry,&HGAEpisodeLabelsKey);
+    for(HGAEpisodeForegroundState *s in previous) {
+        UIView *v=s.view;
+        if(!v)continue;
+        if(s.ownsRichText && [HGAEpisodeNodeRichText(v) isEqual:s.appliedRichText]) {
+            HGAEpisodeSetNodeRichText(v,s.sourceRichText);
+            s.ownsRichText=NO;s.appliedRichText=nil;
+        }
+        if(s.ownsText && [HGAEpisodeNodeText(v) isEqualToString:s.appliedText ?: @""]) {
+            HGAEpisodeSetNodeText(v,s.sourceText);
+            s.ownsText=NO;s.appliedText=nil;
+        }
+    }
 }
 
 static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) {

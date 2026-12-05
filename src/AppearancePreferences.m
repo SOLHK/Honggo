@@ -259,8 +259,13 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
             number([prefix stringByAppendingString:@".scale"],@"player",[titles[i] stringByAppendingString:@" · 大小比例"],1,0.65,1.5);
         }
         for (NSString *kind in @[@"comment",@"share",@"longpress",@"speed"]) {
-            NSString *title = [@{@"comment":@"评论面板玻璃",@"share":@"分享面板玻璃",@"longpress":@"长按／更多面板玻璃",@"speed":@"倍速面板玻璃"} objectForKey:kind];
-            flag([@"panels." stringByAppendingString:kind],@"panels",title);
+            NSString *title = [@{@"comment":@"评论面板玻璃",@"share":@"分享面板玻璃",@"longpress":@"长按／更多面板玻璃",@"speed":@"倍速与清晰度面板玻璃"} objectForKey:kind];
+            if ([kind isEqual:@"speed"]) {
+                [a addObject:HGADef(@"panels.speed",@"panels",title,@"bool",@NO,
+                    @{@"keywords":@"倍速 清晰度 画质 1080P 720P 面板 玻璃"})];
+            } else {
+                flag([@"panels." stringByAppendingString:kind],@"panels",title);
+            }
         }
         choice(@"panels.commentMaterial",@"panels",@"评论区材质",@[@"inherit",@"clear",@"frosted",@"gaussian"],
             @[@"跟随面板材质",@"清透液态玻璃",@"模糊玻璃",@"高斯模糊"]);
@@ -278,6 +283,8 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
         number(@"panels.opacity",@"panels",@"面板底色不透明度",0.28,0.08,0.85);
         flag(@"fonts.enabled",@"fonts",@"启用原生文字字体与缩放");
         number(@"fonts.scale",@"fonts",@"原生文字字号比例",1,0.5,1.3);
+        [a addObject:HGADef(@"fonts.episodeSize",@"fonts",@"观看完整剧集字号",@"number",@16,
+            @{@"min":@10,@"max":@22,@"keywords":@"观看完整剧集 观看完整短剧 全集入口 选集 字体 字号 大小"})];
         [a addObject:HGADef(@"fonts.name",@"fonts",@"选择已安装字体",@"font",@"",nil)];
         [a addObject:HGADef(@"fonts.asset",@"fonts",@"导入 TTF／OTF／TTC 字体",@"fontfile",@"",nil)];
         catalog = a.copy;

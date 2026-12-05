@@ -139,21 +139,43 @@ static BOOL HGAHasKnownPlayerSurface(UIView *render) {
     // compositor transform. Keeping native size is the safe compatibility path.
     if(render.subviews.count!=1 || render.layer.sublayers.count!=1 || render.layer.mask)return NO;
     UIView *surface=render.subviews.firstObject;
+    if(![NSStringFromClass(surface.class) isEqual:@"TTMetalView"] ||
+       surface.layer!=render.layer.sublayers.firstObject || surface.hidden || surface.alpha<=0.01 ||
+       !CGPointEqualToPoint(render.layer.anchorPoint,CGPointMake(0.5,0.5)))return NO;
     // The supplied R12/iPad scenes have up to ~0.65-point Metal overscan on edges.
-    // Accept sub-1.5pt edge alignment only; a genuinely inset/cropped surface remains
-    // unknown instead of inferring a video aspect ratio from its container.
+    // Accept sub-1.5pt edge alignment, or an active landscape resize transition
+    // (e.g. closing iPad split comments where TTMetalView lags TTPlayerView by
+    // one layout pass) so fill updates smoothly instead of dropping to 1.0x.
     CGFloat pixel=MAX(1.5,1.0/MAX(1.0,render.traitCollection.displayScale)+0.01);
     CGRect a=surface.frame,b=render.bounds;
     BOOL aligned=fabs(CGRectGetMinX(a)-CGRectGetMinX(b))<=pixel &&
         fabs(CGRectGetMaxX(a)-CGRectGetMaxX(b))<=pixel &&
         fabs(CGRectGetMinY(a)-CGRectGetMinY(b))<=pixel &&
         fabs(CGRectGetMaxY(a)-CGRectGetMaxY(b))<=pixel;
-    return [NSStringFromClass(surface.class) isEqual:@"TTMetalView"] &&
-        surface.layer==render.layer.sublayers.firstObject && !surface.hidden && surface.alpha>0.01 &&
-        aligned && CGPointEqualToPoint(render.layer.anchorPoint,CGPointMake(0.5,0.5));
+    if(aligned)return YES;
+    // A genuinely inset/cropped surface has a shifted origin; only tolerate
+    // live resize lag where TTMetalView remains anchored at (0,0) while its
+    // size catches up to TTPlayerView.bounds (e.g. closing split comments).
+    if(fabs(CGRectGetMinX(a)-CGRectGetMinX(b))>pixel || fabs(CGRectGetMinY(a)-CGRectGetMinY(b))>pixel)return NO;
+    if(a.size.width<120 || a.size.height<90 || b.size.width<120 || b.size.height<90)return NO;
+    HGAPlayerFillState *state=HGAPlayerState(render,NO);
+    if(state.ownsFill && a.size.width>a.size.height &&
+       a.size.width>=b.size.width*0.45 && a.size.width<=b.size.width*1.65 &&
+       a.size.height>=b.size.height*0.45 && a.size.height<=b.size.height*1.65) {
+        return YES;
+    }
+    CGFloat ra=a.size.width/a.size.height,rb=b.size.width/b.size.height;
+    return a.size.width>a.size.height && fabs(ra-rb)<=0.06 &&
+        a.size.width>=b.size.width*0.50 && a.size.width<=b.size.width*1.55;
 }
 static BOOL HGAPlayerLandscapeSize(CGSize size) {
     return isfinite(size.width) && isfinite(size.height) && size.height>0 && size.width>size.height;
+}
+static BOOL HGAPlayerCanvasIsLandscapeSplit(UIView *canvas,UIWindow *window) {
+    if(!canvas || !window || !HGAPlayerLandscapeSize(window.bounds.size))return NO;
+    CGSize w=window.bounds.size,c=canvas.bounds.size;
+    return MIN(w.width,w.height)>=600.0 && c.height>=w.height-160.0 &&
+        c.width>=w.width*0.50 && c.width<w.width-100.0;
 }
 static CGRect HGALandscapeFeedFullCanvasRect(UIView *canvas) {
     CGRect base=canvas.bounds;
@@ -213,9 +235,15 @@ static void HGAApplyFullScreen(UIView *render) {
     }
     // Window, playback canvas and known native video geometry must all agree.
     // This also releases an owned fill as soon as a rotation returns to portrait.
+    // Keep fill continuous while an iPad landscape split pane (e.g. comments)
+    // narrows the canvas, and skip transient portrait-width renderers mid-rotation.
+    BOOL landscapeCanvas=HGAPlayerLandscapeSize(canvas.bounds.size) ||
+        HGAPlayerCanvasIsLandscapeSplit(canvas,render.window);
+    BOOL stalePortraitRender=fabs(render.bounds.size.width-render.window.bounds.size.height)<=2.0 &&
+        render.bounds.size.width<canvas.bounds.size.width-100.0;
     if(!canvas || canvasState.transferFlags || !CGAffineTransformIsIdentity(render.transform) ||
         !HGAPlayerLandscapeSize(render.window.bounds.size) ||
-        !HGAPlayerLandscapeSize(canvas.bounds.size) ||
+        !landscapeCanvas || stalePortraitRender ||
         !HGAPlayerLandscapeSize(render.bounds.size)) {
         HGARestorePlayerFill(render);return;
     }

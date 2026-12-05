@@ -515,6 +515,26 @@ static void HGPlaybackCheckLandscapeFill(UIView *root) {
         render.frame=nativeFrame;Layout(canvas);Layout(render);
         Check(render.layer.sublayerTransform.m11>1,
             @"fill resumes only when window canvas and video are all landscape");
+
+        // iPad landscape split comments (1180x820 window, 790x820 canvas) must keep fill active
+        // continuously and tolerate origin-aligned TTMetalView resize lag when closing split view,
+        // while rejecting a stale mid-rotation portrait-width renderer (820x461.25 in 1180x820).
+        window.frame=CGRectMake(0,0,1180,820);root.frame=window.bounds;
+        canvas.frame=CGRectMake(0,0,790,820);render.frame=CGRectMake(0,188,790,444.5);
+        Layout(canvas);Layout(render);
+        BOOL splitFilled=render.layer.sublayerTransform.m11>1.5;
+        canvas.frame=CGRectMake(0,0,1180,820);render.frame=CGRectMake(0,78,1180,664);
+        // Simulate TTMetalView lagging at the previous 790x444.5 size anchored at (0,0) during dismiss.
+        render.subviews.firstObject.frame=CGRectMake(0,0,790,444.5);
+        HGAppearanceProcessView(render);
+        BOOL resizeLagHeldFill=render.layer.sublayerTransform.m11>1.1;
+        render.frame=CGRectMake(0,179,820,461.25);
+        render.subviews.firstObject.frame=render.bounds;
+        HGAppearanceProcessView(render);
+        BOOL stalePortraitRejected=CATransform3DIsIdentity(render.layer.sublayerTransform);
+        Check(splitFilled && resizeLagHeldFill && stalePortraitRejected,
+            @"iPad landscape split keeps fill continuous across closing resize lag while rejecting mid-rotation portrait renderers");
+
         window.frame=CGRectMake(0,0,400,700);root.frame=window.bounds;
         canvas.frame=CGRectMake(10,10,300,600);render.frame=CGRectMake(0,210,300,170);
         Layout(canvas);Layout(render);HGPlaybackResetTransformWrites(render);

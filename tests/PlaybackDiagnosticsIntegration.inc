@@ -475,6 +475,8 @@ static void HGRunPlaybackDiagnosticsChecks(void (^check)(BOOL, NSString *)) {
         objc_registerClassPair(dropCfgClass);
     }
     __block NSUInteger disableDropCalls = 0;
+    __block BOOL clearedBeforePrepare = NO;
+    __block NSUInteger finishErrorForwarded = 0;
     Class fqvPlayerClass = objc_allocateClassPair(NSObject.class, "FQVPlayer", 0);
     if (fqvPlayerClass) {
         static char engineKey;
@@ -493,9 +495,15 @@ static void HGRunPlaybackDiagnosticsChecks(void (^check)(BOOL, NSString *)) {
         class_addMethod(fqvPlayerClass, sel_registerName("prepareToPlay"),
             imp_implementationWithBlock(^(id s) {
                 id eng = objc_getAssociatedObject(s, &engineKey);
-                [eng setOptionForKey:0x9c6e value:@1];
-                [eng setOptionForKey:0x9c6f value:@1];
+                clearedBeforePrepare = [[eng getOptionBykey:@(0x9c6e)] isEqual:@0] &&
+                    [[eng getOptionBykey:@(0x9c6f)] isEqual:@0] &&
+                    [[eng getOptionBykey:@(0x6012)] isEqual:@0] &&
+                    [[eng getOptionBykey:@(0xb3d0)] isEqual:@0];
             }), "v16@0:8");
+        class_addMethod(fqvPlayerClass, sel_registerName("videoEngineDidFinish:error:"),
+            imp_implementationWithBlock(^(__unused id s, __unused id eng, __unused id err) {
+                finishErrorForwarded++;
+            }), "v32@0:8@16@24");
         objc_registerClassPair(fqvPlayerClass);
     }
     HGInstallPlaybackDiagnostics();
@@ -506,15 +514,21 @@ static void HGRunPlaybackDiagnosticsChecks(void (^check)(BOOL, NSString *)) {
     ((void (*)(id, SEL, float, NSUInteger))objc_msgSend)(fqvPlayer,
         sel_registerName("updateDropFrameStrategyWithPlayRate:resolutionType:"), 1.0f, 2);
     BOOL clearedAfterUpdate = YES;
-    for (NSNumber *k in @[@(0x9c6e), @(0x9c6f), @(0x9c70), @(0x6012), @(0x6013), @(0x6014), @(0xb3d0)])
+    for (NSNumber *k in @[@(0x9c6e), @(0x9c6f), @(0x6012), @(0xb3d0)])
         clearedAfterUpdate &= [[dropEng getOptionBykey:k] isEqual:@0];
+    BOOL retainedNonDropOptions = [[dropEng getOptionBykey:@(0x6013)] isEqual:@1] &&
+        [[dropEng getOptionBykey:@(0x6014)] isEqual:@1] &&
+        [[dropEng getOptionBykey:@(0x9c70)] isEqual:@1];
+    [dropEng setOptionForKey:0x9c6e value:@1];
+    [dropEng setOptionForKey:0x9c6f value:@1];
     ((void (*)(id, SEL))objc_msgSend)(fqvPlayer, sel_registerName("prepareToPlay"));
-    BOOL clearedAfterPrepare = [[dropEng getOptionBykey:@(0x9c6e)] isEqual:@0] &&
-        [[dropEng getOptionBykey:@(0x9c6f)] isEqual:@0];
+    NSError *testErr = [NSError errorWithDomain:@"TTVideoEngineErrorDomain" code:-499982 userInfo:nil];
+    ((void (*)(id, SEL, id, id))objc_msgSend)(fqvPlayer, sel_registerName("videoEngineDidFinish:error:"), dropEng, testErr);
     check([HGPlaybackCapabilityEntry(@"repair.playback.dropframe")[@"state"] isEqual:@"installed"] &&
         !((BOOL (*)(id, SEL))objc_msgSend)(dropCfg, sel_registerName("enable")) &&
-        clearedAfterUpdate && clearedAfterPrepare && disableDropCalls == 2,
-        @"drop-frame repair declines FQVShortVideoDropFrameConfig and clears all codec/HW drop-frame options on 1.0x update and prepareToPlay");
+        clearedAfterUpdate && retainedNonDropOptions && clearedBeforePrepare &&
+        disableDropCalls == 2 && finishErrorForwarded == 1,
+        @"drop-frame repair declines FQVShortVideoDropFrameConfig, clears only the 4 host drop-frame options before prepareToPlay, preserves retain-frame options, and forwards videoEngineDidFinish:error:");
 
     HGSetEnhancedDiagnostics(wasEnhanced);
 }

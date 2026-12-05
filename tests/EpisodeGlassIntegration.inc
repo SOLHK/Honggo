@@ -626,6 +626,35 @@ static void RunEpisodeGlassChecks(UIView *root) {
         [scaledWrap removeFromSuperview];
         Check(stableScaledWidth,
             @"customized episode capsule y/scale keeps constant inset width across content passes and host full-width frame resets");
+
+        // Independent fonts.episodeSize matches the 16pt top channel bar by default,
+        // responds to its slider (e.g. 20pt), composes with fonts.enabled scale, and restores on disable.
+        SSShortVideoBottomDistributionView *fontEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(20,240,360,44)];
+        SSShortVideoDistributionContentView *fontContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:fontEntry.bounds];
+        SSShortVideoBottomDistributionTextView *fontText=[[SSShortVideoBottomDistributionTextView alloc] initWithFrame:CGRectMake(40,10,280,24)];
+        UILabel *epLbl=[[UILabel alloc] initWithFrame:fontText.bounds];
+        epLbl.attributedText=[[NSAttributedString alloc] initWithString:@"观看完整短剧 · 全340集"
+            attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:21 weight:UIFontWeightMedium]}];
+        fontText.textLabel=epLbl;[fontText addSubview:epLbl];
+        fontContent.titleView=fontText;[fontContent addSubview:fontText];
+        fontEntry.defaultContentView=fontContent;[fontEntry addSubview:fontContent];
+        [root addSubview:fontEntry];
+        HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@NO,@"fonts.episodeSize":@16},nil);
+        Layout(fontText);Layout(fontEntry);
+        UIFont *epDefaultFont=[epLbl.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+        HGAppearanceSet(@"fonts.episodeSize",@20,nil);Layout(fontText);Layout(fontEntry);
+        UIFont *epCustomFont=[epLbl.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+        HGAppearanceApply(@{@"fonts.enabled":@YES,@"fonts.scale":@0.9},nil);Layout(fontText);Layout(fontEntry);
+        UIFont *epScaledFont=[epLbl.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+        HGAppearanceApply(@{@"enabled":@NO,@"fonts.enabled":@NO,@"fonts.episodeSize":@16},nil);Layout(fontEntry);
+        UIFont *epRestoredFont=[epLbl.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+        HGAppearanceSet(@"enabled",@YES,nil);
+        [fontEntry removeFromSuperview];
+        Check(fabs(epDefaultFont.pointSize-16.0)<0.05 &&
+            fabs(epCustomFont.pointSize-20.0)<0.05 &&
+            fabs(epScaledFont.pointSize-18.0)<0.05 &&
+            fabs(epRestoredFont.pointSize-21.0)<0.05,
+            @"watching-full-episode title defaults to 16pt matching top channel bar, honors fonts.episodeSize slider and font scale, and restores host font when disabled");
     }@finally {
         [entry removeFromSuperview];[wrapper removeFromSuperview];
         HGAppearanceSet(@"player.episodeGlass",@YES,nil);

@@ -62,6 +62,79 @@
 }
 @end
 static char HGMineClipKey;
+static char HGMineBottomExtensionKey;
+static UIColor *HGMineOpaqueSurfaceColor(UIView *view) {
+    if (!view || view.hidden || view.alpha < 0.9) return nil;
+    UIColor *color = view.backgroundColor;
+    if (!color && view.layer.backgroundColor) color = [UIColor colorWithCGColor:view.layer.backgroundColor];
+    if (!color) return nil;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (![[color resolvedColorWithTraitCollection:view.traitCollection] getRed:&r green:&g blue:&b alpha:&a])
+        return nil;
+    return a > 0.9 ? color : nil;
+}
+static UIColor *HGMineTabSurfaceColor(UIView *tabs, UIView *leaf) {
+    UIColor *color = HGMineOpaqueSurfaceColor(leaf);
+    if (!color) color = HGMineOpaqueSurfaceColor(HGView(tabs, "bottomBgView"));
+    if (!color) color = HGMineOpaqueSurfaceColor(HGView(tabs, "bgView"));
+    if (!color) color = HGMineOpaqueSurfaceColor(tabs);
+    if (!color && tabs) {
+        CGFloat tw = CGRectGetWidth(tabs.bounds), th = CGRectGetHeight(tabs.bounds);
+        for (UIView *sub in tabs.subviews) {
+            if (CGRectGetWidth(sub.bounds) >= tw - 2.0 && CGRectGetHeight(sub.bounds) >= th - 2.0) {
+                color = HGMineOpaqueSurfaceColor(sub);
+                if (color) break;
+            }
+        }
+    }
+    if (!color) {
+        BOOL dark = tabs.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+        color = dark ? [UIColor colorWithWhite:0.08 alpha:1.0] : UIColor.whiteColor;
+    }
+    return color;
+}
+static void HGUpdateMineBottomExtension(UIScrollView *scroll, UIView *root, UIView *tabs, UIView *leaf, BOOL eligible) {
+    UIView *ext = objc_getAssociatedObject(scroll, &HGMineBottomExtensionKey);
+    if (!eligible || !root || !tabs || ![tabs isDescendantOfView:scroll]) {
+        if (ext) {
+            [ext removeFromSuperview];
+            objc_setAssociatedObject(scroll, &HGMineBottomExtensionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return;
+    }
+    CGRect tabsInRoot = [tabs convertRect:tabs.bounds toView:root];
+    CGFloat rootMaxY = CGRectGetMaxY(root.bounds);
+    CGFloat rootW = CGRectGetWidth(root.bounds);
+    if (CGRectGetMinY(tabsInRoot) >= rootMaxY - 2.0 || rootW < 100.0) {
+        if (ext) ext.hidden = YES;
+        return;
+    }
+    // Paint a non-interactive surface extension on root right below scroll
+    // (above the host's 766pt dark backdrop and white root) so empty tabs,
+    // short lists and horizontal tab swipes never reveal a 6pt dark stripe or
+    // 54pt white bar behind the floating Dock, while overflowing cards still
+    // render above this extension.
+    CGFloat extTop = MAX(CGRectGetMinY(tabsInRoot),
+        MIN(CGRectGetMaxY(tabsInRoot), CGRectGetMaxY(scroll.frame)) - 2.0);
+    CGFloat extH = rootMaxY - extTop;
+    if (extH <= 1.0) {
+        if (ext) ext.hidden = YES;
+        return;
+    }
+    if (!ext) {
+        ext = [UIView new];
+        ext.accessibilityIdentifier = @"honggo.mine.bottomExtension";
+        ext.userInteractionEnabled = NO;
+        ext.accessibilityElementsHidden = YES;
+        objc_setAssociatedObject(scroll, &HGMineBottomExtensionKey, ext, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    ext.hidden = NO;
+    CGRect frame = CGRectMake(0, extTop, rootW, extH);
+    if (!CGRectEqualToRect(ext.frame, frame)) ext.frame = frame;
+    UIColor *surfaceColor = HGMineTabSurfaceColor(tabs, leaf);
+    if (![ext.backgroundColor isEqual:surfaceColor]) ext.backgroundColor = surfaceColor;
+    if (ext.superview != root) [root insertSubview:ext belowSubview:scroll];
+}
 static BOOL HGMineMovingViewport(UIView *view) {
     if (![view isKindOfClass:UIScrollView.class]) return NO;
     UIScrollView *scroll = (UIScrollView *)view;
@@ -117,6 +190,7 @@ static void HGApplyMineClip(UIScrollView *scroll) {
     NSHashTable<UIView *> *seen = [NSHashTable weakObjectsHashTable];
     NSHashTable<UIView *> *inHorizontal = [NSHashTable weakObjectsHashTable];
     UIViewController *mineOwner = nil;
+    UIView *mineTabs = nil, *mineLeaf = nil;
     if (eligible) {
         [path addObject:scroll];
         [seen addObject:scroll];
@@ -125,6 +199,8 @@ static void HGApplyMineClip(UIScrollView *scroll) {
         mineOwner = (UIViewController *)owner;
         UIView *tabs = HGView(owner, "bottomView");
         UIView *leaf = HGView(tabs, "currentVCScrollView");
+        mineTabs = tabs;
+        mineLeaf = leaf;
         if (leaf && [leaf isDescendantOfView:scroll]) {
             UIView *topPager = nil;
             for (UIView *v = leaf; v && v != scroll && path.count < 24; v = v.superview) {
@@ -170,6 +246,7 @@ static void HGApplyMineClip(UIScrollView *scroll) {
     for (UIView *view in records.keyEnumerator.allObjects) {
         if (![active containsObject:view]) { [[records objectForKey:view] restore:view]; [records removeObjectForKey:view]; }
     }
+    HGUpdateMineBottomExtension(scroll, root, mineTabs, mineLeaf, eligible);
     if (mineOwner) {
         UIView *bar = HGView(HGContainingTabController(mineOwner), "customTabBar");
         if ([bar isKindOfClass:HGTabBarClass] && bar.window && !bar.hidden && (bar.layer.mask || bar.clipsToBounds))
