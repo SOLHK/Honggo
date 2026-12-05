@@ -172,8 +172,16 @@ typedef struct {
 static HGSubscribePopupConfig (*HGAOriginalSubscribePopupConfig)(id,SEL);
 static BOOL (*HGAOriginalSubscribePopupOpt)(id,SEL);
 static BOOL (*HGAOriginalSubscribePopupSeriesOpt)(id,SEL);
+static NSInteger (*HGAOriginalCollectExitBlockedScenes)(id,SEL);
 static BOOL (*HGAOriginalCollectTaskRemind)(id,SEL);
 static void (*HGAOriginalExitRetentionDidMove)(id,SEL);
+static BOOL (*HGAOriginalShouldBlockCollectExitDialog)(id,SEL);
+static BOOL (*HGAOriginalShouldShowCollectExitRetentionOpt)(id,SEL,id,id);
+static BOOL (*HGAOriginalTryShowExitRetentionDialog)(id,SEL,id,id,NSUInteger);
+static BOOL (*HGAOriginalNeedShowExitRetentionDialog)(id,SEL,id,id);
+static BOOL (*HGAOriginalExitSingleFeedCollectAlertV713)(id,SEL);
+static BOOL (*HGAOriginalEnableCollectExitRetentionOpt)(id,SEL);
+static BOOL (*HGAOriginalEnableDialogExitRetainLanding)(id,SEL);
 
 static HGSubscribePopupConfig HGASubscribePopupConfigHook(id self,SEL cmd) {
     if (HGAppearanceFlag(@"player.hideExitCollectPopup")) {
@@ -193,6 +201,38 @@ static BOOL HGASubscribePopupSeriesOptHook(id self,SEL cmd) {
 static BOOL HGACollectTaskRemindHook(id self,SEL cmd) {
     if (HGAppearanceFlag(@"player.hideExitCollectPopup")) return NO;
     return HGAOriginalCollectTaskRemind ? HGAOriginalCollectTaskRemind(self,cmd) : NO;
+}
+static NSInteger HGACollectExitBlockedScenesHook(id self,SEL cmd) {
+    if (HGAppearanceFlag(@"player.hideExitCollectPopup")) return -1;
+    return HGAOriginalCollectExitBlockedScenes ? HGAOriginalCollectExitBlockedScenes(self,cmd) : 0;
+}
+static BOOL HGAShouldBlockCollectExitDialogHook(id self,SEL cmd) {
+    if (HGAppearanceFlag(@"player.hideExitCollectPopup")) return YES;
+    return HGAOriginalShouldBlockCollectExitDialog ? HGAOriginalShouldBlockCollectExitDialog(self,cmd) : NO;
+}
+static BOOL HGAShouldShowCollectExitRetentionOptHook(id self,SEL cmd,id context,id seriesId) {
+    if (HGAppearanceFlag(@"player.hideExitCollectPopup")) return NO;
+    return HGAOriginalShouldShowCollectExitRetentionOpt ? HGAOriginalShouldShowCollectExitRetentionOpt(self,cmd,context,seriesId) : NO;
+}
+static BOOL HGATryShowExitRetentionDialogHook(id self,SEL cmd,id model,id context,NSUInteger scene) {
+    if (HGAppearanceFlag(@"player.hideExitCollectPopup")) return NO;
+    return HGAOriginalTryShowExitRetentionDialog ? HGAOriginalTryShowExitRetentionDialog(self,cmd,model,context,scene) : NO;
+}
+static BOOL HGANeedShowExitRetentionDialogHook(id self,SEL cmd,id model,id context) {
+    if (HGAppearanceFlag(@"player.hideExitCollectPopup")) return NO;
+    return HGAOriginalNeedShowExitRetentionDialog ? HGAOriginalNeedShowExitRetentionDialog(self,cmd,model,context) : NO;
+}
+static BOOL HGAExitSingleFeedCollectAlertV713Hook(id self,SEL cmd) {
+    if (HGAppearanceFlag(@"player.hideExitCollectPopup")) return NO;
+    return HGAOriginalExitSingleFeedCollectAlertV713 ? HGAOriginalExitSingleFeedCollectAlertV713(self,cmd) : NO;
+}
+static BOOL HGAEnableCollectExitRetentionOptHook(id self,SEL cmd) {
+    if (HGAppearanceFlag(@"player.hideExitCollectPopup")) return NO;
+    return HGAOriginalEnableCollectExitRetentionOpt ? HGAOriginalEnableCollectExitRetentionOpt(self,cmd) : NO;
+}
+static BOOL HGAEnableDialogExitRetainLandingHook(id self,SEL cmd) {
+    if (HGAppearanceFlag(@"player.hideExitCollectPopup")) return NO;
+    return HGAOriginalEnableDialogExitRetainLanding ? HGAOriginalEnableDialogExitRetainLanding(self,cmd) : NO;
 }
 static BOOL HGAExitButtonMatchesLeave(UIButton *btn) {
     if (![btn isKindOfClass:UIButton.class]) return NO;
@@ -245,6 +285,48 @@ static void HGAInstallExitCollectGuard(void) {
             HGAOriginalSubscribePopupSeriesOpt = (void *)HGInstallVerifiedHook(abMeta,
                 sel_registerName("enableSubscribePopupOptForSeriesTabV741"),"B16@0:8",
                 (IMP)HGASubscribePopupSeriesOptHook,@"appearance");
+        if (!HGAOriginalCollectExitBlockedScenes)
+            HGAOriginalCollectExitBlockedScenes = (void *)HGInstallVerifiedHook(abMeta,
+                sel_registerName("collectExitDialogBlockedScenes"),"q16@0:8",
+                (IMP)HGACollectExitBlockedScenesHook,@"appearance");
+    }
+    Class shortAbHelper = objc_lookUpClass("SSShortVideoABTestHelper");
+    Class shortAbMeta = shortAbHelper ? object_getClass(shortAbHelper) : Nil;
+    if (shortAbMeta) {
+        if (!HGAOriginalExitSingleFeedCollectAlertV713)
+            HGAOriginalExitSingleFeedCollectAlertV713 = (void *)HGInstallVerifiedHook(shortAbMeta,
+                sel_registerName("enableExitSingleFeedShowCollectAlertOptV713"),"B16@0:8",
+                (IMP)HGAExitSingleFeedCollectAlertV713Hook,@"appearance");
+        if (!HGAOriginalEnableCollectExitRetentionOpt)
+            HGAOriginalEnableCollectExitRetentionOpt = (void *)HGInstallVerifiedHook(shortAbMeta,
+                sel_registerName("enableCollectExitRetentionDialogOpt"),"B16@0:8",
+                (IMP)HGAEnableCollectExitRetentionOptHook,@"appearance");
+        if (!HGAOriginalEnableDialogExitRetainLanding)
+            HGAOriginalEnableDialogExitRetainLanding = (void *)HGInstallVerifiedHook(shortAbMeta,
+                sel_registerName("enableDialogExitRetainLanding"),"B16@0:8",
+                (IMP)HGAEnableDialogExitRetainLandingHook,@"appearance");
+    }
+    Class exitInterrupt = objc_lookUpClass("SSShortVideoPlayerExitInterruptDelegate");
+    if (exitInterrupt) {
+        if (!HGAOriginalShouldBlockCollectExitDialog)
+            HGAOriginalShouldBlockCollectExitDialog = (void *)HGInstallVerifiedHook(exitInterrupt,
+                sel_registerName("shouldBlockCollectExitDialog"),"B16@0:8",
+                (IMP)HGAShouldBlockCollectExitDialogHook,@"appearance");
+        if (!HGAOriginalShouldShowCollectExitRetentionOpt)
+            HGAOriginalShouldShowCollectExitRetentionOpt = (void *)HGInstallVerifiedHook(exitInterrupt,
+                sel_registerName("shouldShowCollectExitRetentioDialogOptWithContext:seriesId:"),"B32@0:8@16@24",
+                (IMP)HGAShouldShowCollectExitRetentionOptHook,@"appearance");
+    }
+    Class exitManager = objc_lookUpClass("SSShortVideoExitPlayerManager");
+    if (exitManager) {
+        if (!HGAOriginalTryShowExitRetentionDialog)
+            HGAOriginalTryShowExitRetentionDialog = (void *)HGInstallVerifiedHook(exitManager,
+                sel_registerName("tryShowExitRetentionDialog:context:exitScene:"),"B40@0:8@16@24Q32",
+                (IMP)HGATryShowExitRetentionDialogHook,@"appearance");
+        if (!HGAOriginalNeedShowExitRetentionDialog)
+            HGAOriginalNeedShowExitRetentionDialog = (void *)HGInstallVerifiedHook(exitManager,
+                sel_registerName("needShowExitRetentionDialog:context:"),"B32@0:8@16@24",
+                (IMP)HGANeedShowExitRetentionDialogHook,@"appearance");
     }
     Class collectHandler = objc_lookUpClass("SSWelfareShortVideoCollectTaskPopupHandler");
     if (collectHandler && !HGAOriginalCollectTaskRemind)

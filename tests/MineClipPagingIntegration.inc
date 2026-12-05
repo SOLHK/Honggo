@@ -49,6 +49,9 @@
     [self check:pager.layer.mask == nil && subpagers[0].layer.mask == nil &&
         !pager.clipsToBounds && !subpagers[0].clipsToBounds && outer.layer.mask && tabs.layer.mask
         name:@"Mine horizontal pagers use the stationary outer crop without a content-coordinate mask"];
+    [self check:subpagers[1].layer.mask == nil && !subpagers[1].clipsToBounds &&
+        !lists[1].clipsToBounds && lists[1].layer.mask != nil
+        name:@"adjacent off-screen Mine tab pages are unclipped and extended before horizontal swipe begins"];
 
     BOOL taps = YES;
     for (NSUInteger i = 0; i < 100; i++) {

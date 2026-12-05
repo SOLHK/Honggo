@@ -466,5 +466,55 @@ static void HGRunPlaybackDiagnosticsChecks(void (^check)(BOOL, NSString *)) {
         preDecode.willPlayCalls == 4 && preDecode.restoreCalls == 4,
         @"repeated pre-decode repair installation retains one nonrecursive original invocation chain");
 
+    check([HGPlaybackCapabilityEntry(@"repair.playback.dropframe")[@"state"] isEqual:@"missing-class"],
+        @"drop-frame repair records missing-class before Eggplant 7.4.7.32 drop-frame classes exist");
+    Class dropCfgClass = objc_allocateClassPair(NSObject.class, "FQVShortVideoDropFrameConfig", 0);
+    if (dropCfgClass) {
+        class_addMethod(dropCfgClass, sel_registerName("enable"),
+            imp_implementationWithBlock(^BOOL(__unused id s) { return YES; }), "B16@0:8");
+        objc_registerClassPair(dropCfgClass);
+    }
+    __block NSUInteger disableDropCalls = 0;
+    Class fqvPlayerClass = objc_allocateClassPair(NSObject.class, "FQVPlayer", 0);
+    if (fqvPlayerClass) {
+        static char engineKey;
+        class_addMethod(fqvPlayerClass, sel_registerName("videoEngine"),
+            imp_implementationWithBlock(^id(id s) { return objc_getAssociatedObject(s, &engineKey); }), "@16@0:8");
+        class_addMethod(fqvPlayerClass, sel_registerName("setVideoEngine:"),
+            imp_implementationWithBlock(^(id s, id e) { objc_setAssociatedObject(s, &engineKey, e, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }), "v24@0:8@16");
+        class_addMethod(fqvPlayerClass, sel_registerName("disableDropFrameStrategy"),
+            imp_implementationWithBlock(^(__unused id s) { disableDropCalls++; }), "v16@0:8");
+        class_addMethod(fqvPlayerClass, sel_registerName("updateDropFrameStrategyWithPlayRate:resolutionType:"),
+            imp_implementationWithBlock(^(id s, __unused float rate, __unused NSUInteger res) {
+                id eng = objc_getAssociatedObject(s, &engineKey);
+                for (NSNumber *k in @[@(0x9c6e), @(0x9c6f), @(0x9c70), @(0x6012), @(0x6013), @(0x6014), @(0xb3d0)])
+                    [eng setOptionForKey:k.integerValue value:@1];
+            }), "v28@0:8f16Q20");
+        class_addMethod(fqvPlayerClass, sel_registerName("prepareToPlay"),
+            imp_implementationWithBlock(^(id s) {
+                id eng = objc_getAssociatedObject(s, &engineKey);
+                [eng setOptionForKey:0x9c6e value:@1];
+                [eng setOptionForKey:0x9c6f value:@1];
+            }), "v16@0:8");
+        objc_registerClassPair(fqvPlayerClass);
+    }
+    HGInstallPlaybackDiagnostics();
+    id dropCfg = [dropCfgClass new];
+    id fqvPlayer = [fqvPlayerClass new];
+    HGPlaybackPreDecodeEngineFixture *dropEng = [HGPlaybackPreDecodeEngineFixture new];
+    ((void (*)(id, SEL, id))objc_msgSend)(fqvPlayer, sel_registerName("setVideoEngine:"), dropEng);
+    ((void (*)(id, SEL, float, NSUInteger))objc_msgSend)(fqvPlayer,
+        sel_registerName("updateDropFrameStrategyWithPlayRate:resolutionType:"), 1.0f, 2);
+    BOOL clearedAfterUpdate = YES;
+    for (NSNumber *k in @[@(0x9c6e), @(0x9c6f), @(0x9c70), @(0x6012), @(0x6013), @(0x6014), @(0xb3d0)])
+        clearedAfterUpdate &= [[dropEng getOptionBykey:k] isEqual:@0];
+    ((void (*)(id, SEL))objc_msgSend)(fqvPlayer, sel_registerName("prepareToPlay"));
+    BOOL clearedAfterPrepare = [[dropEng getOptionBykey:@(0x9c6e)] isEqual:@0] &&
+        [[dropEng getOptionBykey:@(0x9c6f)] isEqual:@0];
+    check([HGPlaybackCapabilityEntry(@"repair.playback.dropframe")[@"state"] isEqual:@"installed"] &&
+        !((BOOL (*)(id, SEL))objc_msgSend)(dropCfg, sel_registerName("enable")) &&
+        clearedAfterUpdate && clearedAfterPrepare && disableDropCalls == 2,
+        @"drop-frame repair declines FQVShortVideoDropFrameConfig and clears all codec/HW drop-frame options on 1.0x update and prepareToPlay");
+
     HGSetEnhancedDiagnostics(wasEnhanced);
 }

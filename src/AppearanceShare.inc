@@ -261,8 +261,19 @@ static void HGAApplySheetLabel(HGAActionSheetState *state,UILabel *label) {
         __block BOOL hasAnyRunColor=NO;
         [text enumerateAttribute:NSForegroundColorAttributeName inRange:NSMakeRange(0,text.length) options:0
             usingBlock:^(id value,NSRange range,__unused BOOL *stop) {
-                if([value isKindOfClass:UIColor.class])hasAnyRunColor=YES;
-                UIColor *runColor=[value isKindOfClass:UIColor.class] ? value : original;
+                UIColor *runColor=nil;
+                if([value isKindOfClass:UIColor.class]) {
+                    hasAnyRunColor=YES;
+                    runColor=value;
+                } else {
+                    id ct=[text attribute:@"CTForegroundColor" atIndex:range.location effectiveRange:NULL];
+                    if(ct && CFGetTypeID((__bridge CFTypeRef)ct)==CGColorGetTypeID()) {
+                        hasAnyRunColor=YES;
+                        runColor=[UIColor colorWithCGColor:(__bridge CGColorRef)ct];
+                    } else {
+                        runColor=original;
+                    }
+                }
                 CGFloat rw=0,ra=0;
                 if(!HGASheetNeutralColor(runColor,label.traitCollection,&rw,&ra) ||
                     (dark ? rw>=0.68 : rw<=0.40))return;
@@ -270,6 +281,8 @@ static void HGAApplySheetLabel(HGAActionSheetState *state,UILabel *label) {
                 if(!rewritten)rewritten=[text mutableCopy];
                 [rewritten addAttribute:NSForegroundColorAttributeName
                     value:[UIColor colorWithWhite:rLevel alpha:ra] range:range];
+                // YYLabel/CoreText may store CTForegroundColor alongside NSForegroundColorAttributeName.
+                [rewritten removeAttribute:@"CTForegroundColor" range:range];
                 changedRich=YES;
             }];
         if(changedRich) {
@@ -673,16 +686,24 @@ static BOOL HGAIsCommentSurface(UIView *view) {
     return HGAPanelPart(view,HGACommentSurfaces());
 }
 static BOOL HGAIsCommentRow(UIView *view) {
-    static Class cellClass,commonClass,footerClass;
+    static Class cellClass,commonClass,footerClass,introClass;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         cellClass=objc_lookUpClass("FQCShortVideoCommentCell");
         commonClass=objc_lookUpClass("FQCShortVideoCommentCommonCell");
         footerClass=objc_lookUpClass("FQCShortVideoCommentSectionFooterView");
+        introClass=objc_lookUpClass("FQCShortVideoCommentSeriesIntroCell");
     });
     return (cellClass && [view isKindOfClass:cellClass]) ||
         (commonClass && [view isKindOfClass:commonClass]) ||
-        (footerClass && [view isKindOfClass:footerClass]);
+        (footerClass && [view isKindOfClass:footerClass]) ||
+        (introClass && [view isKindOfClass:introClass]);
+}
+static BOOL HGAIsCommentTextView(UIView *view) {
+    if(!view)return NO;
+    if([view isKindOfClass:UILabel.class])return YES;
+    Class yy=objc_lookUpClass("YYLabel");
+    return yy && [view isKindOfClass:yy];
 }
 static BOOL HGAPanelWantsGlass(NSString *kind) {
     return HGAppearanceEnabled() && HGAppearanceFlag([@"panels." stringByAppendingString:kind]);
@@ -728,8 +749,8 @@ static void HGAUpdateCommentRow(UIView *row) {
         if(!state || ![row isDescendantOfView:state.surface])continue;
         HGAApplyCommentRow(state,row);
         if(HGASheetUsesConvertedInk(state)) {
-            for(UIView *child in HGADescendants(row,48))
-                if([child isKindOfClass:UILabel.class] && HGAVisible(child))HGAApplySheetLabel(state,(UILabel *)child);
+            for(UIView *child in HGADescendants(row,64))
+                if(HGAIsCommentTextView(child) && HGAVisible(child))HGAApplySheetLabel(state,(UILabel *)child);
         }
         if(state.surface.overrideUserInterfaceStyle==UIUserInterfaceStyleDark)
             HGAApplyAdaptiveControlInk(row,UIUserInterfaceStyleDark,YES);
@@ -1240,6 +1261,25 @@ static void HGAUpdateCommentSurface(UIView *surfaceView) {
         if(!isBottomBar || !HGAppearanceFlag(@"panels.commentFloatingBar")) {
             if(state.nativeClear)HGAClearSheetBackground(state,surfaceView);
             else HGAClearSheetCover(state,surfaceView);
+            if([surfaceView isKindOfClass:objc_lookUpClass("FQReadingNavigationBar")]) {
+                UIView *navBg=HGAViewGetter(surfaceView,"backgroundView",surfaceView);
+                if(navBg) {
+                    if(state.nativeClear)HGAClearSheetBackground(state,navBg);
+                    else HGAClearSheetCover(state,navBg);
+                }
+            }
+            if([surfaceView isKindOfClass:objc_lookUpClass("FQCShortVideoCommentTitleView")]) {
+                UIView *curItem=HGAViewGetter(surfaceView,"currentItemView",surfaceView);
+                UIView *othItem=HGAViewGetter(surfaceView,"otherItemView",surfaceView);
+                if(curItem) {
+                    if(state.nativeClear)HGAClearSheetBackground(state,curItem);
+                    else HGAClearSheetCover(state,curItem);
+                }
+                if(othItem) {
+                    if(state.nativeClear)HGAClearSheetBackground(state,othItem);
+                    else HGAClearSheetCover(state,othItem);
+                }
+            }
             for(UIView *sub in surfaceView.subviews) {
                 if(sub.class==UIView.class && !sub.hidden &&
                    CGRectGetWidth(sub.bounds)>=CGRectGetWidth(surfaceView.bounds)*0.85 &&
@@ -1250,8 +1290,8 @@ static void HGAUpdateCommentSurface(UIView *surfaceView) {
             }
         }
         if(HGASheetUsesConvertedInk(state)) {
-            for(UIView *child in HGADescendants(surfaceView,36))
-                if([child isKindOfClass:UILabel.class] && HGAVisible(child))HGAApplySheetLabel(state,(UILabel *)child);
+            for(UIView *child in HGADescendants(surfaceView,64))
+                if(HGAIsCommentTextView(child) && HGAVisible(child))HGAApplySheetLabel(state,(UILabel *)child);
         }
         return;
     }
@@ -1669,7 +1709,7 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
         if(![[state.plates objectForKey:layer].view isDescendantOfView:surface])HGARestoreSheetPlate(state,layer);
     }
     BOOL compose=NO;
-    NSArray<UIView *> *views=HGADescendants(surface,240);
+    NSArray<UIView *> *views=HGADescendants(surface,comment ? 360 : 240);
     for(UIView *view in views) {
         if(view==surface || HGAOwnView(view) || view.hidden)continue;
         if(share && [NSStringFromClass(view.class) hasPrefix:@"RKMPandroidx.compose.ui.window.ComposeView"])compose=YES;
@@ -1680,6 +1720,25 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
         if(comment && HGAIsCommentRow(view))HGAApplyCommentRow(state,view);
         if(comment && [view isKindOfClass:NSClassFromString(@"FQCShortVideoBottomToolBar")])
             HGAUpdateCommentBottomBar(view);
+        if(comment && [view isKindOfClass:objc_lookUpClass("FQReadingNavigationBar")]) {
+            UIView *navBg=HGAViewGetter(view,"backgroundView",view);
+            if(navBg) {
+                if(convertsInk)HGAClearSheetBackground(state,navBg);
+                else HGAClearSheetCover(state,navBg);
+            }
+        }
+        if(comment && [view isKindOfClass:objc_lookUpClass("FQCShortVideoCommentTitleView")]) {
+            UIView *curItem=HGAViewGetter(view,"currentItemView",view);
+            UIView *othItem=HGAViewGetter(view,"otherItemView",view);
+            if(curItem) {
+                if(convertsInk)HGAClearSheetBackground(state,curItem);
+                else HGAClearSheetCover(state,curItem);
+            }
+            if(othItem) {
+                if(convertsInk)HGAClearSheetBackground(state,othItem);
+                else HGAClearSheetCover(state,othItem);
+            }
+        }
         if(CGRectGetHeight(view.bounds)<16 || CGRectGetHeight(view.bounds)>CGRectGetHeight(surface.bounds)+2 ||
             CGRectGetWidth(view.bounds)<CGRectGetWidth(surface.bounds)*0.8)continue;
         if(comment && view.class==UIVisualEffectView.class &&
@@ -1713,12 +1772,12 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
         for(UILabel *label in state.labels.keyEnumerator.allObjects)
             if(![label isDescendantOfView:surface])HGARestoreSheetLabel(state,label);
         for(UIView *view in views) {
-            // The episode heading uses YYLabel, with the same textColor and
-            // attributedText getter/setter ABIs as UILabel in this host.
+            // The episode heading and comment content labels use YYLabel, with the
+            // same textColor and attributedText getter/setter ABIs as UILabel in this host.
             BOOL episodeTitle=episodes && [view isKindOfClass:objc_lookUpClass("YYLabel")] &&
                 [view.superview isKindOfClass:objc_lookUpClass("SSShortVideoEpisodesViewHeaderView")] &&
                 HGAViewGetter(view.superview,"titleLabel",view.superview)==view;
-            if(([view isKindOfClass:UILabel.class] || episodeTitle) && HGAVisible(view))
+            if(([view isKindOfClass:UILabel.class] || episodeTitle || (comment && HGAIsCommentTextView(view))) && HGAVisible(view))
                 HGAApplySheetLabel(state,(UILabel *)view);
         }
     }

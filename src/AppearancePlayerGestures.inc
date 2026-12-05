@@ -209,16 +209,23 @@ static void HGAApplyCleanView(UIView *view) {
         }
         UIView *info=HGAViewGetter(view,"baseInfoView",view);
         HGACleanCoverInk(state,HGAViewGetter(info,"leftContainer",info));
+        HGACleanCoverInk(state,HGAViewGetter(info,"rightInteractionView",info));
+        HGACleanCoverInk(state,HGAViewGetter(info,"aboveLeftContainerView",info));
         return;
     }
-    if([view isKindOfClass:objc_lookUpClass("FQVShortVideoBaseInfoView")])
+    if([view isKindOfClass:objc_lookUpClass("FQVShortVideoBaseInfoView")]) {
         HGACleanCoverInk(state,HGAViewGetter(view,"leftContainer",view));
+        HGACleanCoverInk(state,HGAViewGetter(view,"rightInteractionView",view));
+        HGACleanCoverInk(state,HGAViewGetter(view,"aboveLeftContainerView",view));
+    }
     NSString *role=HGARole(view);
     // The full-screen "info" owner also contains loading / payment surfaces.
     // Its metadata column and action rail are independently addressable.
     BOOL metadata=role && (![role isEqual:@"info"] || [NSStringFromClass(view.class) hasSuffix:@"LeftContainerView"]);
     BOOL titleColumn=([role isEqual:@"info"] && [NSStringFromClass(view.class) hasSuffix:@"LeftContainerView"]) ||
         [view isKindOfClass:objc_lookUpClass("SSShortVideoSingleSeriesInfoLeftContainerView")];
+    BOOL rightRail=[view isKindOfClass:objc_lookUpClass("SSShortVideoRightInteractionView")] ||
+        (role && [@[@"avatar",@"collect",@"comment",@"like",@"share",@"more"] containsObject:role]);
     if([view isKindOfClass:objc_lookUpClass("FQCShortVideoDanmakuContainerView")]) {
         if(!state.automatic && HGAppearanceFlag(@"gestures.pinchCleanKeepDanmaku"))
             HGACleanRestore(state,view);
@@ -235,7 +242,7 @@ static void HGAApplyCleanView(UIView *view) {
     }
     if([role isEqual:@"progress"])
         HGACleanCoverInkWithInteraction(state,view,state.automatic);
-    else if(titleColumn)
+    else if(titleColumn || rightRail)
         HGACleanCoverInk(state,view);
     else if([view isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerBottomView")] ||
             [view isKindOfClass:objc_lookUpClass("SSShortVideoBottomInsertView")]) {
@@ -288,10 +295,16 @@ static void HGABeginCleanPlayback(UIView *player,BOOL automatic) {
         Class bottomCls=objc_lookUpClass("FQVShortVideoPlayerBottomView");
         Class insertCls=objc_lookUpClass("SSShortVideoBottomInsertView");
         Class landRightCls=objc_lookUpClass("FQVShortVideoLandscapeBottomRightView");
-        for(UIView *node in HGADescendants(page,320)) {
+        Class rightCls=objc_lookUpClass("SSShortVideoRightInteractionView");
+        Class baseInfoCls=objc_lookUpClass("FQVShortVideoBaseInfoView");
+        Class controlCls=objc_lookUpClass("FQVShortVideoVPlayerControlView");
+        for(UIView *node in HGADescendants(page,600)) {
             if((bottomCls && [node isKindOfClass:bottomCls]) ||
                (insertCls && [node isKindOfClass:insertCls]) ||
-               (landRightCls && [node isKindOfClass:landRightCls]))
+               (landRightCls && [node isKindOfClass:landRightCls]) ||
+               (rightCls && [node isKindOfClass:rightCls]) ||
+               (baseInfoCls && [node isKindOfClass:baseInfoCls]) ||
+               (controlCls && [node isKindOfClass:controlCls]))
                 HGAApplyCleanView(node);
         }
     }
@@ -353,11 +366,17 @@ static void HGARefreshCleanPlayback(void) {
             Class bottomCls=objc_lookUpClass("FQVShortVideoPlayerBottomView");
             Class insertCls=objc_lookUpClass("SSShortVideoBottomInsertView");
             Class landRightCls=objc_lookUpClass("FQVShortVideoLandscapeBottomRightView");
-            for(UIView *desc in HGADescendants(state.page,320)) {
+            Class rightCls=objc_lookUpClass("SSShortVideoRightInteractionView");
+            Class baseInfoCls=objc_lookUpClass("FQVShortVideoBaseInfoView");
+            Class controlCls=objc_lookUpClass("FQVShortVideoVPlayerControlView");
+            for(UIView *desc in HGADescendants(state.page,600)) {
                 if((danmakuCls && [desc isKindOfClass:danmakuCls]) ||
                    (bottomCls && [desc isKindOfClass:bottomCls]) ||
                    (insertCls && [desc isKindOfClass:insertCls]) ||
-                   (landRightCls && [desc isKindOfClass:landRightCls]))
+                   (landRightCls && [desc isKindOfClass:landRightCls]) ||
+                   (rightCls && [desc isKindOfClass:rightCls]) ||
+                   (baseInfoCls && [desc isKindOfClass:baseInfoCls]) ||
+                   (controlCls && [desc isKindOfClass:controlCls]))
                     HGAApplyCleanView(desc);
             }
         }
@@ -374,6 +393,8 @@ static BOOL HGAPlayerGestureSurface(UIView *player,UIView *hit) {
     for(UIView *node=hit;node && node!=player;node=node.superview) {
         if([node isKindOfClass:UIControl.class] || [node isKindOfClass:UIScrollView.class] ||
             [node isKindOfClass:objc_lookUpClass("SSShortVideoRightInteractionView")] ||
+            [node isKindOfClass:objc_lookUpClass("FQVShortVideoBaseLeftContainerView")] ||
+            [node isKindOfClass:objc_lookUpClass("SSShortVideoAboveLeftContainerView")] ||
             HGAIsCommentSurface(node) || HGAIsActionPanelSurface(node))return NO;
         NSString *role=HGARole(node);
         if(role && (![role isEqual:@"info"] || [NSStringFromClass(node.class) hasSuffix:@"LeftContainerView"]))return NO;
@@ -450,6 +471,14 @@ static id HGARightEpisodeRoute(UIView *player) {
         self.rightHit=touch.view;
         return point.x>32 && point.x<width-32 &&
             [touch locationInView:self.player].y<CGRectGetMaxY(self.player.bounds)-44;
+    }
+    if(gesture==self.doubleTap) {
+        UIView *info=HGAViewGetter(self.player,"baseInfoView",self.player);
+        UIView *left=HGAViewGetter(info,"leftContainer",info);
+        if(left && HGAVisible(left) && !CGRectIsEmpty(left.bounds)) {
+            CGRect leftRect=[left convertRect:left.bounds toView:self.player];
+            if(CGRectContainsPoint(leftRect,[touch locationInView:self.player]))return NO;
+        }
     }
     UIView *page=[HGACleanPages objectForKey:self.player.window].page;
     BOOL canRestore=gesture==self.pinch && page && [self.player isDescendantOfView:page];

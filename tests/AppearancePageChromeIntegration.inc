@@ -2377,6 +2377,10 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     startup.startupFrame=CGRectMake(0,329.375,820,461.25);
     Check(CGRectEqualToRect([startup videoPlayerViewFrameWithModel:nil],CGRectMake(0,48.125,1180,663.75)),
         @"the first cached 16:9 portrait-page letterbox retains its aspect in the launching landscape scene");
+    startup.startupFrame=CGRectMake(0,74,820,461.25);
+    Check(CGRectEqualToRect([startup videoPlayerViewFrameWithModel:nil],CGRectMake(0,48.125,1180,663.75)) &&
+        CGRectEqualToRect([startup videoPlayerViewFrameWithModel:nil sourcePlayer:nil inheritedOriginY:@74],CGRectMake(0,48.125,1180,663.75)),
+        @"top-avoidance 16:9 horizontal video inheriting stale 820pt portrait width centers cleanly across both frame entry points");
     UICollectionViewFlowLayout *padFlow=[UICollectionViewFlowLayout new];
     padFlow.itemSize=CGSizeMake(820,1120);
     FQVCollectionView *padCollection=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,1180,1120)

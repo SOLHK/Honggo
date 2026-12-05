@@ -57,6 +57,7 @@
 @end
 @interface FQVShortVideoBaseInfoView : UIView
 @property(nonatomic,strong) UIView *leftContainer;
+@property(nonatomic,strong) UIView *rightInteractionView;
 @end
 @implementation FQVShortVideoBaseInfoView @end
 @protocol HGAGestureFixtureActions <UIGestureRecognizerDelegate>
@@ -123,7 +124,7 @@ static void HGACheckLandscapeEpisodeAndTray(void) {
     CGRect resInTray=resGlass ? [resGlass convertRect:resGlass.bounds toView:tray] : CGRectZero;
     CGRect rateInTray=rateGlass ? [rateGlass convertRect:rateGlass.bounds toView:tray] : CGRectZero;
     CGRect cleanInTray=cleanGlass ? [cleanGlass convertRect:cleanGlass.bounds toView:tray] : CGRectZero;
-    Check([labels[0].font isEqual:original] && [labels[1].font isEqual:original] && [labels[2].font isEqual:original] &&
+    Check(fabs(labels[0].font.pointSize-13.5)<0.01 && fabs(labels[1].font.pointSize-13.5)<0.01 && fabs(labels[2].font.pointSize-13.5)<0.01 &&
         resGlass && rateGlass && cleanGlass && !Find(tray.cleanSwitchView,@"honggo.appearance.material") &&
         !tray.resolutionButton.clipsToBounds && !tray.playRateButton.clipsToBounds && !tray.cleanScreenView.clipsToBounds &&
         CGRectGetWidth(resInTray)>=CGRectGetWidth(tray.resolutionButton.bounds)+16 &&
@@ -131,20 +132,27 @@ static void HGACheckLandscapeEpisodeAndTray(void) {
         CGRectGetWidth(cleanInTray)>=CGRectGetWidth(tray.cleanScreenView.bounds)+16 &&
         CGRectGetMinX(rateInTray)-CGRectGetMaxX(resInTray)>=7.5 &&
         CGRectGetMinX(cleanInTray)-CGRectGetMaxX(rateInTray)>=7.5,
-        @"iPad tray preserves native font sizes, wraps all three right controls in non-overlapping padded capsules, and suppresses nested cleanSwitch disc");
+        @"iPad landscape tray harmonizes all three captions to 13.5pt, wraps non-overlapping padded capsules, and suppresses nested cleanSwitch disc");
+    HGAppearanceApply(@{@"fonts.enabled":@YES,@"fonts.scale":@1.15},nil);
+    HGAppearanceProcessView(tray);
+    Check(fabs(labels[0].font.pointSize-13.5*1.15)<0.05 && fabs(labels[1].font.pointSize-13.5*1.15)<0.05 && fabs(labels[2].font.pointSize-13.5*1.15)<0.05,
+        @"custom font scale applies uniformly to bottom-right tray captions");
+    HGAppearanceSet(@"fonts.enabled",@NO,nil);
+    HGAppearanceProcessView(tray);
     Class listUICfgCls=NSClassFromString(@"FQVShortVideoListUIConfig");
     id listUICfg=[listUICfgCls new];
     BOOL previewEnabledWithAppearance=((BOOL (*)(id,SEL))objc_msgSend)(listUICfg,sel_registerName("shouldShowProgressPreviewImage"));
     HGAppearanceSet(@"enabled",@NO,nil);
     BOOL previewDisabledWithoutAppearance=!((BOOL (*)(id,SEL))objc_msgSend)(listUICfg,sel_registerName("shouldShowProgressPreviewImage"));
+    BOOL restoredTrayFonts=[labels[0].font isEqual:original] && [labels[1].font isEqual:original] && [labels[2].font isEqual:original];
     HGAppearanceSet(@"enabled",@YES,nil);
-    Check(previewEnabledWithAppearance && previewDisabledWithoutAppearance,
-        @"FQVShortVideoListUIConfig enables scrub thumbnail preview on feed players when appearance is active and restores native value when disabled");
+    Check(previewEnabledWithAppearance && previewDisabledWithoutAppearance && restoredTrayFonts,
+        @"FQVShortVideoListUIConfig enables scrub thumbnail preview when appearance is active and disabling restores native preview and tray fonts");
     window.bounds=portrait;manager.isSeriesEntryVisible=YES;swipe(84,4);
     HGAppearanceProcessView(player);HGAppearanceProcessView(tray);
     Check(manager.opens==1 && ![player.gestureRecognizers containsObject:installed] &&
-        [labels[0].font isEqual:original] && [labels[1].font isEqual:original] && [labels[2].font isEqual:original],
-        @"portrait keeps native captions and removes the right episode gesture");
+        fabs(labels[0].font.pointSize-13.5)<0.01 && fabs(labels[1].font.pointSize-13.5)<0.01 && fabs(labels[2].font.pointSize-13.5)<0.01,
+        @"portrait matches landscape 13.5pt tray captions and removes the right episode gesture");
     window.hidden=YES;HGAppearanceApply(saved,nil);
 }
 static BOOL HGAGestureChromeCovered(UIView *view) {
@@ -421,6 +429,8 @@ static void RunPlayerGestureChecks(UIView *root) {
     SSShortVideoBottomDistributionView *entry=[SSShortVideoBottomDistributionView new];[player addSubview:entry];
     FQVShortVideoBaseInfoView *info=[[FQVShortVideoBaseInfoView alloc] initWithFrame:player.bounds];[player addSubview:info];
     UIView *titleColumn=[UIView new];[info addSubview:titleColumn];info.leftContainer=titleColumn;
+    SSShortVideoRightInteractionView *rightRail=[[SSShortVideoRightInteractionView alloc] initWithFrame:CGRectMake(210,120,46,200)];
+    [info addSubview:rightRail];info.rightInteractionView=rightRail;
     FQVShortVideoProgressView *progress=[FQVShortVideoProgressView new];[player addSubview:progress];
     CALayer *nativeMask=[CALayer layer];progress.layer.mask=nativeMask;
     SSShortVideoBottomDistributionView *otherEntry=[SSShortVideoBottomDistributionView new];[root addSubview:otherEntry];
@@ -473,14 +483,22 @@ static void RunPlayerGestureChecks(UIView *root) {
     HGAppearanceSet(@"gestures.pinchCleanKeepDanmaku",@NO,nil);
     Check(HGAGestureChromeCovered(danmaku) && HGAGestureChromeCovered(comment),
         @"disabling pinchCleanKeepDanmaku live hides danmaku again during active pinch clean");
-    [progress.layer removeAllAnimations];[titleColumn.layer removeAllAnimations];
-    Check(titleColumn.layer.mask && progress.layer.mask && progress.layer.mask!=nativeMask && !info.layer.mask &&
-        progress.userInteractionEnabled,
-        @"a host fade reset cannot reveal the real progress rail or title column, while the progress bar stays interactive during manual pinch clean-screen");
+    [progress.layer removeAllAnimations];[titleColumn.layer removeAllAnimations];[rightRail.layer removeAllAnimations];
+    Check(titleColumn.layer.mask && rightRail.layer.mask && comment.layer.mask && progress.layer.mask &&
+        progress.layer.mask!=nativeMask && !info.layer.mask && progress.userInteractionEnabled,
+        @"a host fade reset cannot reveal the progress rail, title column, or right interaction rail during manual pinch clean-screen");
     HGATestSeekThumbnail(player,progress,nativeMask,HGATestSeekManualClean);
     [player removeFromSuperview];
     HGAGesturePlayerFixture *nextPlayer=[[HGAGesturePlayerFixture alloc] initWithFrame:player.frame];
-    nextPlayer.isSeriesType=YES;[list.view addSubview:nextPlayer];HGAppearanceProcessView(nextPlayer);
+    nextPlayer.isSeriesType=YES;[list.view addSubview:nextPlayer];
+    FQVShortVideoBaseInfoView *nextInfo=[[FQVShortVideoBaseInfoView alloc] initWithFrame:nextPlayer.bounds];
+    SSShortVideoRightInteractionView *nextRail=[[SSShortVideoRightInteractionView alloc] initWithFrame:CGRectMake(210,120,46,200)];
+    [nextInfo addSubview:nextRail];[nextPlayer addSubview:nextInfo];
+    nextInfo.rightInteractionView=nextRail;
+    HGAppearanceProcessView(nextPlayer);
+    [nextRail.layer removeAllAnimations];
+    Check(nextRail.layer.mask && !nextRail.userInteractionEnabled,
+        @"swiping to the next episode while pinch-clean is active keeps the newly bound right interaction rail masked and non-interactive");
     FQVShortVideoPlayerBottomView *bottom=[[FQVShortVideoPlayerBottomView alloc] initWithFrame:CGRectMake(0,300,260,60)];
     UIView *bottomContent=[[UIView alloc] initWithFrame:bottom.bounds];
     FQVShortVideoProgressView *nestedProgress=[[FQVShortVideoProgressView alloc] initWithFrame:CGRectMake(0,48,260,12)];

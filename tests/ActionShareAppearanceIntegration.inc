@@ -79,6 +79,43 @@
 @implementation FQCShortVideoBottomToolBar @end
 @interface FQCShortVideoNewEditorView : UIView @end
 @implementation FQCShortVideoNewEditorView @end
+@interface YYLabel : UIView
+@property(nonatomic,strong) UIFont *font;
+@property(nonatomic,strong) UIColor *textColor;
+@property(nonatomic,copy) NSAttributedString *attributedText;
+@end
+@implementation YYLabel @end
+@interface FQCShortVideoCommentContentLabel : YYLabel @end
+@implementation FQCShortVideoCommentContentLabel @end
+@interface FQReadingNavigationBar : UIView
+@property(nonatomic,strong) UIView *backgroundView;
+@end
+@implementation FQReadingNavigationBar @end
+@interface FQCShortVideoCommentTitleView : UIView
+@property(nonatomic,strong) UIView *currentItemView;
+@property(nonatomic,strong) UIView *otherItemView;
+- (void)updateWithModels:(id)models;
+@end
+@implementation FQCShortVideoCommentTitleView
+- (void)updateWithModels:(id)models {
+    self.backgroundColor=UIColor.darkGrayColor;
+    self.currentItemView.backgroundColor=UIColor.darkGrayColor;
+}
+@end
+@interface FQCShortVideoCommentSeriesIntroCell : UICollectionViewCell
+@property(nonatomic,strong) YYLabel *contentLabel;
+- (void)configTheme:(BOOL)dark;
+- (void)setModel:(id)model;
+- (void)refreshContentLabel;
+@end
+@implementation FQCShortVideoCommentSeriesIntroCell
+- (void)configTheme:(BOOL)dark {
+    self.backgroundColor=dark ? UIColor.blackColor : UIColor.whiteColor;
+    self.contentView.backgroundColor=self.backgroundColor;
+}
+- (void)setModel:(id)model { self.contentView.backgroundColor=UIColor.blackColor; }
+- (void)refreshContentLabel {}
+@end
 @interface FQCShortVideoCommentCommonCell : UICollectionViewCell
 - (void)configTheme:(BOOL)dark;
 @end
@@ -188,8 +225,30 @@ static void RunNightModeSheetInkChecks(UIViewController *host) {
     headerLabel.text=@"评论 128";
     headerLabel.textColor=darkText;
     [header addSubview:headerLabel];
+    FQReadingNavigationBar *navBar=[[FQReadingNavigationBar alloc] initWithFrame:CGRectMake(0,0,width,48)];
+    navBar.backgroundColor=UIColor.blackColor;
+    navBar.backgroundView=[[UIView alloc] initWithFrame:navBar.bounds];
+    navBar.backgroundView.backgroundColor=UIColor.blackColor;
+    [navBar addSubview:navBar.backgroundView];
+    FQCShortVideoCommentTitleView *promoBar=[[FQCShortVideoCommentTitleView alloc] initWithFrame:CGRectMake(0,48,width,40)];
+    promoBar.backgroundColor=UIColor.darkGrayColor;
+    promoBar.currentItemView=[[UIView alloc] initWithFrame:promoBar.bounds];
+    promoBar.currentItemView.backgroundColor=UIColor.darkGrayColor;
+    [promoBar addSubview:promoBar.currentItemView];
     FQCShortVideoCommentListCollectionView *list=[[FQCShortVideoCommentListCollectionView alloc]
         initWithFrame:CGRectMake(0,48,width,320) collectionViewLayout:[UICollectionViewFlowLayout new]];
+    FQCShortVideoCommentSeriesIntroCell *introCell=[[FQCShortVideoCommentSeriesIntroCell alloc] initWithFrame:CGRectMake(0,0,width,120)];
+    introCell.backgroundColor=UIColor.blackColor;
+    introCell.contentView.backgroundColor=UIColor.blackColor;
+    FQCShortVideoCommentContentLabel *yyBody=[[FQCShortVideoCommentContentLabel alloc] initWithFrame:CGRectMake(16,8,width-32,80)];
+    NSMutableAttributedString *yySource=[[NSMutableAttributedString alloc] initWithString:@"就喜欢看这种爽剧 收起"];
+    [yySource addAttribute:NSForegroundColorAttributeName value:[UIColor colorWithWhite:0.08 alpha:1] range:NSMakeRange(0,8)];
+    [yySource addAttribute:@"CTForegroundColor" value:(__bridge id)[UIColor colorWithWhite:0.08 alpha:1].CGColor range:NSMakeRange(0,8)];
+    [yySource addAttribute:NSForegroundColorAttributeName value:UIColor.systemBlueColor range:NSMakeRange(9,2)];
+    yyBody.textColor=[UIColor colorWithWhite:0.08 alpha:1];
+    yyBody.attributedText=[yySource copy];
+    introCell.contentLabel=yyBody;
+    [introCell.contentView addSubview:yyBody];
     FQCShortVideoCommentReplyCell *row=[[FQCShortVideoCommentReplyCell alloc] initWithFrame:CGRectMake(0,12,width,64)];
     UILabel *richReply=[[UILabel alloc] initWithFrame:CGRectMake(24,8,width-48,36)];
     NSMutableAttributedString *sourceRich=[[NSMutableAttributedString alloc] initWithString:@"@追剧人 回复：这段反转太绝了"];
@@ -204,29 +263,39 @@ static void RunNightModeSheetInkChecks(UIViewController *host) {
     [expandBtn setTitle:@"展开 6 条回复" forState:UIControlStateNormal];
     [expandBtn setTitleColor:darkBtnColor forState:UIControlStateNormal];
     [footer addSubview:expandBtn];
-    [list addSubview:row];[list addSubview:footer];
+    [list addSubview:introCell];[list addSubview:row];[list addSubview:footer];
+    [commentPanel.view addSubview:navBar];[commentPanel.view addSubview:promoBar];
     [commentPanel.view addSubview:header];[commentPanel.view addSubview:list];
     [root addSubview:commentPanel.view];[commentPanel didMoveToParentViewController:host];
 
     BOOL allMaterialsWhite=YES;
     for(NSArray<NSString *> *combo in @[@[@"regular",@"inherit"],@[@"blur",@"inherit"],@[@"regular",@"gaussian"],@[@"regular",@"frosted"]]) {
         HGAppearanceApply(@{@"enabled":@YES,@"panels.comment":@YES,@"panels.material":combo[0],@"panels.commentMaterial":combo[1]},nil);
-        [commentPanel viewDidLayoutSubviews];Layout(header);Layout(row);Layout(footer);
-        CGFloat hw=0,rw=0,bw=0;
+        [commentPanel viewDidLayoutSubviews];Layout(navBar);Layout(promoBar);Layout(header);Layout(introCell);Layout(row);Layout(footer);
+        CGFloat hw=0,rw=0,bw=0,yyw=0;
         [headerLabel.textColor getWhite:&hw alpha:NULL];
         UIColor *mention=[richReply.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
         UIColor *body=[richReply.attributedText attribute:NSForegroundColorAttributeName atIndex:6 effectiveRange:NULL];
         [body getWhite:&rw alpha:NULL];
+        UIColor *yyMain=[yyBody.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
+        UIColor *yyLink=[yyBody.attributedText attribute:NSForegroundColorAttributeName atIndex:9 effectiveRange:NULL];
+        id staleCT=[yyBody.attributedText attribute:@"CTForegroundColor" atIndex:0 effectiveRange:NULL];
+        [yyMain getWhite:&yyw alpha:NULL];
         [[expandBtn titleColorForState:UIControlStateNormal] getWhite:&bw alpha:NULL];
-        allMaterialsWhite &= (hw>0.90 && [mention isEqual:UIColor.systemBlueColor] && rw>0.90 && bw>0.75);
+        allMaterialsWhite &= (hw>0.90 && [mention isEqual:UIColor.systemBlueColor] && rw>0.90 && bw>0.75 &&
+            yyw>0.90 && [yyLink isEqual:UIColor.systemBlueColor] && !staleCT &&
+            [introCell.backgroundColor isEqual:UIColor.clearColor] && [introCell.contentView.backgroundColor isEqual:UIColor.clearColor] &&
+            [navBar.backgroundView.backgroundColor isEqual:UIColor.clearColor] &&
+            [promoBar.backgroundColor isEqual:UIColor.clearColor] && [promoBar.currentItemView.backgroundColor isEqual:UIColor.clearColor]);
     }
     Check(allMaterialsWhite,
-        @"Night Mode converts dark comment titles, multi-run attributed replies and footer buttons to white across liquid, frosted, blur and gaussian glass while preserving colored mentions");
+        @"Night Mode clears comment intro cell, navBar backgroundView, promo bar, and converts YYLabel/UILabel comment bodies to white while stripping stale CTForegroundColor and preserving blue links");
 
     HGAppearanceSet(@"panels.comment",@NO,nil);
     [commentPanel viewDidLayoutSubviews];
-    Check([headerLabel.textColor isEqual:darkText] && [richReply.attributedText isEqual:sourceRich],
-        @"disabling Night Mode comment glass restores exact original plain and multi-run attributed text colors");
+    Check([headerLabel.textColor isEqual:darkText] && [richReply.attributedText isEqual:sourceRich] &&
+        [yyBody.attributedText isEqual:yySource],
+        @"disabling Night Mode comment glass restores exact original UILabel and YYLabel attributed text colors");
 
     [commentPanel.view removeFromSuperview];[commentPanel removeFromParentViewController];
     HGANightThemeEnabledForTests=NO;

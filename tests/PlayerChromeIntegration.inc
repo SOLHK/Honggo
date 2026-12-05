@@ -1,12 +1,15 @@
 @interface FQVShortVideoBaseLeftContainerView : UIView
 @property(nonatomic,strong) UILabel *nameLabel;
-@property(nonatomic,strong) UILabel *titleLabel;
+@property(nonatomic,strong) UIView *titleLabel;
 @property(nonatomic,strong) UILabel *expandedLabel;
+@property(nonatomic,strong) UIImageView *nextImageView;
 - (CGRect)convertSeriesNameFrameToView:(UIView *)view;
 @end
 @implementation FQVShortVideoBaseLeftContainerView
 - (CGRect)convertSeriesNameFrameToView:(UIView *)view {return CGRectMake(4,4,100,20);}
 @end
+@interface SSShortVideoSingleSeriesInfoLeftContainerView : FQVShortVideoBaseLeftContainerView @end
+@implementation SSShortVideoSingleSeriesInfoLeftContainerView @end
 
 @class FQVShortVideoProgressFloatView;
 @interface FQVShortVideoVPlayerControlView : UIView <UIGestureRecognizerDelegate>
@@ -508,6 +511,100 @@ static void RunPlayerChromeChecks(SSTabBarController *host) {
         !CGRectIsEmpty([metadata convertSeriesNameFrameToView:playback]) && CGRectIsEmpty([playback convertTitleClickableFrameToView:playback]),
         @"hiding the episode description restores the author and hides the associated expansion affordance");
     [metadata removeFromSuperview];
+    SSShortVideoSingleSeriesInfoLeftContainerView *singleMeta=[[SSShortVideoSingleSeriesInfoLeftContainerView alloc] initWithFrame:CGRectMake(0,0,320,70)];
+    singleMeta.nameLabel=[UILabel new];singleMeta.nameLabel.text=@"荒年娶妻，我囤粮百万";singleMeta.nameLabel.font=[UIFont boldSystemFontOfSize:20];
+    singleMeta.nextImageView=[UIImageView new];
+    YYLabel *yySynopsis=[YYLabel new];
+    yySynopsis.font=[UIFont systemFontOfSize:18];
+    yySynopsis.attributedText=[[NSAttributedString alloc] initWithString:@"第80集 | 大旱三年" attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:18]}];
+    singleMeta.titleLabel=yySynopsis;
+    singleMeta.expandedLabel=[UILabel new];singleMeta.expandedLabel.text=@"展开";singleMeta.expandedLabel.font=[UIFont systemFontOfSize:17];
+    for(UIView *v in @[singleMeta.nameLabel,singleMeta.nextImageView,singleMeta.titleLabel,singleMeta.expandedLabel])[singleMeta addSubview:v];
+    [host.view addSubview:singleMeta];
+    HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@NO,@"player.hideFeedAuthor":@YES,@"player.hideFeedDescription":@NO},nil);
+    HGAppearanceProcessView(singleMeta);
+    UIFont *yyHarmonized=[yySynopsis.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+    Check(!singleMeta.nameLabel.hidden && !singleMeta.nextImageView.hidden &&
+        !CGRectIsEmpty([singleMeta convertSeriesNameFrameToView:playback]) &&
+        fabs(singleMeta.nameLabel.font.pointSize-15.5)<0.01 &&
+        fabs(yyHarmonized.pointSize-13.5)<0.01 &&
+        fabs(singleMeta.expandedLabel.font.pointSize-13.5)<0.01,
+        @"single-series title remains visible and tappable under hideFeedAuthor and left-container UILabel/YYLabel typography harmonizes");
+    HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@YES,@"fonts.scale":@1.2},nil);
+    HGAppearanceProcessView(singleMeta);
+    UIFont *yyScaled=[yySynopsis.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+    Check(fabs(singleMeta.nameLabel.font.pointSize-15.5*1.2)<0.05 &&
+        fabs(yyScaled.pointSize-13.5*1.2)<0.05 &&
+        fabs(singleMeta.expandedLabel.font.pointSize-13.5*1.2)<0.05,
+        @"custom font scale applies uniformly to harmonized series title, YYLabel synopsis, and expand label");
+    HGAppearanceApply(@{@"enabled":@NO,@"fonts.enabled":@NO,@"player.hideFeedAuthor":@NO},nil);
+    HGAppearanceProcessView(singleMeta);
+    UIFont *yyRestored=[yySynopsis.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+    Check(fabs(singleMeta.nameLabel.font.pointSize-20.0)<0.01 &&
+        fabs(yyRestored.pointSize-18.0)<0.01 &&
+        fabs(singleMeta.expandedLabel.font.pointSize-17.0)<0.01,
+        @"disabling appearance restores original host fonts on series title, YYLabel synopsis, and expand label");
+    [singleMeta removeFromSuperview];
+    HGAppearanceSet(@"enabled",@YES,nil);
+
+    // 7.4.7.32 exit-collect / retention dialog gates
+    Class exitInterruptCls=objc_allocateClassPair(NSObject.class,"SSShortVideoPlayerExitInterruptDelegate",0);
+    if(exitInterruptCls) {
+        class_addMethod(exitInterruptCls,sel_registerName("shouldBlockCollectExitDialog"),
+            imp_implementationWithBlock(^BOOL(__unused id s){return NO;}),"B16@0:8");
+        class_addMethod(exitInterruptCls,sel_registerName("shouldShowCollectExitRetentioDialogOptWithContext:seriesId:"),
+            imp_implementationWithBlock(^BOOL(__unused id s,__unused id c,__unused id sid){return YES;}),"B32@0:8@16@24");
+        objc_registerClassPair(exitInterruptCls);
+    }
+    Class exitMgrCls=objc_allocateClassPair(NSObject.class,"SSShortVideoExitPlayerManager",0);
+    if(exitMgrCls) {
+        class_addMethod(exitMgrCls,sel_registerName("tryShowExitRetentionDialog:context:exitScene:"),
+            imp_implementationWithBlock(^BOOL(__unused id s,__unused id m,__unused id c,__unused NSUInteger sc){return YES;}),"B40@0:8@16@24Q32");
+        class_addMethod(exitMgrCls,sel_registerName("needShowExitRetentionDialog:context:"),
+            imp_implementationWithBlock(^BOOL(__unused id s,__unused id m,__unused id c){return YES;}),"B32@0:8@16@24");
+        objc_registerClassPair(exitMgrCls);
+    }
+    Class shortAbCls=objc_allocateClassPair(NSObject.class,"SSShortVideoABTestHelper",0);
+    if(shortAbCls) {
+        Class meta=object_getClass(shortAbCls);
+        class_addMethod(meta,sel_registerName("enableExitSingleFeedShowCollectAlertOptV713"),
+            imp_implementationWithBlock(^BOOL(__unused id s){return YES;}),"B16@0:8");
+        class_addMethod(meta,sel_registerName("enableCollectExitRetentionDialogOpt"),
+            imp_implementationWithBlock(^BOOL(__unused id s){return YES;}),"B16@0:8");
+        class_addMethod(meta,sel_registerName("enableDialogExitRetainLanding"),
+            imp_implementationWithBlock(^BOOL(__unused id s){return YES;}),"B16@0:8");
+        objc_registerClassPair(shortAbCls);
+    }
+    Class bizAbCls=objc_lookUpClass("SSBizVideoABTestHelper");
+    if(!bizAbCls) {
+        bizAbCls=objc_allocateClassPair(NSObject.class,"SSBizVideoABTestHelper",0);
+        if(bizAbCls)objc_registerClassPair(bizAbCls);
+    }
+    if(bizAbCls && !class_getClassMethod(bizAbCls,sel_registerName("collectExitDialogBlockedScenes"))) {
+        class_addMethod(object_getClass(bizAbCls),sel_registerName("collectExitDialogBlockedScenes"),
+            imp_implementationWithBlock(^NSInteger(__unused id s){return 0;}),"q16@0:8");
+    }
+    HGInstallAppearance();
+    id exitInt=[exitInterruptCls new], exitMgr=[exitMgrCls new];
+    HGAppearanceSet(@"player.hideExitCollectPopup",@NO,nil);
+    BOOL exitNative=(((NSInteger(*)(id,SEL))objc_msgSend)(bizAbCls,sel_registerName("collectExitDialogBlockedScenes"))==0) &&
+        !((BOOL(*)(id,SEL))objc_msgSend)(exitInt,sel_registerName("shouldBlockCollectExitDialog")) &&
+        ((BOOL(*)(id,SEL,id,id))objc_msgSend)(exitInt,sel_registerName("shouldShowCollectExitRetentioDialogOptWithContext:seriesId:"),nil,@"1") &&
+        ((BOOL(*)(id,SEL,id,id,NSUInteger))objc_msgSend)(exitMgr,sel_registerName("tryShowExitRetentionDialog:context:exitScene:"),nil,nil,1) &&
+        ((BOOL(*)(id,SEL,id,id))objc_msgSend)(exitMgr,sel_registerName("needShowExitRetentionDialog:context:"),nil,nil) &&
+        ((BOOL(*)(id,SEL))objc_msgSend)(shortAbCls,sel_registerName("enableCollectExitRetentionDialogOpt"));
+    HGAppearanceSet(@"player.hideExitCollectPopup",@YES,nil);
+    BOOL exitBlocked=(((NSInteger(*)(id,SEL))objc_msgSend)(bizAbCls,sel_registerName("collectExitDialogBlockedScenes"))==-1) &&
+        ((BOOL(*)(id,SEL))objc_msgSend)(exitInt,sel_registerName("shouldBlockCollectExitDialog")) &&
+        !((BOOL(*)(id,SEL,id,id))objc_msgSend)(exitInt,sel_registerName("shouldShowCollectExitRetentioDialogOptWithContext:seriesId:"),nil,@"1") &&
+        !((BOOL(*)(id,SEL,id,id,NSUInteger))objc_msgSend)(exitMgr,sel_registerName("tryShowExitRetentionDialog:context:exitScene:"),nil,nil,1) &&
+        !((BOOL(*)(id,SEL,id,id))objc_msgSend)(exitMgr,sel_registerName("needShowExitRetentionDialog:context:"),nil,nil) &&
+        !((BOOL(*)(id,SEL))objc_msgSend)(shortAbCls,sel_registerName("enableExitSingleFeedShowCollectAlertOptV713")) &&
+        !((BOOL(*)(id,SEL))objc_msgSend)(shortAbCls,sel_registerName("enableCollectExitRetentionDialogOpt")) &&
+        !((BOOL(*)(id,SEL))objc_msgSend)(shortAbCls,sel_registerName("enableDialogExitRetainLanding"));
+    HGAppearanceSet(@"player.hideExitCollectPopup",@NO,nil);
+    Check(exitNative && exitBlocked,
+        @"7.4.7.32 exit-collect popup guard blocks all interrupt, retention-manager and AB gates when enabled and forwards host originals when off");
     CGPoint fullscreenCenter=[fullscreen convertPoint:CGPointMake(CGRectGetMidX(fullscreen.bounds),
         CGRectGetMidY(fullscreen.bounds)) toView:playback];
     HGAppearanceSet(@"player.fullscreenEntry",@"invisible",nil);

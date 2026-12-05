@@ -279,6 +279,13 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             CGRect native=((CGRect(*)(id,SEL,id))original)(component,selector,model);
             return HGAPadInitialVideoRect(component,native);
         });
+    } else if([className isEqual:@"FQVShortVideoListVCPlayerComponent"] &&
+              selector==sel_registerName("videoPlayerViewFrameWithModel:sourcePlayer:inheritedOriginY:") &&
+              !strcmp(encoding,"{CGRect={CGPoint=dd}{CGSize=dd}}40@0:8@16@24@32")) {
+        replacement=imp_implementationWithBlock(^CGRect(id component,id model,id sourcePlayer,id inheritedOriginY) {
+            CGRect native=((CGRect(*)(id,SEL,id,id,id))original)(component,selector,model,sourcePlayer,inheritedOriginY);
+            return HGAPadInitialVideoRect(component,native);
+        });
     } else if (((mediaPlayer && (selector==sel_registerName("playerViewFrame") || selector==sel_registerName("containerViewFrame"))) ||
                 (playerCanvas && selector==sel_registerName("getPlayerViewFrame"))) &&
                !strcmp(encoding,"{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8")) {
@@ -289,11 +296,26 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
     } else if (!strcmp(encoding,"{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16") &&
                (selector==sel_registerName("convertSeriesNameFrameToView:") ||
                 selector==sel_registerName("convertTitleClickableFrameToView:"))) {
-        NSString *flag=selector==sel_registerName("convertSeriesNameFrameToView:") ? @"player.hideFeedAuthor" : @"player.hideFeedDescription";
+        BOOL isSeriesName=selector==sel_registerName("convertSeriesNameFrameToView:");
+        NSString *flag=isSeriesName ? @"player.hideFeedAuthor" : @"player.hideFeedDescription";
         replacement=imp_implementationWithBlock(^CGRect(UIView *owner,UIView *target) {
-            // singleTapGesture: also tests layout rectangles directly even if the
-            // corresponding label is hidden. Let empty space fall through.
-            if(owner.window && HGAppearanceEnabled() && HGAppearanceFlag(flag))return CGRectZero;
+            // singleTapGesture: tests layout rectangles directly even when the
+            // corresponding label is hidden. Never suppress visible text or the
+            // single-series detail title (which is a drama title, not a feed author).
+            if(owner.window && HGAppearanceEnabled() && HGAppearanceFlag(flag)) {
+                if(isSeriesName) {
+                    Class singleCls=objc_lookUpClass("SSShortVideoSingleSeriesInfoLeftContainerView");
+                    if(singleCls && [owner isKindOfClass:singleCls])
+                        return ((CGRect(*)(id,SEL,id))original)(owner,selector,target);
+                    UIView *label=HGALazyControlSubview(owner,"_nameLabel","nameLabel");
+                    if(!label || !HGAVisible(label))return CGRectZero;
+                } else {
+                    UIView *baseInfo=HGAViewGetter(owner,"baseInfoView",owner);
+                    UIView *left=HGAViewGetter(baseInfo,"leftContainer",baseInfo);
+                    UIView *label=HGALazyControlSubview(left ?: owner,"_titleLabel","titleLabel");
+                    if(!label || !HGAVisible(label))return CGRectZero;
+                }
+            }
             return ((CGRect(*)(id,SEL,id))original)(owner,selector,target);
         });
     } else if (automaticCleanTap && !strcmp(encoding,"v36@0:8@16B24@28")) {
@@ -514,6 +536,15 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                     UIView *target=object;
                     if(onMain && playerCanvas && (selector==sel_registerName("refreshCoverImageView") ||
                         selector==sel_registerName("modelDidDisplay")))HGAPadRepairCellPoster(object);
+                    if(onMain && playerCanvas && HGACleanPages.count && [(UIView *)object window] &&
+                       (selector==sel_registerName("modelWillDisplay") || selector==sel_registerName("modelDidDisplay"))) {
+                        UIView *hud=HGAViewGetter(object,"vPlayerControlView",object);
+                        if(hud) {
+                            HGAApplyCleanView(hud);
+                            UIView *baseInfo=HGAViewGetter(hud,"baseInfoView",hud);
+                            if(baseInfo)HGAApplyCleanView(baseInfo);
+                        }
+                    }
                     if(backdropPrefersPlayer) {
                         UIView *media=HGAViewGetter(object,"vPlayer",object);
                         if([media isKindOfClass:objc_lookUpClass("FQVPlayer")])target=media;
@@ -618,7 +649,17 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 if(guarded)HGAApplying=wasApplying;
                 HGATracePlayerTransfer(object,selector,argument,invocation,completed?@"return":@"exception");
             }
-            if(selector==sel_registerName("setLeftContainer:")) {HGAApplyCleanView(object);return;}
+            if(selector==sel_registerName("setLeftContainer:") || selector==sel_registerName("setRightInteractionView:")) {
+                HGAApplyCleanView(object);return;
+            }
+            if(modelChange && NSThread.isMainThread && HGACleanPages.count && [(UIView *)object window]) {
+                UIView *hud=HGAViewGetter(object,"vPlayerControlView",object);
+                if(hud) {
+                    HGAApplyCleanView(hud);
+                    UIView *baseInfo=HGAViewGetter(hud,"baseInfoView",hud);
+                    if(baseInfo)HGAApplyCleanView(baseInfo);
+                }
+            }
             if(controlModelChange) {
                 if(NSThread.isMainThread && [(UIView *)object window] && !HGAApplying)
                     HGRefreshVideoBackdropForPlayer(object);
@@ -1173,7 +1214,13 @@ void HGAppearanceRefresh(void) {
         @"episodeSpacing":@([HGAppearanceString(@"player.separateProgress") isEqual:@"show"]),
         @"episodeGlass":@(HGAppearanceFlag(@"player.episodeGlass")),@"rightGlass":@(HGAppearanceFlag(@"player.rightGlass")),
         @"dock":@(HGAppearanceDockEnabled()),@"reason":@"scoped visual adapters; device behavior not verified"});
-    if (!HGAppearanceEnabled() || !HGAppearanceFlag(@"fonts.enabled")) for (UIView *text in HGATexts.allObjects) HGARestoreText(text);
+    if (!HGAppearanceEnabled()) {
+        for (UIView *text in HGATexts.allObjects) HGARestoreText(text);
+    } else if (!HGAppearanceFlag(@"fonts.enabled")) {
+        for (UIView *text in HGATexts.allObjects) {
+            if (HGAPlayerHarmonizedTargetSize(text) <= 0) HGARestoreText(text);
+        }
+    }
     for (UIView *view in HGAManaged.allObjects) HGAppearanceProcessView(view);
     for (UIViewController *controller in HGAControllers.allObjects) HGAppearanceProcessController(controller);
     for (UIView *bar in HGABars.allObjects) { HGARefreshDock(bar); [bar setNeedsLayout]; }
@@ -1190,12 +1237,21 @@ void HGInstallAppearance(void) {
         if(leftInfo)HGAHook(leftInfo,sel_registerName("convertSeriesNameFrameToView:"),"{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16",NO);
         if(portraitHUD)HGAHook(portraitHUD,sel_registerName("convertTitleClickableFrameToView:"),"{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16",NO);
         Class infoView=objc_lookUpClass("FQVShortVideoBaseInfoView");
-        if(infoView)HGAHook(infoView,sel_registerName("setLeftContainer:"),"v24@0:8@16",NO);
+        if(infoView) {
+            HGAHook(infoView,sel_registerName("setLeftContainer:"),"v24@0:8@16",NO);
+            if(class_getInstanceMethod(infoView,sel_registerName("setRightInteractionView:")))
+                HGAHook(infoView,sel_registerName("setRightInteractionView:"),"v24@0:8@16",NO);
+        }
         Class playComponent=objc_lookUpClass("FQVShortVideoListVCPlayComponent");
         if(playComponent)HGAHook(playComponent,sel_registerName("cellView:vPlayerReadyToDisplay:"),"v32@0:8@16@24",NO);
         Class playerComponent=objc_lookUpClass("FQVShortVideoListVCPlayerComponent");
-        if(playerComponent)HGAHook(playerComponent,sel_registerName("videoPlayerViewFrameWithModel:"),
-            "{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16",NO);
+        if(playerComponent) {
+            HGAHook(playerComponent,sel_registerName("videoPlayerViewFrameWithModel:"),
+                "{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16",NO);
+            if(class_getInstanceMethod(playerComponent,sel_registerName("videoPlayerViewFrameWithModel:sourcePlayer:inheritedOriginY:")))
+                HGAHook(playerComponent,sel_registerName("videoPlayerViewFrameWithModel:sourcePlayer:inheritedOriginY:"),
+                    "{CGRect={CGPoint=dd}{CGSize=dd}}40@0:8@16@24@32",NO);
+        }
         Class resolutionItem=objc_lookUpClass("FQVPlayerEngineDataResolutionItem");
         if(playerComponent && resolutionItem) {
             HGAHook(resolutionItem,sel_registerName("finalResolutionTypeWithSupportResolutions:videoModel:"),"Q32@0:8@16@24",NO);
@@ -1320,11 +1376,19 @@ void HGInstallAppearance(void) {
                 HGAHook(cls,sel_registerName("setupTheme"),"v16@0:8",NO);
                 HGAHook(cls,sel_registerName("setModel:animation:"),"v28@0:8@16B24",NO);
             }
-            if([name isEqual:@"FQCShortVideoCommentCommonCell"] || [name isEqual:@"FQCShortVideoCommentCell"]) {
+            if([name isEqual:@"FQCShortVideoCommentCommonCell"] || [name isEqual:@"FQCShortVideoCommentCell"] ||
+               [name isEqual:@"FQCShortVideoCommentSeriesIntroCell"]) {
                 if(class_getInstanceMethod(cls,sel_registerName("configTheme:")))
                     HGAHook(cls,sel_registerName("configTheme:"),"v20@0:8B16",NO);
                 if(class_getInstanceMethod(cls,sel_registerName("setModel:")))
                     HGAHook(cls,sel_registerName("setModel:"),"v24@0:8@16",NO);
+                if([name isEqual:@"FQCShortVideoCommentSeriesIntroCell"] &&
+                   class_getInstanceMethod(cls,sel_registerName("refreshContentLabel")))
+                    HGAHook(cls,sel_registerName("refreshContentLabel"),"v16@0:8",NO);
+            }
+            if([name isEqual:@"FQCShortVideoCommentTitleView"]) {
+                if(class_getInstanceMethod(cls,sel_registerName("updateWithModels:")))
+                    HGAHook(cls,sel_registerName("updateWithModels:"),"v24@0:8@16",NO);
             }
             if([name isEqual:@"SSShortVideoDistributionContentView"] || [name isEqual:@"SSShortVideoDistributionContentBaseView"]) {
                 if(class_getInstanceMethod(cls,sel_registerName("renderWithModel:")))

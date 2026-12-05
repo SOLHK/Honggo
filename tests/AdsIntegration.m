@@ -92,14 +92,14 @@ static NSUInteger nativeGameInitializations;
 @end
 
 @interface BDADShortVideoAdStrategyImp : NSObject
-- (BOOL)shouldRequestShortVideoAd:(id)context;
-- (BOOL)shouldRequestPauseAd:(id)context;
-- (BOOL)shouldRequestPatchAd:(id)context;
+- (BOOL)shouldRequestShortVideoAd:(NSInteger)scene;
+- (BOOL)shouldRequestPauseAd:(NSInteger)scene;
+- (BOOL)shouldRequestPatchAd:(NSInteger)scene;
 @end
 @implementation BDADShortVideoAdStrategyImp
-- (BOOL)shouldRequestShortVideoAd:(id)context {return context!=nil;}
-- (BOOL)shouldRequestPauseAd:(id)context {return context!=nil;}
-- (BOOL)shouldRequestPatchAd:(id)context {return context!=nil;}
+- (BOOL)shouldRequestShortVideoAd:(NSInteger)scene {return scene>=0;}
+- (BOOL)shouldRequestPauseAd:(NSInteger)scene {return scene>=0;}
+- (BOOL)shouldRequestPatchAd:(NSInteger)scene {return scene>=0;}
 @end
 
 @interface BDADShortVideoNewManager : NSObject
@@ -1209,7 +1209,7 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     [self check:[[homepageAds homepageCard:@"quote" cached:YES] isEqual:@"quote"] &&
         [[homepageAds homepageCard:@"external-game" cached:NO] isEqual:@"external-game"] &&
         [homepageAds shouldRequestShortVideoAd] && [homepageAds shouldRequestPauseAd] && [homepageAds shouldRequestPatchAd] &&
-        [strategy shouldRequestShortVideoAd:@"ctx"] && [strategy shouldRequestPauseAd:@"ctx"] && [strategy shouldRequestPatchAd:@"ctx"] &&
+        [strategy shouldRequestShortVideoAd:0] && [strategy shouldRequestPauseAd:1] && [strategy shouldRequestPatchAd:2] &&
         ![newMgr isDisableRequestAd:0 reason:&disableReason] && [disableReason isEqual:@"nativeAllowed"] &&
         homepageAds.cacheLookups==2 && homepageAds.requests==1
         name:@"an explicit feed opt-out keeps the original homepage cache and 7.4.7 request paths"];
@@ -1270,7 +1270,7 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     [self check:![homepageAds homepageCard:@"quote" cached:YES] &&
         ![homepageAds homepageCard:@"external-game" cached:NO] &&
         ![homepageAds shouldRequestShortVideoAd] && ![homepageAds shouldRequestPauseAd] && ![homepageAds shouldRequestPatchAd] &&
-        ![strategy shouldRequestShortVideoAd:@"ctx"] && ![strategy shouldRequestPauseAd:@"ctx"] && ![strategy shouldRequestPatchAd:@"ctx"] &&
+        ![strategy shouldRequestShortVideoAd:0] && ![strategy shouldRequestPauseAd:1] && ![strategy shouldRequestPatchAd:2] &&
         [newMgr isDisableRequestAd:0 reason:&feedReason] && [feedReason isEqual:@"forbidPlayletAd"] &&
         [newMgr isDisableRequestAd:1 reason:&pauseReason] && [pauseReason isEqual:@"forbidPlayletAd"] &&
         [newMgr isDisableRequestAd:2 reason:&patchReason] && [patchReason isEqual:@"forbidPlayletAd"] &&

@@ -943,31 +943,95 @@ static void HGAApplyIcon(UIView *root,NSString *role,BOOL flat,BOOL sparkles,BOO
 @property(nonatomic,strong) UIFont *applied;
 @property(nonatomic,copy) NSAttributedString *richSource;
 @property(nonatomic,copy) NSAttributedString *richApplied;
+@property(nonatomic) BOOL harmonized;
 @end
 @implementation HGATextState @end
-static char HGATextKey;
+static char HGATextKey, HGAPlayerNavTitleTagKey;
 static NSHashTable<UIView *> *HGATexts;
+static BOOL HGAIsYYLabel(UIView *view) {
+    Class yy=objc_lookUpClass("YYLabel");
+    return yy && [view isKindOfClass:yy];
+}
+static BOOL HGAMethodHasEncoding(Class cls,SEL sel,const char *expected) {
+    Method m=cls ? class_getInstanceMethod(cls,sel) : NULL;
+    const char *enc=m ? method_getTypeEncoding(m) : NULL;
+    return enc && !strcmp(enc,expected);
+}
 static UIFont *HGAGetFont(UIView *view) {
     if([view isKindOfClass:UILabel.class])return [(UILabel *)view font];
     if([view isKindOfClass:UITextView.class])return [(UITextView *)view font];
     if([view isKindOfClass:UITextField.class])return [(UITextField *)view font];
+    if(HGAIsYYLabel(view) && HGAMethodHasEncoding(object_getClass(view),@selector(font),"@16@0:8")) {
+        id f=((id(*)(id,SEL))objc_msgSend)(view,@selector(font));
+        return [f isKindOfClass:UIFont.class] ? f : nil;
+    }
     return nil;
 }
 static NSAttributedString *HGAGetRichText(UIView *view) {
     if([view isKindOfClass:UILabel.class])return [(UILabel *)view attributedText];
     if([view isKindOfClass:UITextView.class])return [(UITextView *)view attributedText];
     if([view isKindOfClass:UITextField.class])return [(UITextField *)view attributedText];
+    if(HGAIsYYLabel(view) && HGAMethodHasEncoding(object_getClass(view),@selector(attributedText),"@16@0:8")) {
+        id t=((id(*)(id,SEL))objc_msgSend)(view,@selector(attributedText));
+        return [t isKindOfClass:NSAttributedString.class] ? t : nil;
+    }
     return nil;
 }
 static void HGAWriteFont(UIView *view,UIFont *font) {
     if([view isKindOfClass:UILabel.class])[(UILabel *)view setFont:font];
     else if([view isKindOfClass:UITextView.class])[(UITextView *)view setFont:font];
     else if([view isKindOfClass:UITextField.class])[(UITextField *)view setFont:font];
+    else if(HGAIsYYLabel(view) && HGAMethodHasEncoding(object_getClass(view),@selector(setFont:),"v24@0:8@16"))
+        ((void(*)(id,SEL,id))objc_msgSend)(view,@selector(setFont:),font);
 }
 static void HGAWriteRichText(UIView *view,NSAttributedString *text) {
     if([view isKindOfClass:UILabel.class])[(UILabel *)view setAttributedText:text];
     else if([view isKindOfClass:UITextView.class])[(UITextView *)view setAttributedText:text];
     else if([view isKindOfClass:UITextField.class])[(UITextField *)view setAttributedText:text];
+    else if(HGAIsYYLabel(view) && HGAMethodHasEncoding(object_getClass(view),@selector(setAttributedText:),"v24@0:8@16"))
+        ((void(*)(id,SEL,id))objc_msgSend)(view,@selector(setAttributedText:),text);
+}
+static UIView *HGAIvarView(UIView *owner,const char *ivarName) {
+    if(!owner || !ivarName)return nil;
+    Ivar ivar=class_getInstanceVariable(object_getClass(owner),ivarName);
+    const char *type=ivar ? ivar_getTypeEncoding(ivar) : NULL;
+    if(!type || type[0]!='@')return nil;
+    id value=object_getIvar(owner,ivar);
+    return [value isKindOfClass:UIView.class] ? value : nil;
+}
+static CGFloat HGAPlayerHarmonizedTargetSize(UIView *view) {
+    if(!view)return 0;
+    if([objc_getAssociatedObject(view,&HGAPlayerNavTitleTagKey) boolValue])return 15.5;
+    static Class leftCls,aiCls,epInfoCls,insertCls,landRightCls;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        leftCls=objc_lookUpClass("FQVShortVideoBaseLeftContainerView");
+        aiCls=objc_lookUpClass("SSShortVideoAiUsageView");
+        epInfoCls=objc_lookUpClass("FQVShortVideoVPlayerEpisodeInfoView");
+        insertCls=objc_lookUpClass("SSShortVideoBottomInsertView");
+        landRightCls=objc_lookUpClass("FQVShortVideoLandscapeBottomRightView");
+    });
+    for(UIView *anc=view.superview;anc;anc=anc.superview) {
+        if(aiCls && [anc isKindOfClass:aiCls])return 11.5;
+        if(epInfoCls && [anc isKindOfClass:epInfoCls])return 13.5;
+        if(landRightCls && [anc isKindOfClass:landRightCls])return 13.5;
+        if(insertCls && [anc isKindOfClass:insertCls]) {
+            const char *slots[]={"_resolutionButton","_playRateButton","_cleanScreenView","_recoverPlayerCanvasView","_cleanSwitchView"};
+            for(NSUInteger i=0;i<sizeof(slots)/sizeof(slots[0]);i++) {
+                UIView *slot=HGAIvarView(anc,slots[i]);
+                if(slot && (view==slot || [view isDescendantOfView:slot]))return 13.5;
+            }
+            return 0;
+        }
+        if(leftCls && [anc isKindOfClass:leftCls]) {
+            if(view==HGAIvarView(anc,"_nameLabel"))return 15.5;
+            if(view==HGAIvarView(anc,"_titleLabel"))return 13.5;
+            if(view==HGAIvarView(anc,"_expandedLabel"))return 13.5;
+            return 0;
+        }
+        if([anc isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerCellView")])break;
+    }
+    return 0;
 }
 static UIFont *HGAConfiguredFont(UIFont *source) {
     if(!source)return nil;
@@ -978,6 +1042,13 @@ static UIFont *HGAConfiguredFont(UIFont *source) {
     UIFont *font=selected.length ? [UIFont fontWithName:selected size:size] : nil;
     return font ?: [source fontWithSize:size];
 }
+static UIFont *HGADerivedTypographyFont(UIFont *source,CGFloat targetSize,BOOL customEnabled) {
+    if(!source)return nil;
+    NSString *name=source.fontName.lowercaseString;
+    if([name containsString:@"icon"] || [name containsString:@"symbol"] || [name containsString:@"emoji"] || [name containsString:@"awesome"])return source;
+    UIFont *base=targetSize>0 ? [source fontWithSize:targetSize] : source;
+    return customEnabled ? HGAConfiguredFont(base) : base;
+}
 static void HGARestoreText(UIView *view) {
     HGATextState *s=objc_getAssociatedObject(view,&HGATextKey);if(!s)return;
     if(s.richApplied && [HGAGetRichText(view) isEqual:s.richApplied]) HGAWriteRichText(view,s.richSource);
@@ -986,30 +1057,43 @@ static void HGARestoreText(UIView *view) {
     [HGATexts removeObject:view];
 }
 static void HGAApplyTypography(UIView *root) {
-    BOOL enabled=HGAppearanceEnabled() && HGAppearanceFlag(@"fonts.enabled") && root.window;
-    if(!enabled && !HGATexts.count)return;
-    for(UIView *view in HGADescendants(root,180)) {
-        UIFont *font=HGAGetFont(view);if(!font)continue;
+    if(!root)return;
+    BOOL appEnabled=HGAppearanceEnabled() && root.window;
+    BOOL customEnabled=appEnabled && HGAppearanceFlag(@"fonts.enabled");
+    if(!appEnabled && !HGATexts.count)return;
+    NSUInteger limit=[root isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerCellView")] ? 420 : 180;
+    for(UIView *view in HGADescendants(root,limit)) {
+        UIFont *font=HGAGetFont(view);
+        NSAttributedString *rich=HGAGetRichText(view);
+        if(!font && HGAIsYYLabel(view) && rich.length) {
+            id first=[rich attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+            font=[first isKindOfClass:UIFont.class] ? first : [UIFont systemFontOfSize:14];
+        }
+        if(!font)continue;
         if([view isKindOfClass:UITextField.class] && ([(UITextField *)view isSecureTextEntry] || view.isFirstResponder))continue;
         if([view isKindOfClass:UITextView.class] && ([(UITextView *)view isEditable] || view.isFirstResponder))continue;
-        if(!enabled){HGARestoreText(view);continue;}
+        CGFloat targetSize=appEnabled ? HGAPlayerHarmonizedTargetSize(view) : 0;
+        BOOL shouldApply=customEnabled || targetSize>0;
+        if(!shouldApply){HGARestoreText(view);continue;}
         HGATextState *s=objc_getAssociatedObject(view,&HGATextKey);
-        NSAttributedString *rich=HGAGetRichText(view);
         if(s && rich && ![rich isEqual:s.richApplied]) {s.richSource=rich;s.source=font;}
         else if(s && !rich && ![font isEqual:s.applied])s.source=font;
         if(!s){s=[HGATextState new];s.source=font;s.richSource=rich;
             objc_setAssociatedObject(view,&HGATextKey,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+        s.harmonized=(targetSize>0);
         if(!HGATexts)HGATexts=[NSHashTable weakObjectsHashTable];[HGATexts addObject:view];
         if(rich.length && s.richSource.length) {
             NSMutableAttributedString *copy=[s.richSource mutableCopy];
+            BOOL fillMissing=(targetSize>0 || HGAIsYYLabel(view));
             [s.richSource enumerateAttribute:NSFontAttributeName inRange:NSMakeRange(0,s.richSource.length) options:0
                 usingBlock:^(id value,NSRange range,BOOL *stop) {
-                    if([value isKindOfClass:UIFont.class]) [copy addAttribute:NSFontAttributeName value:HGAConfiguredFont(value) range:range];
+                    UIFont *runFont=[value isKindOfClass:UIFont.class] ? value : (fillMissing ? s.source : nil);
+                    if(runFont) [copy addAttribute:NSFontAttributeName value:HGADerivedTypographyFont(runFont,targetSize,customEnabled) range:range];
                 }];
-            s.richApplied=copy;
             if(![rich isEqual:copy])HGAWriteRichText(view,copy);
+            s.richApplied=[HGAGetRichText(view) copy] ?: copy;
         }else {
-            s.richSource=nil;s.richApplied=nil;s.applied=HGAConfiguredFont(s.source);
+            s.richSource=nil;s.richApplied=nil;s.applied=HGADerivedTypographyFont(s.source,targetSize,customEnabled);
             if(![font isEqual:s.applied])HGAWriteFont(view,s.applied);
         }
     }
@@ -1051,7 +1135,8 @@ static NSArray<NSString *> *HGACommentSurfaces(void) {
 }
 static NSArray<NSString *> *HGACommentRows(void) {
     return @[@"FQCShortVideoCommentCell",@"FQCShortVideoCommentCommonCell",
-        @"FQCShortVideoCommentReplyCell",@"FQCShortVideoCommentSectionFooterView"];
+        @"FQCShortVideoCommentReplyCell",@"FQCShortVideoCommentSectionFooterView",
+        @"FQCShortVideoCommentSeriesIntroCell"];
 }
 #include "AppearanceShare.inc"
 #include "AppearancePlayerControls.inc"
@@ -1120,8 +1205,14 @@ static CGRect HGAPadLandscapeVideoRect(CGRect native,CGSize page,CGSize window) 
     if(fabs(native.origin.y)<=1 && wholeHeight)
         return (CGRect){CGPointZero,page};
     CGFloat midY=CGRectGetMidY(native);
-    if(native.origin.y<0 || (fabs(midY-page.height*0.5)>1 && fabs(midY-portraitPageHeight*0.5)>1 &&
-        fabs(midY-window.width*0.5)>1))return native;
+    BOOL centered=fabs(midY-page.height*0.5)<=1 || fabs(midY-portraitPageHeight*0.5)<=1 ||
+        fabs(midY-window.width*0.5)<=1;
+    // 7.4.7's horizontalVideoAvoidanceFrameFromDefaultFrame:model: shifts a
+    // 16:9 horizontal video upward from vertical center while inheriting the
+    // stale portrait width (window.height) anchored at x=0.
+    BOOL topAvoidance=native.origin.y>=-1 && native.size.width>native.size.height &&
+        CGRectGetMaxY(native)<=MAX(page.height,portraitPageHeight)+1;
+    if(native.origin.y<-1 || (!centered && !topAvoidance))return native;
     CGFloat scale=MIN(page.width/native.size.width,page.height/native.size.height);
     CGSize fitted=CGSizeMake(native.size.width*scale,native.size.height*scale);
     return CGRectMake((page.width-fitted.width)*0.5,(page.height-fitted.height)*0.5,fitted.width,fitted.height);
@@ -1161,7 +1252,9 @@ static CGRect HGAPadMetalPictureRect(UIView *renderer,CGRect picture) {
     CGFloat previousHeight=window.width-(window.height-canvas.bounds.size.height);
     CGFloat mid=CGRectGetMidY(picture);
     BOOL fitsOldRenderer=fabs(picture.origin.y)<=1 && fabs(picture.size.height-size.height*picture.size.width/size.width)<=1;
-    if(!fitsOldRenderer && fabs(mid-size.height/2)>1 && fabs(mid-previousHeight/2)>1 && fabs(mid-window.width/2)>1 &&
+    BOOL topAvoidance=picture.origin.y>=-1 && picture.size.width>picture.size.height &&
+        CGRectGetMaxY(picture)<=MAX(size.height,previousHeight)+1;
+    if(!fitsOldRenderer && !topAvoidance && fabs(mid-size.height/2)>1 && fabs(mid-previousHeight/2)>1 && fabs(mid-window.width/2)>1 &&
        fabs(mid-window.height/2)>1)return picture;
     CGFloat scale=size.width/picture.size.width;
     if(picture.origin.y>1)scale=MIN(scale,size.height/picture.size.height);
@@ -1219,7 +1312,15 @@ static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
         return;
     }
     CGSize size=player.bounds.size;
-    if(fabs(size.width-window.width)>1 || (!attachment && CGSizeEqualToSize(state.checkedLandscapePage,size)))return;
+    if(fabs(size.width-window.width)>1)return;
+    if(!attachment && CGSizeEqualToSize(state.checkedLandscapePage,size)) {
+        BOOL hasStaleChild=NO;
+        for(UIView *child in player.subviews) {
+            CGRect f=child.frame;
+            if(fabs(f.size.width-window.height)<=1 && fabs(f.origin.x)<=1) {hasStaleChild=YES;break;}
+        }
+        if(!hasStaleChild)return;
+    }
     UIView *canvas=HGAPlayerCanvas(player);
     UIViewController *owner=HGAOwner(canvas);
     if(![owner isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")] ||
@@ -1700,7 +1801,12 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
                 if([child isKindOfClass:objc_lookUpClass("SSShortVideoRightInteractionAvatarView")])
                     HGAApplyRailAvatarVisibility(child,enabled);
         }
-        if(!role){HGAApplyNativePageChrome(view,name,enabled);return;}
+        if(!role){
+            if([view isKindOfClass:objc_lookUpClass("FQVShortVideoLandscapeBottomRightView")] ||
+               [view isKindOfClass:objc_lookUpClass("FQVShortVideoBaseInsertView")])
+                HGAApplyTypography(view);
+            HGAApplyNativePageChrome(view,name,enabled);return;
+        }
         BOOL outer=!HGAHasRoleAncestor(view,role);
         NSString *prefix=[@"layout." stringByAppendingString:role];
         BOOL avatar=[role isEqual:@"avatar"];

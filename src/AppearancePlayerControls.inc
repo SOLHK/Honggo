@@ -393,16 +393,32 @@ static void HGAApplyBottomInsertTrayControls(UIView *root,BOOL enabled) {
             objc_setAssociatedObject(control,&HGATrayControlClipKey,clip,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         if(control.clipsToBounds)control.clipsToBounds=NO;
+        for(UIView *sub in HGADescendants(control,12)) {
+            if(![sub isKindOfClass:UILabel.class] || sub.hidden || sub.alpha<=0.01)continue;
+            UILabel *lbl=(UILabel *)sub;
+            NSString *plain=lbl.attributedText.string ?: lbl.text;
+            if(!plain.length)continue;
+            CGFloat naturalW=lbl.attributedText.length ? ceil(lbl.attributedText.size.width)
+                : (lbl.font ? ceil([plain sizeWithAttributes:@{NSFontAttributeName:lbl.font}].width) : 0);
+            CGFloat naturalH=lbl.font ? ceil(lbl.font.lineHeight) : 0;
+            CGRect f=lbl.frame;
+            if(naturalW>CGRectGetWidth(f)+0.5 || naturalH>CGRectGetHeight(f)+0.5) {
+                CGFloat nextW=MAX(CGRectGetWidth(f),naturalW);
+                CGFloat nextH=MAX(CGRectGetHeight(f),naturalH);
+                lbl.frame=CGRectMake(f.origin.x,CGRectGetMidY(f)-nextH*0.5,nextW,nextH);
+            }
+        }
 
         HGAViewState *st=HGAState(control,NO);
         CGFloat appliedDx=st.geometry ? (st.appliedTransform.tx-st.sourceTransform.tx) : 0.0;
         CGRect curInRoot=[control convertRect:control.bounds toView:root];
         CGRect hostInRoot=CGRectOffset(curInRoot,-appliedDx,0);
         CGRect content=HGABottomInsertControlContentUnion(control);
+        CGRect span=CGRectUnion(control.bounds,content);
         CGFloat padX=10.0;
-        CGFloat pillW=MAX(ceil(CGRectGetWidth(content))+padX*2.0,36.0);
-        CGFloat pillH=MIN(38.0,MAX(34.0,MAX(CGRectGetHeight(control.bounds)+6.0,ceil(CGRectGetHeight(content))+10.0)));
-        CGFloat localMidX=CGRectGetMidX(content),localMidY=CGRectGetMidY(content);
+        CGFloat pillW=MAX(ceil(CGRectGetWidth(span))+padX*2.0,36.0);
+        CGFloat pillH=MIN(38.0,MAX(34.0,MAX(CGRectGetHeight(control.bounds)+6.0,ceil(CGRectGetHeight(span))+10.0)));
+        CGFloat localMidX=CGRectGetMidX(span),localMidY=CGRectGetMidY(span);
         CGRect pillLocal=CGRectMake(localMidX-pillW*0.5,localMidY-pillH*0.5,pillW,pillH);
 
         CGFloat hostPillMinX=CGRectGetMinX(hostInRoot)+CGRectGetMinX(pillLocal);
@@ -650,7 +666,8 @@ static void HGAApplyPlayerControls(UIView *root) {
     }
     if([root isKindOfClass:objc_lookUpClass("FQVShortVideoBaseLeftContainerView")]) {
         BOOL enabled=root.window && HGAppearanceEnabled();
-        BOOL author=enabled && HGAppearanceFlag(@"player.hideFeedAuthor");
+        BOOL singleSeries=[root isKindOfClass:objc_lookUpClass("SSShortVideoSingleSeriesInfoLeftContainerView")];
+        BOOL author=enabled && !singleSeries && HGAppearanceFlag(@"player.hideFeedAuthor");
         BOOL description=enabled && HGAppearanceFlag(@"player.hideFeedDescription");
         HGASetHidden(HGALazyControlSubview(root,"_nameLabel","nameLabel"),author);
         HGASetHidden(HGALazyControlSubview(root,"_nextImageView","nextImageView"),author);
@@ -661,6 +678,7 @@ static void HGAApplyPlayerControls(UIView *root) {
             HGASetHidden(HGALazyControlSubview(root,"_postContentLabel",NULL),description);
             HGASetHidden(HGALazyControlSubview(root,"_quoteContentLabel",NULL),description);
         }
+        HGAApplyTypography(root);
         return;
     }
     if([root isKindOfClass:objc_lookUpClass("FQVShortVideoVPlayerControlView")]) {
@@ -723,6 +741,7 @@ static void HGAApplyPlayerControls(UIView *root) {
     }
     if([root isKindOfClass:NSClassFromString(@"FQVShortVideoVPlayerEpisodeInfoView")]) {
         HGARegisterView(root);
+        HGAApplyTypography(root);
         if(enabled)HGAPlayerControlGlass(root,NO,YES);
         else HGARestorePlayerControlGlass(root);
         return;
@@ -747,6 +766,7 @@ static void HGAApplyPlayerControls(UIView *root) {
     }
     if([root isKindOfClass:NSClassFromString(@"SSShortVideoBottomInsertView")]) {
         HGARegisterView(root);
+        HGAApplyTypography(root);
         HGAApplyBottomInsertTrayControls(root,enabled);
     }
     if(!enabled) {
@@ -840,19 +860,25 @@ static void HGAApplyPlayerNavigation(id component) {
         if(!HGAPlayerNavigations)HGAPlayerNavigations=[NSHashTable weakObjectsHashTable];
         [HGAPlayerNavigations addObject:component];
         HGAApplyCleanNavigation(component);
-        if(!HGAppearanceEnabled() || !HGAppearanceFlag(@"player.controlsGlass")) {
-            HGAPlayerChromeTargets(component,nil,nil);return;
-        }
         id candidate=HGReadObjectGetter(component,"navBar");
         if(![candidate isKindOfClass:UIView.class]){HGAPlayerChromeTargets(component,nil,nil);return;}
         UIView *bar=candidate;
         if(!bar.window){HGAPlayerChromeTargets(component,nil,nil);return;}
+        UIView *compNavTitle=HGAViewGetter(component,"navLeftLabel",bar);
+        UIView *detailNavTitle=HGAPlayerDetailNavigationTitle(bar);
+        if(compNavTitle)objc_setAssociatedObject(compNavTitle,&HGAPlayerNavTitleTagKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if(detailNavTitle)objc_setAssociatedObject(detailNavTitle,&HGAPlayerNavTitleTagKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        HGAApplyTypography(bar);
+        if(detailNavTitle && ![detailNavTitle isDescendantOfView:bar])HGAApplyTypography(detailNavTitle);
+        if(!HGAppearanceEnabled() || !HGAppearanceFlag(@"player.controlsGlass")) {
+            HGAPlayerChromeTargets(component,nil,nil);return;
+        }
         [bar layoutIfNeeded];
         NSMutableArray *targets=[NSMutableArray array];
         UIView *back=HGAViewGetter(component,"backBtn",bar);
         CGRect backInk=HGAPlayerNavigationContent(back,bar);
-        CGRect title=HGAPlayerNavigationContent(HGAViewGetter(component,"navLeftLabel",bar),bar);
-        if(CGRectIsNull(title))title=HGAPlayerNavigationContent(HGAPlayerDetailNavigationTitle(bar),bar);
+        CGRect title=HGAPlayerNavigationContent(compNavTitle,bar);
+        if(CGRectIsNull(title))title=HGAPlayerNavigationContent(detailNavTitle,bar);
         CGRect left=CGRectIsNull(backInk) ? CGRectNull : CGRectUnion(backInk,title);
         UIView *rate=HGAViewGetter(component,"playRateView",bar);
         CGRect rateInk=rate ? CGRectUnion(HGAPlayerNavigationContent(HGAViewGetter(component,"playRateImgView",rate),bar),

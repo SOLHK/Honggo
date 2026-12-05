@@ -72,6 +72,36 @@ static BOOL HGMineMovingViewport(UIView *view) {
     BOOL vertical = scroll.contentSize.height > scroll.bounds.size.height + 2;
     return horizontal || (scroll.pagingEnabled && !vertical);
 }
+static void HGMineCollectHorizontalChildren(UIView *root, NSMutableArray<UIView *> *path,
+                                            NSHashTable<UIView *> *seen, NSHashTable<UIView *> *inHorizontal,
+                                            BOOL underHorizontal, NSUInteger depth) {
+    if (!root || depth > 7 || path.count >= 96) return;
+    for (UIView *child in root.subviews) {
+        if (!child || child.hidden) continue;
+        if ([child isKindOfClass:UICollectionViewCell.class] || [child isKindOfClass:UITableViewCell.class]) continue;
+        NSString *clsName = NSStringFromClass(child.class);
+        if ([clsName hasPrefix:@"_UIScrollViewScrollIndicator"]) continue;
+        BOOL moving = HGMineMovingViewport(child);
+        BOOL isScroll = [child isKindOfClass:UIScrollView.class];
+        BOOL childHorizontal = underHorizontal || moving;
+        if (![seen containsObject:child]) {
+            [seen addObject:child];
+            [path addObject:child];
+        }
+        if (underHorizontal) [inHorizontal addObject:child];
+        // Stop descending once we hit a vertical content list (never scan cells).
+        if (isScroll && !moving) continue;
+        HGMineCollectHorizontalChildren(child, path, seen, inHorizontal, childHorizontal, depth + 1);
+    }
+}
+static UIScrollView *HGMineOuterScrollForView(UIView *view) {
+    Class outerCls = objc_lookUpClass("SSMyUser637NestedContainerScrollView");
+    if (!outerCls) return nil;
+    for (UIView *node = view.superview; node; node = node.superview) {
+        if ([node isKindOfClass:outerCls]) return (UIScrollView *)node;
+    }
+    return nil;
+}
 static void HGApplyMineClip(UIScrollView *scroll) {
     if (!scroll) return;
     NSMapTable<UIView *, HGMineClipRecord *> *records = objc_getAssociatedObject(scroll, &HGMineClipKey);
@@ -84,16 +114,32 @@ static void HGApplyMineClip(UIScrollView *scroll) {
         root.bounds.size.height >= scroll.bounds.size.height &&
         root.bounds.size.height - scroll.bounds.size.height <= 160;
     NSMutableArray<UIView *> *path = [NSMutableArray array];
+    NSHashTable<UIView *> *seen = [NSHashTable weakObjectsHashTable];
+    NSHashTable<UIView *> *inHorizontal = [NSHashTable weakObjectsHashTable];
     UIViewController *mineOwner = nil;
     if (eligible) {
         [path addObject:scroll];
+        [seen addObject:scroll];
         UIResponder *owner = root.nextResponder;
         while (owner && ![owner isKindOfClass:UIViewController.class]) owner = owner.nextResponder;
         mineOwner = (UIViewController *)owner;
         UIView *tabs = HGView(owner, "bottomView");
         UIView *leaf = HGView(tabs, "currentVCScrollView");
         if (leaf && [leaf isDescendantOfView:scroll]) {
-            for (UIView *v = leaf; v && v != scroll && path.count < 24; v = v.superview) [path addObject:v];
+            UIView *topPager = nil;
+            for (UIView *v = leaf; v && v != scroll && path.count < 24; v = v.superview) {
+                if (![seen containsObject:v]) {
+                    [seen addObject:v];
+                    [path addObject:v];
+                }
+                if (HGMineMovingViewport(v)) topPager = v;
+            }
+            // Also include mounted sibling tab pages and nested sub-pagers/lists
+            // under the horizontal pager so swiping horizontally between Mine tabs
+            // never exposes an unextended clipsToBounds bottom strip behind the Dock.
+            if (topPager) {
+                HGMineCollectHorizontalChildren(topPager, path, seen, inHorizontal, YES, 0);
+            }
         }
     }
     if (!records && path.count) {
@@ -106,11 +152,13 @@ static void HGApplyMineClip(UIScrollView *scroll) {
         HGMineClipRecord *record = [records objectForKey:view];
         CGRect rect = [view convertRect:view.bounds toView:root];
         CGFloat height = CGRectGetMaxY(root.bounds) - CGRectGetMinY(rect);
+        BOOL siblingInHorizontal = [inHorizontal containsObject:view];
         if (!CGAffineTransformIsIdentity(view.transform) ||
             (view.layer.mask && view.layer.mask != record.mask) ||
             height < 20 || height > view.bounds.size.height + 160 ||
             CGRectGetWidth(rect) < CGRectGetWidth(root.bounds) * 0.8 ||
-            CGRectGetMinX(rect) < -2 || CGRectGetMaxX(rect) > CGRectGetMaxX(root.bounds) + 2) continue;
+            (!siblingInHorizontal &&
+             (CGRectGetMinX(rect) < -2 || CGRectGetMaxX(rect) > CGRectGetMaxX(root.bounds) + 2))) continue;
         if (!record) {
             // A non-clipping wrapper needs no material or geometry mutation.
             if (!view.clipsToBounds) continue;
@@ -152,5 +200,55 @@ static void HGInstallMineClip(void) {
             original(page, sel, sender);
             HGApplyMineClip((UIScrollView *)HGView(page, "scrollView"));
         }));
+    }
+    // Re-sync Mine horizontal pager & newly initialized tab pages as the user
+    // swipes horizontally or taps tab headers, without affecting non-Mine pagers.
+    Class tabsCls = objc_lookUpClass("SSMyUser637TabsView");
+    if (tabsCls) {
+        SEL layoutSel = @selector(layoutSubviews);
+        Method lm = class_getInstanceMethod(tabsCls, layoutSel);
+        if (lm && !strcmp(method_getTypeEncoding(lm), "v16@0:8")) {
+            void (*origLayout)(id, SEL) = (void *)method_getImplementation(lm);
+            HGReplaceMethod(tabsCls, layoutSel, "v16@0:8", imp_implementationWithBlock(^(UIView *tabsView) {
+                origLayout(tabsView, layoutSel);
+                UIScrollView *outer = HGMineOuterScrollForView(tabsView);
+                if (outer) HGApplyMineClip(outer);
+            }));
+        }
+        SEL setTabSel = sel_registerName("setCurrentTabVC:");
+        Method tm = class_getInstanceMethod(tabsCls, setTabSel);
+        if (tm && !strcmp(method_getTypeEncoding(tm), "v24@0:8@16")) {
+            void (*origSetTab)(id, SEL, id) = (void *)method_getImplementation(tm);
+            HGReplaceMethod(tabsCls, setTabSel, "v24@0:8@16", imp_implementationWithBlock(^(UIView *tabsView, id vc) {
+                origSetTab(tabsView, setTabSel, vc);
+                UIScrollView *outer = HGMineOuterScrollForView(tabsView);
+                if (outer) HGApplyMineClip(outer);
+            }));
+        }
+    }
+    Class listContainerCls = objc_lookUpClass("FQRJXCategoryListContainerView");
+    if (listContainerCls) {
+        SEL scrollSel = @selector(scrollViewDidScroll:);
+        Method sm = class_getInstanceMethod(listContainerCls, scrollSel);
+        if (sm && !strcmp(method_getTypeEncoding(sm), "v24@0:8@16")) {
+            void (*origScroll)(id, SEL, id) = (void *)method_getImplementation(sm);
+            HGReplaceMethod(listContainerCls, scrollSel, "v24@0:8@16", imp_implementationWithBlock(^(UIView *container, id sender) {
+                origScroll(container, scrollSel, sender);
+                UIScrollView *outer = HGMineOuterScrollForView(container);
+                if (outer) HGApplyMineClip(outer);
+            }));
+        }
+        for (NSString *indexSelName in @[@"didClickSelectedItemAtIndex:", @"initListIfNeededAtIndex:"]) {
+            SEL indexSel = NSSelectorFromString(indexSelName);
+            Method im = class_getInstanceMethod(listContainerCls, indexSel);
+            if (im && !strcmp(method_getTypeEncoding(im), "v24@0:8q16")) {
+                void (*origIdx)(id, SEL, NSInteger) = (void *)method_getImplementation(im);
+                HGReplaceMethod(listContainerCls, indexSel, "v24@0:8q16", imp_implementationWithBlock(^(UIView *container, NSInteger index) {
+                    origIdx(container, indexSel, index);
+                    UIScrollView *outer = HGMineOuterScrollForView(container);
+                    if (outer) HGApplyMineClip(outer);
+                }));
+            }
+        }
     }
 }

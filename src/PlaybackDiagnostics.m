@@ -27,6 +27,25 @@ static _Atomic(IMP) HGOriginalPreDecodeEnable;
 static _Atomic(IMP) HGOriginalPreDecodeWillPlay;
 static _Atomic(IMP) HGOriginalPreDecodeRestore;
 
+// Eggplant 7.4.7.32 runs -[FQVPlayer updateDropFrameStrategyWithPlayRate:resolutionType:]
+// from both prepareWithVideoInfo:async: (at 1.0x) and setPlayRate:. Even at 1.0x,
+// FQVShortVideoDropFrameConfig.enableConditionDropFrame writes codec/HW drop-frame
+// engine options (0x9c6e/0x9c6f/0x9c70), and the 1.0x reset branch only clears
+// 0x6012/0xb3d0, leaving conditional codec/HW frame drops active and corrupting
+// inter-frame reference blocks (e.g., subtitle CTUs) across cuts.
+static _Atomic(IMP) HGOriginalDropFrameConfigEnable;
+static _Atomic(IMP) HGOriginalUpdateDropFrameStrategy;
+static _Atomic(IMP) HGOriginalPlayerPrepareToPlay;
+static const NSInteger HGDropFrameEngineOptions[] = {
+    0x9c6e, // enableHWDropFrameWhenVOIsInDropState
+    0x9c6f, // enableHWDropFrameWhenAVOut
+    0x9c70, // conditionCodecDropFrameCount
+    0x6012, // enableNoConditionDropFrame
+    0x6013, // retainFrameCount
+    0x6014, // codecDropFrameCount
+    0xb3d0, // playRateDropFrameSwitch
+};
+
 static BOOL HGClassHasMethodEncoding(Class cls, SEL selector, const char *expected) {
     if (!cls || !selector || !expected) return NO;
     Method method = class_getInstanceMethod(cls, selector);
@@ -161,12 +180,98 @@ static void HGInstallPreDecodeBufferRepair(void) {
             preDecodeCaptured[index] = YES;
             if (class_getMethodImplementation(target, selector) == hooks[index].replacement) installed++;
         }
-        HGRecordCapability(@"repair.playback.predecode", @{@"module": @"playback",
-            @"state": installed == sizeof(hooks) / sizeof(hooks[0]) ? @"installed"
-                : installed ? @"partial" : @"interposed",
-            @"installed": @(installed), @"selected": @(sizeof(hooks) / sizeof(hooks[0])),
-            @"reason": @"declines 1-frame pre-decode cap and restores pooled TTVideoEngine decode buffer when currentPlayer is nil"});
+    HGRecordCapability(@"repair.playback.predecode", @{@"module": @"playback",
+        @"state": installed == sizeof(hooks) / sizeof(hooks[0]) ? @"installed"
+            : installed ? @"partial" : @"interposed",
+        @"installed": @(installed), @"selected": @(sizeof(hooks) / sizeof(hooks[0])),
+        @"reason": @"declines 1-frame pre-decode cap and restores pooled TTVideoEngine decode buffer when currentPlayer is nil"});
     }
+}
+
+static void HGClearPlayerDropFrameOptions(id player) {
+    static _Thread_local BOOL clearing;
+    if (!player || clearing) return;
+    clearing = YES;
+    SEL disableSel = sel_registerName("disableDropFrameStrategy");
+    if (HGClassHasMethodEncoding(object_getClass(player), disableSel, "v16@0:8"))
+        ((void (*)(id, SEL))objc_msgSend)(player, disableSel);
+    id engine = HGReadObjectGetter(player, "videoEngine");
+    SEL setOption = sel_registerName("setOptionForKey:value:");
+    if (engine && HGClassHasMethodEncoding(object_getClass(engine), setOption, "v32@0:8q16@24")) {
+        for (NSUInteger i = 0; i < sizeof(HGDropFrameEngineOptions) / sizeof(HGDropFrameEngineOptions[0]); i++) {
+            ((void (*)(id, SEL, NSInteger, id))objc_msgSend)(engine, setOption,
+                HGDropFrameEngineOptions[i], @0);
+        }
+    }
+    clearing = NO;
+}
+
+static BOOL HGDropFrameConfigEnable(id object, SEL selector) {
+    static _Atomic uint64_t nextLog;
+    IMP original = atomic_load_explicit(&HGOriginalDropFrameConfigEnable, memory_order_acquire);
+    BOOL hostEnabled = original ? ((BOOL (*)(id, SEL))original)(object, selector) : NO;
+    if (hostEnabled && HGEnhancedDiagnostics() && HGDiagnosticSample(&nextLog))
+        HGLog(@"playback.dropframe-guard", @{@"suppressed": @YES});
+    return NO;
+}
+
+static void HGUpdateDropFrameStrategy(id object, SEL selector, float playRate, NSUInteger resolutionType) {
+    IMP original = atomic_load_explicit(&HGOriginalUpdateDropFrameStrategy, memory_order_acquire);
+    if (original) ((void (*)(id, SEL, float, NSUInteger))original)(object, selector, playRate, resolutionType);
+    HGClearPlayerDropFrameOptions(object);
+}
+
+static void HGPlayerPrepareToPlay(id object, SEL selector) {
+    IMP original = atomic_load_explicit(&HGOriginalPlayerPrepareToPlay, memory_order_acquire);
+    if (original) ((void (*)(id, SEL))original)(object, selector);
+    HGClearPlayerDropFrameOptions(object);
+}
+
+static void HGInstallDropFrameRepair(void) {
+    static const struct {
+        const char *className;
+        const char *selector;
+        const char *encoding;
+        IMP replacement;
+        _Atomic(IMP) *original;
+    } hooks[] = {
+        {"FQVShortVideoDropFrameConfig", "enable", "B16@0:8",
+            (IMP)HGDropFrameConfigEnable, &HGOriginalDropFrameConfigEnable},
+        {"FQVPlayer", "updateDropFrameStrategyWithPlayRate:resolutionType:", "v28@0:8f16Q20",
+            (IMP)HGUpdateDropFrameStrategy, &HGOriginalUpdateDropFrameStrategy},
+        {"FQVPlayer", "prepareToPlay", "v16@0:8",
+            (IMP)HGPlayerPrepareToPlay, &HGOriginalPlayerPrepareToPlay},
+    };
+    static BOOL dropFrameCaptured[sizeof(hooks) / sizeof(hooks[0])];
+    NSUInteger available = 0, installed = 0;
+    for (NSUInteger index = 0; index < sizeof(hooks) / sizeof(hooks[0]); index++) {
+        Class target = objc_lookUpClass(hooks[index].className);
+        if (!target) continue;
+        SEL selector = sel_registerName(hooks[index].selector);
+        @synchronized (target) {
+            Method method = class_getInstanceMethod(target, selector);
+            const char *encoding = method ? method_getTypeEncoding(method) : NULL;
+            if (!encoding || strcmp(encoding, hooks[index].encoding) != 0) continue;
+            available++;
+            if (!dropFrameCaptured[index]) {
+                IMP current = method_getImplementation(method);
+                if (current && current != hooks[index].replacement)
+                    atomic_store_explicit(hooks[index].original, current, memory_order_release);
+            }
+            IMP original = HGInstallVerifiedHook(target, selector, hooks[index].encoding,
+                hooks[index].replacement, @"playback");
+            if (!original || original == hooks[index].replacement) continue;
+            atomic_store_explicit(hooks[index].original, original, memory_order_release);
+            dropFrameCaptured[index] = YES;
+            if (class_getMethodImplementation(target, selector) == hooks[index].replacement) installed++;
+        }
+    }
+    HGRecordCapability(@"repair.playback.dropframe", @{@"module": @"playback",
+        @"state": available == 0 ? @"missing-class"
+            : installed == sizeof(hooks) / sizeof(hooks[0]) ? @"installed"
+            : installed ? @"partial" : @"interposed",
+        @"installed": @(installed), @"selected": @(sizeof(hooks) / sizeof(hooks[0])),
+        @"reason": @"disables codec/HW drop-frame strategy and clears residual TTVideoEngine drop-frame options across 1.0x and multi-speed playback"});
 }
 
 static unsigned long long HGPlaybackBegin(void) {
@@ -277,4 +382,5 @@ void HGInstallPlaybackDiagnostics(void) {
         @"installed": @(installed), @"selected": @(sizeof(methods)/sizeof(methods[0])),
         @"reason": @"observational host notifications; original behavior retained; events require enhanced diagnostics"});
     HGInstallPreDecodeBufferRepair();
+    HGInstallDropFrameRepair();
 }
