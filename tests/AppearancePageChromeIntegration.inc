@@ -2019,6 +2019,41 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceSet(@"player.mineGlass",@YES,nil);
     [nativeMine willMoveToParentViewController:nil];[nativeMine.view removeFromSuperview];[nativeMine removeFromParentViewController];
 
+    // Tight 32pt Compose title glyph spacing (7.4.7.32) + shared flexTouchHost recognizer isolation:
+    SSMine737KMPViewController *tightMine=[SSMine737KMPViewController new];
+    [host addChildViewController:tightMine];
+    tightMine.view.frame=CGRectMake(0,0,440,150);[root addSubview:tightMine.view];
+    [tightMine didMoveToParentViewController:host];
+    tightMine.minePageKMPHandle=[HGAMineTitleHandleFixture new];
+    UIView *tightTitle=PageChromeControl(tightMine.view,CGRectMake(0,0,440,106));
+    tightMine.minePageKMPHandle.titleBarView=tightTitle;
+    UIView *tightRenderer=[[rendererClass alloc] initWithFrame:tightTitle.bounds];[tightTitle addSubview:tightRenderer];
+    UIView *tightMoon=[[glyphClass alloc] initWithFrame:CGRectMake(368,72,24,24)];[tightRenderer addSubview:tightMoon];
+    UIView *tightMenu=[[glyphClass alloc] initWithFrame:CGRectMake(400,72,24,24)];[tightRenderer addSubview:tightMenu];
+    HGAppearanceProcessController(tightMine);
+    NSMutableArray<UIView *> *tightBackings=[NSMutableArray array];
+    NSMutableArray<UIView *> *tightMaterials=[NSMutableArray array];
+    for(UIView *b in tightTitle.subviews) {
+        UIView *g=Find(b,material);
+        if(g && !b.userInteractionEnabled) {
+            Layout(g);
+            [tightBackings addObject:b];
+            [tightMaterials addObject:g];
+        }
+    }
+    BOOL tightNonOverlapping=(tightBackings.count==2 && !CGRectIntersectsRect(tightBackings[0].frame,tightBackings[1].frame));
+    BOOL isolatedFlexGRs=YES;
+    if(@available(iOS 26.0,*)) {
+        if(HGTestOpenGlass(tightTitle) && tightMaterials.count==2) {
+            NSSet *gr0=[tightMaterials[0] valueForKey:@"ownedFlexRecognizers"];
+            NSSet *gr1=[tightMaterials[1] valueForKey:@"ownedFlexRecognizers"];
+            isolatedFlexGRs=(gr0.count>=1 && gr1.count>=1 && ![gr0 intersectsSet:gr1]);
+        }
+    }
+    Check(tightNonOverlapping && isolatedFlexGRs,
+        @"tight 32pt Mine title glyphs use non-overlapping glass circles and capture distinct per-control flex recognizers");
+    [tightMine willMoveToParentViewController:nil];[tightMine.view removeFromSuperview];[tightMine removeFromParentViewController];
+
     HGAppearanceApply(@{@"mine.show.theme":@NO,@"mine.hide.shortcut.more":@YES},nil);
     SSMine737KMPViewController *skinHidden=[SSMine737KMPViewController new];
     skinHidden.nativeSkinAvailable=YES;

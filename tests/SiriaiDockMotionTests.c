@@ -465,7 +465,9 @@ static void check_scroll_geometry_eligibility(void) {
     assert(DKFeedScrollGeometryEligible(393.0, 852.0, 0.0, 393.0, 640.0, 393.0, 640.0, 393.0, 1600.0, 0.0, 84.0, 0, 0.0, 393.0) == 1);
     assert(DKFeedScrollGeometryEligible(393.0, 852.0, 0.0, 393.0, 640.0, 393.0, 640.0, 1572.0, 640.0, 0.0, 0.0, 0, 0.0, 393.0) == 0);
     assert(DKFeedScrollGeometryEligible(393.0, 852.0, 12.0, 369.0, 180.0, 369.0, 180.0, 1100.0, 180.0, 0.0, 0.0, 0, 0.0, 393.0) == 0);
-    assert(DKFeedScrollGeometryEligible(852.0, 393.0, 0.0, 852.0, 393.0, 852.0, 393.0, 852.0, 1200.0, 0.0, 0.0, 1, 0.0, 852.0) == 0);
+    assert(DKFeedScrollGeometryEligible(852.0, 393.0, 0.0, 852.0, 393.0, 852.0, 393.0, 852.0, 1200.0, 0.0, 0.0, 1, 0.0, 852.0) == 1);
+    assert(DKFeedScrollGeometryEligible(1180.0, 820.0, 0.0, 1180.0, 766.0, 1180.0, 766.0, 1180.0, 2298.0, 0.0, 0.0, 1, 0.0, 1180.0) == 1);
+    assert(DKFeedScrollGeometryEligible(1180.0, 820.0, 0.0, 1180.0, 820.0, 1180.0, 820.0, 3540.0, 820.0, 0.0, 0.0, 0, 0.0, 1180.0) == 0);
     assert(DKFeedScrollGeometryEligible(393.0, 852.0, 0.0, 393.0, 640.0, 393.0, 640.0, 393.0, 1600.0, 0.0, 0.0, 1, 240.0, 393.0) == 0);
 }
 

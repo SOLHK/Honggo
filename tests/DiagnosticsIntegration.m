@@ -162,6 +162,12 @@ static void CheckEvents(NSURL *root) {
     NSDictionary *hookBurst = Export(HGDiagnosticScopeAll, nil, NULL);
     Check([hookBurst[@"droppedRecords"] unsignedIntegerValue] == 0,
         @"cold-start hook installation burst completes without dropping critical hook records");
+    CFAbsoluteTime fastExportStart = CFAbsoluteTimeGetCurrent();
+    NSDictionary *fastExport = Export(HGDiagnosticScopeRecentHour, nil, NULL);
+    CFAbsoluteTime fastExportElapsed = CFAbsoluteTimeGetCurrent() - fastExportStart;
+    Check([fastExport[@"events"] count] >= 450 && fastExportElapsed < 5.0 &&
+        [[Sessions().lastObject objectForKey:@"sanitizedJournal"] boolValue],
+        @"pre-sanitized session journal streams recent-hour exports quickly without losing records");
     dispatch_apply(6000, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(size_t i) {
         HGLog(@"stress", @{@"index": @(i)});
     });

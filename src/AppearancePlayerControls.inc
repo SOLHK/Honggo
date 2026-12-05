@@ -1,27 +1,6 @@
 #include "AppearancePlayerGestures.inc"
-// Host 7.4.3.33: each named object getter has @16@0:8. Keep the original
+// Host 7.4.3.33 / 7.4.7.32: each named object getter has @16@0:8. Keep the original
 // controls, gestures and labels; decorate only their existing bounds.
-static void HGAApplyPadTrayCaption(UILabel *label,BOOL compact) {
-    if(![label isKindOfClass:UILabel.class])return;
-    NSArray<UIFont *> *record=objc_getAssociatedObject(label,&HGAPadTrayFontKey);
-    if(!compact) {
-        if(record) {
-            if([label.font isEqual:record.lastObject])label.font=record.firstObject;
-            objc_setAssociatedObject(label,&HGAPadTrayFontKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            if(HGAppearanceEnabled() && HGAppearanceFlag(@"fonts.enabled"))HGAApplyTypography(label);
-        }
-        return;
-    }
-    if(!record)HGARestoreText(label);
-    BOOL owned=record && [label.font isEqual:record.lastObject];
-    UIFont *native=owned ? record.firstObject : label.font;
-    if(!native)return;
-    UIFont *base=owned ? record[1] : (native.pointSize>14 ? [native fontWithSize:14] : native);
-    UIFont *caption=HGAppearanceFlag(@"fonts.enabled") ? HGAConfiguredFont(base) : base;
-    if(!owned || ![record.lastObject isEqual:caption])
-        objc_setAssociatedObject(label,&HGAPadTrayFontKey,@[native,base,caption],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if(![label.font isEqual:caption])label.font=caption;
-}
 
 static NSDictionary<NSString *,NSArray<NSString *> *> *HGAPlayerControlGetters(void) {
     static NSDictionary *getters;static dispatch_once_t once;
@@ -29,7 +8,7 @@ static NSDictionary<NSString *,NSArray<NSString *> *> *HGAPlayerControlGetters(v
         @"FQVShortVideoVPlayerControlView":@[@"fullscreenBtn"],
         @"FQVShortVideoBaseLeftContainerView":@[],
         @"SSShortVideoPostVideoLeftContainerView":@[],
-        @"SSShortVideoBottomInsertView":@[@"playRateButton",@"cleanScreenView"],
+        @"SSShortVideoBottomInsertView":@[],
         @"SSShortVideoSingleBottomInsertView":@[@"episodeInfoView"],
         @"SSShortVideoAlbumSeriesBottomInsertView":@[@"containerView"],
         @"SSShortVideoPugcVideoBottomInsertView":@[@"commentContainerView"],
@@ -292,19 +271,150 @@ static UIView *HGALazyControlSubview(UIView *owner,const char *ivarName,const ch
     return getterName ? HGAViewGetter(owner,getterName,owner) : nil;
 }
 
-static void HGAApplyPadTrayCaptions(UIView *root,BOOL fullscreen) {
-    if(root.traitCollection.userInterfaceIdiom!=UIUserInterfaceIdiomPad)return;
-    CGSize size=root.window.bounds.size;
-    BOOL compact=HGAppearanceEnabled() && size.width>size.height && size.height>0 &&
-        !UIContentSizeCategoryIsAccessibilityCategory(root.traitCollection.preferredContentSizeCategory);
-    UIButton *rate=(id)HGALazyControlSubview(root,fullscreen ? "_playRateBtn" : "_playRateButton",NULL);
-    UIButton *quality=(id)HGALazyControlSubview(root,fullscreen ? "_resolutionBtn" : "_resolutionButton",NULL);
-    if([rate isKindOfClass:UIButton.class])HGAApplyPadTrayCaption(rate.titleLabel,compact);
-    if([quality isKindOfClass:UIButton.class])HGAApplyPadTrayCaption(quality.titleLabel,compact);
-    if(fullscreen) {
-        UIButton *series=(id)HGALazyControlSubview(root,"_seriesBtn",NULL);
-        if([series isKindOfClass:UIButton.class])HGAApplyPadTrayCaption(series.titleLabel,compact);
-    }else HGAApplyPadTrayCaption((id)HGALazyControlSubview(root,"_cleanSwitchLabel",NULL),compact);
+@interface HGATrayControlClipState : NSObject
+@property(nonatomic) BOOL originalClipsToBounds;
+@end
+@implementation HGATrayControlClipState @end
+static char HGATrayControlClipKey,HGABottomInsertTrayControlsKey;
+
+static void HGARestoreBottomInsertTrayControl(UIView *control) {
+    if(!control)return;
+    HGATrayControlClipState *clip=objc_getAssociatedObject(control,&HGATrayControlClipKey);
+    if(clip) {
+        if(!control.clipsToBounds)control.clipsToBounds=clip.originalClipsToBounds;
+        objc_setAssociatedObject(control,&HGATrayControlClipKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    HGARestoreGeometry(control);
+    HGARestorePlayerControlGlass(control);
+}
+
+static CGRect HGABottomInsertControlContentUnion(UIView *control) {
+    CGRect content=CGRectNull;
+    for(UIView *node in HGADescendants(control,16)) {
+        if(node==control || HGAOwnView(node) || node.hidden || node.alpha<=0.01)continue;
+        if([node isKindOfClass:UIImageView.class]) {
+            UIImageView *img=(UIImageView *)node;
+            if(!img.image || CGRectIsEmpty(img.bounds))continue;
+            CGRect r=[img convertRect:img.bounds toView:control];
+            content=CGRectIsNull(content) ? r : CGRectUnion(content,r);
+        } else if([node isKindOfClass:UILabel.class]) {
+            UILabel *lbl=(UILabel *)node;
+            NSString *plain=lbl.attributedText.string ?: lbl.text;
+            if(!plain.length)continue;
+            CGRect r=[lbl convertRect:lbl.bounds toView:control];
+            CGFloat naturalW=0;
+            if(lbl.attributedText.length)naturalW=ceil(lbl.attributedText.size.width);
+            else if(lbl.font)naturalW=ceil([plain sizeWithAttributes:@{NSFontAttributeName:lbl.font}].width);
+            if(naturalW>CGRectGetWidth(r))r.size.width=naturalW;
+            if(CGRectGetHeight(r)<1 && lbl.font)r.size.height=ceil(lbl.font.lineHeight);
+            if(!CGRectIsEmpty(r))content=CGRectIsNull(content) ? r : CGRectUnion(content,r);
+        }
+    }
+    if(CGRectIsNull(content) || CGRectIsEmpty(content))content=control.bounds;
+    return content;
+}
+
+static void HGAApplyPlayerControls(UIView *root);
+
+static BOOL HGACleanSwitchOwnedByTrayPill(UIView *cleanSwitch) {
+    Class insertCls=objc_lookUpClass("SSShortVideoBottomInsertView");
+    if(!cleanSwitch || !insertCls)return NO;
+    for(UIView *anc=cleanSwitch.superview;anc && anc!=cleanSwitch.window;anc=anc.superview) {
+        if(![anc isKindOfClass:insertCls])continue;
+        UIView *cleanScreen=HGALazyControlSubview(anc,"_cleanScreenView","cleanScreenView");
+        if(cleanScreen && cleanScreen!=cleanSwitch && HGAVisible(cleanScreen) &&
+           [cleanSwitch isDescendantOfView:cleanScreen])return YES;
+    }
+    return NO;
+}
+
+static void HGAApplyBottomInsertTrayControls(UIView *root,BOOL enabled) {
+    NSHashTable<UIView *> *previous=objc_getAssociatedObject(root,&HGABottomInsertTrayControlsKey);
+    UIView *cleanScreen=HGALazyControlSubview(root,"_cleanScreenView","cleanScreenView");
+    UIView *nestedSwitch=HGALazyControlSubview(root,"_cleanSwitchView","cleanSwitchView");
+    if(nestedSwitch && nestedSwitch!=root) {
+        if(cleanScreen && cleanScreen!=nestedSwitch && HGAVisible(cleanScreen) &&
+           [nestedSwitch isDescendantOfView:cleanScreen]) {
+            HGARemoveGlass(nestedSwitch);
+        } else {
+            HGAApplyPlayerControls(nestedSwitch);
+        }
+    }
+    if(!enabled || CGRectIsEmpty(root.bounds)) {
+        for(UIView *old in previous.allObjects)HGARestoreBottomInsertTrayControl(old);
+        if(previous)objc_setAssociatedObject(root,&HGABottomInsertTrayControlsKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    const char *ivars[]={"_recoverPlayerCanvasView","_resolutionButton","_playRateButton","_cleanScreenView"};
+    const char *getters[]={"recoverPlayerCanvasView","resolutionButton","playRateButton","cleanScreenView"};
+    NSMutableArray<UIView *> *controls=[NSMutableArray arrayWithCapacity:4];
+    for(NSUInteger i=0;i<4;i++) {
+        UIView *v=HGALazyControlSubview(root,ivars[i],getters[i]);
+        if(v && v!=root && HGAVisible(v) && !CGRectIsEmpty(v.bounds) && ![controls containsObject:v])
+            [controls addObject:v];
+    }
+    for(UIView *old in previous.allObjects)
+        if(![controls containsObject:old])HGARestoreBottomInsertTrayControl(old);
+    if(!controls.count) {
+        if(previous)objc_setAssociatedObject(root,&HGABottomInsertTrayControlsKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    if(!previous) {
+        previous=[NSHashTable weakObjectsHashTable];
+        objc_setAssociatedObject(root,&HGABottomInsertTrayControlsKey,previous,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [previous removeAllObjects];
+    for(UIView *v in controls)[previous addObject:v];
+
+    // Sort right-to-left by unshifted host center X so added capsule padding
+    // shifts leftwards cleanly without overlapping neighbours or episodeInfoView.
+    [controls sortUsingComparator:^NSComparisonResult(UIView *a,UIView *b) {
+        HGAViewState *sa=HGAState(a,NO),*sb=HGAState(b,NO);
+        CGFloat ax=[a.superview convertPoint:a.center toView:root].x - (sa.geometry ? (sa.appliedTransform.tx-sa.sourceTransform.tx) : 0);
+        CGFloat bx=[b.superview convertPoint:b.center toView:root].x - (sb.geometry ? (sb.appliedTransform.tx-sb.sourceTransform.tx) : 0);
+        return ax>bx ? NSOrderedAscending : (ax<bx ? NSOrderedDescending : NSOrderedSame);
+    }];
+
+    CGFloat minLeft=10.0;
+    UIView *epInfo=HGALazyControlSubview(root,"_episodeInfoView","episodeInfoView");
+    if(epInfo && epInfo!=root && HGAVisible(epInfo)) {
+        CGRect epInRoot=[epInfo convertRect:epInfo.bounds toView:root];
+        if(CGRectGetMaxX(epInRoot)<CGRectGetWidth(root.bounds)*0.75)
+            minLeft=MAX(minLeft,CGRectGetMaxX(epInRoot)+10.0);
+    }
+    CGFloat cursorRight=CGRectGetWidth(root.bounds)-10.0;
+    const CGFloat gap=8.0;
+    NSString *material=HGAppearanceString(@"player.material");
+    for(UIView *control in controls) {
+        HGATrayControlClipState *clip=objc_getAssociatedObject(control,&HGATrayControlClipKey);
+        if(!clip) {
+            clip=[HGATrayControlClipState new];
+            clip.originalClipsToBounds=control.clipsToBounds;
+            objc_setAssociatedObject(control,&HGATrayControlClipKey,clip,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if(control.clipsToBounds)control.clipsToBounds=NO;
+
+        HGAViewState *st=HGAState(control,NO);
+        CGFloat appliedDx=st.geometry ? (st.appliedTransform.tx-st.sourceTransform.tx) : 0.0;
+        CGRect curInRoot=[control convertRect:control.bounds toView:root];
+        CGRect hostInRoot=CGRectOffset(curInRoot,-appliedDx,0);
+        CGRect content=HGABottomInsertControlContentUnion(control);
+        CGFloat padX=10.0;
+        CGFloat pillW=MAX(ceil(CGRectGetWidth(content))+padX*2.0,36.0);
+        CGFloat pillH=MIN(38.0,MAX(34.0,MAX(CGRectGetHeight(control.bounds)+6.0,ceil(CGRectGetHeight(content))+10.0)));
+        CGFloat localMidX=CGRectGetMidX(content),localMidY=CGRectGetMidY(content);
+        CGRect pillLocal=CGRectMake(localMidX-pillW*0.5,localMidY-pillH*0.5,pillW,pillH);
+
+        CGFloat hostPillMinX=CGRectGetMinX(hostInRoot)+CGRectGetMinX(pillLocal);
+        CGFloat hostPillMaxX=hostPillMinX+pillW;
+        CGFloat dx=0.0;
+        if(hostPillMaxX>cursorRight)dx=cursorRight-hostPillMaxX;
+        if(hostPillMinX+dx<minLeft)dx=minLeft-hostPillMinX;
+        HGASetGeometry(control,dx,0,1.0);
+        cursorRight=(hostPillMinX+dx)-gap;
+
+        HGAInstallButtonGlass(control,material,pillLocal,pillH*0.5);
+    }
 }
 
 // 7.4.5.33 exposes the portrait player's playBtn as a lazy UIButton getter that
@@ -353,7 +463,10 @@ static BOOL HGAPlaybackCanvasIsScrollingOrDisplaced(UIView *cell) {
         if(scroll.tracking || scroll.dragging || scroll.decelerating)return YES;
         if(feedClass && [scroll isKindOfClass:feedClass] && !CGRectIsEmpty(scroll.bounds)) {
             CGRect inFeed=[cell convertRect:cell.bounds toView:scroll];
-            if(fabs(CGRectGetMinY(inFeed)-CGRectGetMinY(scroll.bounds))>1.5)return YES;
+            CGFloat minY=CGRectGetMinY(inFeed);
+            CGFloat restY=CGRectGetMinY(scroll.bounds);
+            CGFloat insetRestY=restY+scroll.adjustedContentInset.top;
+            if(fabs(minY-restY)>1.5 && fabs(minY-insetRestY)>1.5)return YES;
         }
     }
     return NO;
@@ -616,7 +729,7 @@ static void HGAApplyPlayerControls(UIView *root) {
     }
     if([root isKindOfClass:NSClassFromString(@"FQVShortVideoControlCleanSwitchView")]) {
         HGARegisterView(root);
-        if(!enabled || CGRectIsEmpty(root.bounds)){HGARemoveGlass(root);return;}
+        if(!enabled || CGRectIsEmpty(root.bounds) || HGACleanSwitchOwnedByTrayPill(root)){HGARemoveGlass(root);return;}
         CGRect frame=HGAPlayerDetailEntryFrame(root,YES);
         HGAInstallButtonGlass(root,HGALiquidButtonMaterial(),frame,frame.size.width/2);
         return;
@@ -634,9 +747,7 @@ static void HGAApplyPlayerControls(UIView *root) {
     }
     if([root isKindOfClass:NSClassFromString(@"SSShortVideoBottomInsertView")]) {
         HGARegisterView(root);
-        HGAApplyPadTrayCaptions(root,NO);
-        UIView *cleanSwitch=HGAViewGetter(root,"cleanSwitchView",root);
-        if(cleanSwitch && cleanSwitch!=root)HGAApplyPlayerControls(cleanSwitch);
+        HGAApplyBottomInsertTrayControls(root,enabled);
     }
     if(!enabled) {
         HGAPlayerChromeTargets(root,nil,nil);HGAApplyEpisodeCollectInk(root,NO);

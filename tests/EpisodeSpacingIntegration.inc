@@ -575,6 +575,41 @@ static void RunEpisodeSpacingChecks(UIView *root) {
             @"detaching a nested native HUD clears the owned episode lift");
         RunInnerEpisodeSpacingChecks(root);
         RunOutterEpisodeSpacingChecks(root);
+
+        // iPad landscape Home feed progress rail width alignment with centered episode capsule / Dock:
+        UIWindow *padWin=[[UIWindow alloc] initWithFrame:CGRectMake(0,0,1180,820)];
+        padWin.rootViewController=[UIViewController new];
+        padWin.hidden=NO;
+        padWin.bounds=CGRectMake(0,0,1180,820);
+        FQVShortVideoPlayerCellView *padCell=[[FQVShortVideoPlayerCellView alloc] initWithFrame:CGRectMake(0,0,1180,766)];
+        FQVShortVideoVPlayerOutterMultiSeriesControlView *padControl=[[FQVShortVideoVPlayerOutterMultiSeriesControlView alloc]
+            initWithFrame:padCell.bounds];
+        FQVShortVideoBaseInsertView *padWrap=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(0,710,1180,36)];
+        SSShortVideoBottomDistributionView *padEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(340,0,500,36)];
+        [padWrap addSubview:padEntry];
+        FQVShortVideoProgressView *padProg=[[FQVShortVideoProgressView alloc] initWithFrame:CGRectMake(0,750,1180,16)];
+        UIView *padRail=[[UIView alloc] initWithFrame:CGRectMake(16,6,1148,4)];
+        [padProg setValue:padRail forKey:@"progressBarBackgroundView"];
+        [padProg addSubview:padRail];
+        [padControl setValue:padWrap forKey:@"insertAboveProgressView"];
+        [padControl setValue:padProg forKey:@"progressContainer"];
+        [padControl addSubview:padWrap];
+        [padControl addSubview:padProg];
+        [padCell addSubview:padControl];
+        [padWin.rootViewController.view addSubview:padCell];
+        HGAppearanceApply(@{@"enabled":@YES,@"player.episodeGlass":@YES,@"player.episodeDockWidth":@NO},nil);
+        HGAppearanceProcessView(padEntry);
+        HGAppearanceProcessView(padControl);
+        HGAppearanceProcessView(padProg);
+        CGAffineTransform railFit=CATransform3DGetAffineTransform(padProg.layer.sublayerTransform);
+        CGFloat anchorX=CGRectGetMinX(padProg.bounds)+padProg.layer.anchorPoint.x*CGRectGetWidth(padProg.bounds);
+        CGFloat drawnW=CGRectGetWidth(padRail.frame)*railFit.a;
+        CGFloat drawnMidX=anchorX+(CGRectGetMidX(padRail.frame)-anchorX)*railFit.a+railFit.tx;
+        CGRect capInProg=[padEntry convertRect:padEntry.bounds toView:padProg];
+        Check(!CATransform3DIsIdentity(padProg.layer.sublayerTransform) &&
+            fabs(drawnW-CGRectGetWidth(capInProg))<1.5 && fabs(drawnMidX-CGRectGetMidX(capInProg))<1.5,
+            @"iPad landscape Home feed progress bar scales and centers its rail to match the centered episode capsule instead of spanning full width");
+        padWin.hidden=YES;
     } @finally {
         [screen removeFromSuperview];
         HGAppearanceApply(@{@"enabled":@YES,@"player.separateProgress":@"show",@"layout.episodes.y":@0,

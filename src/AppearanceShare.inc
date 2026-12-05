@@ -910,7 +910,7 @@ static void HGAUpdateCommentBottomBar(UIView *toolbar) {
                [cand isKindOfClass:UITextView.class] ||
                [cand isKindOfClass:UILabel.class] ||
                [cand isKindOfClass:UIImageView.class] ||
-               cand.subviews.count==0)continue;
+               (cand.subviews.count==0 && ![cand isKindOfClass:UIControl.class]))continue;
             CGRect r=[cand convertRect:cand.bounds toView:toolbar];
             if(CGRectGetHeight(r)>=26 && CGRectGetHeight(r)<=50 &&
                CGRectGetWidth(r)>=barW*0.42 && CGRectGetWidth(r)<=barW-6) {

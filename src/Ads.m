@@ -31,6 +31,7 @@ static HGForwardingAdHook HGPatchPresentationHook;
 static HGForwardingAdHook HGDirectGameInitHook;
 static HGForwardingAdHook HGNaturalAdInsertHook;
 static HGForwardingAdHook HGSidebarLayoutHook;
+static HGForwardingAdHook HGNewManagerDisableHook;
 static Class HGNaturalAdDataClass;
 static Class HGDirectGameFeedHost, HGDirectGameSeriesHost;
 static char HGDirectGameRemovalPending;
@@ -141,6 +142,21 @@ static id HGNoDirectGameModel(id self, SEL cmd, id data, NSInteger source, id ho
 }
 static void HGSkipSurvey(id self, SEL cmd, NSInteger style, id videoID) { HGAdDecision(self, cmd, NO); }
 static void HGSkipPendant(id self, SEL cmd, UIView *parent) { HGAdDecision(self, cmd, NO); }
+
+typedef BOOL (*HGNewManagerDisableIMP)(id, SEL, NSInteger, NSString * __autoreleasing *);
+static BOOL HGIsDisableNewAdRequest(id self, SEL cmd, NSInteger adType, NSString * __autoreleasing *reason) {
+    BOOL block = (adType == 0 && HGIsEnabled(HGFeed)) ||
+        (adType == 1 && HGIsEnabled(HGPause)) ||
+        (adType == 2 && HGIsEnabled(HGPatch));
+    if (block) {
+        if (reason) *reason = @"forbidPlayletAd";
+        HGAdDecision(self, cmd, YES);
+        return YES;
+    }
+    HGNewManagerDisableIMP original = (HGNewManagerDisableIMP)atomic_load_explicit(
+        &HGNewManagerDisableHook.original, memory_order_acquire);
+    return original ? original(self, cmd, adType, reason) : NO;
+}
 
 static void HGSetSidebarLayout(id self, SEL cmd, NSArray *layout) {
     // The 621 drawer uses the same component list for counting, sizing and building cells.
@@ -268,6 +284,14 @@ static const HGGate HGGates[] = {
     // Both screenshot flows handle the search action's native declined path.
     // Screenshot sharing and manual image search use independent decisions.
     {HGScreenshotShopping, "SSBizVideoScanShoppingService", "enableVideoSearch", "B16@0:8", (IMP)HGNo},
+    // 7.4.7+ request-strategy and manager gates stop feed, pause, and patch ad
+    // network bursts before requests are dispatched.
+    {HGFeed, "BDADShortVideoCommonAdManager", "shouldRequestShortVideoAd", "B16@0:8", (IMP)HGNo},
+    {HGPause, "BDADShortVideoCommonAdManager", "shouldRequestPauseAd", "B16@0:8", (IMP)HGNo},
+    {HGPatch, "BDADShortVideoCommonAdManager", "shouldRequestPatchAd", "B16@0:8", (IMP)HGNo},
+    {HGFeed, "BDADShortVideoAdStrategyImp", "shouldRequestShortVideoAd:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
+    {HGPause, "BDADShortVideoAdStrategyImp", "shouldRequestPauseAd:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
+    {HGPatch, "BDADShortVideoAdStrategyImp", "shouldRequestPatchAd:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
 };
 
 typedef struct {
@@ -500,6 +524,7 @@ static HGForwardingAdHook HGKeywordFeedHook;
 static NSHashTable<UIViewController<HGKeywordFeedPage> *> *HGKeywordFeedPages;
 static NSUInteger HGKeywordRevision;
 static char HGKeywordPageRevisionKey, HGKeywordPageVisibleKey, HGKeywordSourceRevisionKey, HGKeywordRefillPositionKey;
+static char HGKeywordRefillStreakKey, HGKeywordRefillStreakStartKey, HGKeywordRefillSetRevisionKey;
 static HGForwardingAdHook HGKeywordAppearHook, HGKeywordDisappearHook, HGKeywordFinishHook;
 
 static void HGRefreshKeywordFeedIfNeeded(UIViewController<HGKeywordFeedPage> *page) {
@@ -540,17 +565,42 @@ static void HGBuildKeywordFeedPage(id<HGKeywordFeedSource> source, SEL cmd, NSAr
     objc_setAssociatedObject(source,&HGKeywordSourceRevisionKey,@(HGKeywordRevision),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSArray *kept=HGFilterFeedPageForSource(source,cells,HGVideoBlockedKeywords());
     if (kept==cells || kept.count || ![source hasMore]) {
+        if (kept.count) {
+            @synchronized(source) {
+                objc_setAssociatedObject(source,&HGKeywordRefillStreakKey,@0,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        }
         original(source,cmd,kept,beforeBuild,completion);
         return;
     }
     NSInteger offset=[source nextOffset], cellId=[source nextLoadMoreCellId];
     NSArray *position=@[@(offset),@(cellId)];
-    BOOL duplicate;
+    BOOL skipRefill=NO;
     @synchronized(source) {
-        duplicate=[position isEqual:objc_getAssociatedObject(source,&HGKeywordRefillPositionKey)];
-        if(!duplicate)objc_setAssociatedObject(source,&HGKeywordRefillPositionKey,position,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSNumber *setRev=objc_getAssociatedObject(source,&HGKeywordRefillSetRevisionKey);
+        NSMutableSet *seen=objc_getAssociatedObject(source,&HGKeywordRefillPositionKey);
+        if (![seen isKindOfClass:NSMutableSet.class] || !setRev || setRev.unsignedIntegerValue!=HGKeywordRevision) {
+            seen=[NSMutableSet set];
+            objc_setAssociatedObject(source,&HGKeywordRefillPositionKey,seen,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(source,&HGKeywordRefillSetRevisionKey,@(HGKeywordRevision),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(source,&HGKeywordRefillStreakKey,@0,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
+        NSNumber *streakStart=objc_getAssociatedObject(source,&HGKeywordRefillStreakStartKey);
+        NSUInteger streak=[objc_getAssociatedObject(source,&HGKeywordRefillStreakKey) unsignedIntegerValue];
+        if (!streakStart || now-streakStart.doubleValue>5.0) {
+            streak=0;
+            objc_setAssociatedObject(source,&HGKeywordRefillStreakStartKey,@(now),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if ([seen containsObject:position] || streak>=4) {
+            skipRefill=YES;
+        } else {
+            if (seen.count>=32) [seen removeAllObjects];
+            [seen addObject:position];
+            objc_setAssociatedObject(source,&HGKeywordRefillStreakKey,@(streak+1),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
     }
-    if(duplicate) {
+    if(skipRefill) {
         original(source,cmd,kept,beforeBuild,completion);
         return;
     }
@@ -584,7 +634,13 @@ static void HGBuildKeywordFeedPage(id<HGKeywordFeedSource> source, SEL cmd, NSAr
         [source updatePagingWithCellChangeResult:result];
         // One refill per native build. A second fully filtered page returns
         // through the host completion; subsequent paging belongs to the host.
-        original(source,cmd,HGFilterFeedPageForSource(source,next,HGVideoBlockedKeywords()),beforeBuild,completion);
+        NSArray *filteredNext=HGFilterFeedPageForSource(source,next,HGVideoBlockedKeywords());
+        if (filteredNext.count) {
+            @synchronized(source) {
+                objc_setAssociatedObject(source,&HGKeywordRefillStreakKey,@0,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        }
+        original(source,cmd,filteredNext,beforeBuild,completion);
     }];
 }
 
@@ -620,8 +676,10 @@ static void HGInstallKeywordFeedFilter(void) {
     });
 }
 
-// A previously prepared homepage ad can re-enter the list without another
-// homepage request. Both insertion APIs return 2 when canInsertModel is NO.
+// Cached, SSR, and newly rebuilt homepage or inner-series ad models (including
+// portrait sceneType 0 and landscape sceneType 1 forced-watch ads) enter the
+// list through these two insertion components. Returning 2 matches the host's
+// native canInsertModel == NO skip path without touching drama episodes.
 static void HGInstallHomepageAdModelFilter(void) {
     Class adModel=objc_lookUpClass("SSBizVideoAdInsertMaterielData");
     SEL homepage=sel_registerName("isInShortVideoHomePage");
@@ -640,17 +698,11 @@ static void HGInstallHomepageAdModelFilter(void) {
         if (!HGAdMethodMatches(owner,sel,encodings[i])) continue;
         __block IMP original=class_getMethodImplementation(owner,sel);
         BOOL (^blocked)(id)=^BOOL(id model) {
+            if (!HGIsEnabled(HGFeed)) return NO;
             if (HGIsSkippableNaturalAd(model)) return YES;
-            if (adModel && object_getClass(model)==adModel)
-                return ((BOOL(*)(id,SEL))objc_msgSend)(model,homepage);
+            if (adModel && object_getClass(model)==adModel) return YES;
             if (!sdkModel || object_getClass(model)!=sdkModel) return NO;
-            // The SDK chooses its homepage card from the content context, including cached ads.
-            id data=HGReadObjectGetter(model,"materielData");
-            id context=HGReadObjectGetter(HGReadObjectGetter(data,"contentModel"),"context");
-            SEL scene=sel_registerName("sceneType");
-            if (!HGAdMethodMatches(object_getClass(context),scene,"q16@0:8")) return NO;
-            NSInteger type=((NSInteger(*)(id,SEL))objc_msgSend)(context,scene);
-            return type==2 || type==3;
+            return HGReadObjectGetter(model,"materielData") != nil;
         };
         IMP hook=i ? imp_implementationWithBlock(^NSInteger(id target,id model,NSInteger index,BOOL after) {
             if (blocked(model)) return (NSInteger)2;
@@ -665,6 +717,14 @@ static void HGInstallHomepageAdModelFilter(void) {
     }
 }
 
+static void HGInstallNewAdManagerRequestFilter(void) {
+    Class manager = objc_lookUpClass("BDADShortVideoNewManager");
+    SEL sel = sel_registerName("isDisableRequestAd:reason:");
+    if (!HGAdMethodMatches(manager, sel, "B32@0:8q16^@24")) return;
+    HGInstallForwardingAdHook(manager, sel, "B32@0:8q16^@24",
+        (IMP)HGIsDisableNewAdRequest, &HGNewManagerDisableHook);
+}
+
 void HGInstallAds(void) {
     HGInstallKeywordFeedFilter();
     HGInstallSidebarLists();
@@ -673,6 +733,7 @@ void HGInstallAds(void) {
         enabled[feature] = HGIsEnabled(feature);
     }
     if (enabled[HGFeed]) HGInstallHomepageAdModelFilter();
+    if (enabled[HGFeed] || enabled[HGPause] || enabled[HGPatch]) HGInstallNewAdManagerRequestFilter();
 
     NSUInteger installed = 0;
     NSUInteger selected = 0;

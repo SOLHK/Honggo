@@ -406,8 +406,16 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 (playerCanvas && selector==sel_registerName("refreshUIWithPlayViewFrame:"))) &&
                !strcmp(encoding,"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")) {
         replacement=imp_implementationWithBlock(^(UIView *hud,CGRect frame) {
-            if(playerCanvas)frame=HGAPadFeedPlayerRect(hud,frame);
-            ((void(*)(id,SEL,CGRect))original)(hud,selector,frame);
+            CGRect adjusted=playerCanvas ? HGAPadFeedPlayerRect(hud,frame) : frame;
+            if(!CGRectEqualToRect(adjusted,frame)) {
+                [UIView performWithoutAnimation:^{
+                    [CATransaction begin];[CATransaction setDisableActions:YES];
+                    ((void(*)(id,SEL,CGRect))original)(hud,selector,adjusted);
+                    [CATransaction commit];
+                }];
+            } else {
+                ((void(*)(id,SEL,CGRect))original)(hud,selector,adjusted);
+            }
             if(hud.window && !HGAApplying)HGRefreshVideoBackdropForPlayer(hud);
         });
     } else if ([className isEqual:@"SSShortVideoRightInteractionCollectView"] && selector==sel_registerName("starBtnClicked") && !strcmp(encoding,"v16@0:8")) {
@@ -595,6 +603,14 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 if(guarded && modelChange) {
                     HGARecordCellPlaybackStart(object);
                     HGAPlayerModelWillChange(object,argument);
+                }
+                if(guarded && playerCanvas && selector==@selector(willMoveToWindow:) &&
+                   [argument isKindOfClass:UIWindow.class]) {
+                    UIWindow *destWin=(UIWindow *)argument;
+                    if(MIN(CGRectGetWidth(destWin.bounds),CGRectGetHeight(destWin.bounds))>=600.0 &&
+                       CGRectGetWidth(destWin.bounds)>CGRectGetHeight(destWin.bounds)) {
+                        HGAPadReconcileShortVideoCellSubtree(object);
+                    }
                 }
                 ((void(*)(id,SEL,id))original)(object,selector,argument);
                 completed=YES;
@@ -812,6 +828,16 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             if(alpha>0.01 && NSThread.isMainThread && grad.window && !HGAApplying)
                 HGRefreshVideoBackdropForPlayer(grad);
         });
+    } else if (!controller && !strcmp(encoding,"v24@0:8d16")) {
+        replacement=imp_implementationWithBlock(^(UIView *view,double value) {
+            ((void(*)(id,SEL,double))original)(view,selector,value);
+            if(NSThread.isMainThread && view.window && !HGAApplying)HGAppearanceProcessView(view);
+        });
+    } else if (!controller && !strcmp(encoding,"v24@0:8Q16")) {
+        replacement=imp_implementationWithBlock(^(UIView *view,NSUInteger value) {
+            ((void(*)(id,SEL,NSUInteger))original)(view,selector,value);
+            if(NSThread.isMainThread && view.window && !HGAApplying)HGAppearanceProcessView(view);
+        });
     }
     if (!replacement) return;
     original=HGInstallVerifiedHook(cls,selector,encoding,replacement,@"appearance");
@@ -970,21 +996,37 @@ static void HGAPadInstallWindowSceneReconciler(void) {
         void (^notifySyncedScene)(UIWindow *, CGRect) = ^(UIWindow *win, CGRect sceneBounds) {
             NSValue *prevVal = objc_getAssociatedObject(win, &lastSceneSizeKey);
             CGSize prevSize = prevVal ? prevVal.CGSizeValue : CGSizeZero;
-            objc_setAssociatedObject(win, &lastSceneSizeKey, [NSValue valueWithCGSize:sceneBounds.size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            NSValue *targetSizeVal = [NSValue valueWithCGSize:sceneBounds.size];
+            objc_setAssociatedObject(win, &lastSceneSizeKey, targetSizeVal, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             UIView *rootView = win.rootViewController.viewIfLoaded;
-            if (rootView && !CGRectEqualToRect(rootView.frame, win.bounds)) rootView.frame = win.bounds;
-            [rootView setNeedsLayout];
+            [UIView performWithoutAnimation:^{
+                [CATransaction begin];
+                [CATransaction setDisableActions:YES];
+                if (rootView && !CGRectEqualToRect(rootView.frame, win.bounds)) rootView.frame = win.bounds;
+                [rootView setNeedsLayout];
+                [CATransaction commit];
+            }];
             if (!CGSizeEqualToSize(prevSize, sceneBounds.size) && !objc_getAssociatedObject(win, &scheduledRefreshKey)) {
-                objc_setAssociatedObject(win, &scheduledRefreshKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                objc_setAssociatedObject(win, &scheduledRefreshKey, targetSizeVal, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 __weak UIWindow *weakWin = win;
                 CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
                     UIWindow *w = weakWin;
                     if (!w) return;
+                    NSValue *scheduledVal = objc_getAssociatedObject(w, &scheduledRefreshKey);
                     objc_setAssociatedObject(w, &scheduledRefreshKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                    if (!w.hidden && !HGAPadWindowHasNativeRotation(w)) {
-                        [w.rootViewController.viewIfLoaded setNeedsLayout];
-                        [w.rootViewController.viewIfLoaded layoutIfNeeded];
-                        HGAppearanceRefresh();
+                    CGRect liveScene = HGAPadEffectiveSceneBounds(w);
+                    if (!w.hidden && scheduledVal && !HGAPadWindowHasNativeRotation(w) &&
+                        !objc_getAssociatedObject(w, &HGAPadWindowAwaitingSceneSizeKey) &&
+                        CGSizeEqualToSize(w.bounds.size, scheduledVal.CGSizeValue) &&
+                        (CGRectIsNull(liveScene) || CGSizeEqualToSize(liveScene.size, scheduledVal.CGSizeValue))) {
+                        [UIView performWithoutAnimation:^{
+                            [CATransaction begin];
+                            [CATransaction setDisableActions:YES];
+                            [w.rootViewController.viewIfLoaded setNeedsLayout];
+                            [w.rootViewController.viewIfLoaded layoutIfNeeded];
+                            HGAppearanceRefresh();
+                            [CATransaction commit];
+                        }];
                     }
                 });
                 CFRunLoopWakeUp(CFRunLoopGetMain());
@@ -997,12 +1039,17 @@ static void HGAPadInstallWindowSceneReconciler(void) {
             CGPoint targetCenter = CGPointMake(CGRectGetMidX(sceneBounds), CGRectGetMidY(sceneBounds));
             reconciling = YES;
             @try {
-                if (!CGRectEqualToRect(win.bounds, targetBounds))
-                    ((void (*)(id, SEL, CGRect))origSetBounds)(win, @selector(setBounds:), targetBounds);
-                if (!CGPointEqualToPoint(win.center, targetCenter))
-                    ((void (*)(id, SEL, CGPoint))origSetCenter)(win, @selector(setCenter:), targetCenter);
-                if (!CGRectEqualToRect(win.frame, sceneBounds))
-                    ((void (*)(id, SEL, CGRect))origSetFrame)(win, @selector(setFrame:), sceneBounds);
+                [UIView performWithoutAnimation:^{
+                    [CATransaction begin];
+                    [CATransaction setDisableActions:YES];
+                    if (!CGRectEqualToRect(win.bounds, targetBounds))
+                        ((void (*)(id, SEL, CGRect))origSetBounds)(win, @selector(setBounds:), targetBounds);
+                    if (!CGPointEqualToPoint(win.center, targetCenter))
+                        ((void (*)(id, SEL, CGPoint))origSetCenter)(win, @selector(setCenter:), targetCenter);
+                    if (!CGRectEqualToRect(win.frame, sceneBounds))
+                        ((void (*)(id, SEL, CGRect))origSetFrame)(win, @selector(setFrame:), sceneBounds);
+                    [CATransaction commit];
+                }];
             } @finally {
                 reconciling = NO;
             }
@@ -1160,6 +1207,17 @@ void HGInstallAppearance(void) {
             HGAHook(controlComponent,tap,"v36@0:8@16B24@28",NO);
             HGACleanTapInstalled=HGAHooks[@"FQVShortVideoListVCControlViewComponent/controlView:singleTapPlay:model:"]!=nil;
         }
+        static IMP originalShouldShowProgressPreview;
+        Class listUIConfig=objc_lookUpClass("FQVShortVideoListUIConfig");
+        if(listUIConfig && !originalShouldShowProgressPreview) {
+            SEL previewSel=sel_registerName("shouldShowProgressPreviewImage");
+            IMP previewHook=imp_implementationWithBlock(^BOOL(id cfg) {
+                BOOL native=((BOOL (*)(id,SEL))originalShouldShowProgressPreview)(cfg,previewSel);
+                return native || HGAppearanceEnabled();
+            });
+            originalShouldShowProgressPreview=HGInstallVerifiedHook(listUIConfig,previewSel,"B16@0:8",previewHook,@"appearance");
+            if(!originalShouldShowProgressPreview)imp_removeBlock(previewHook);
+        }
         HGAInstallMessageDotHooks();
         HGAInstallMineShortcutHooks();
         HGAInstallMineOffscreenQuiescence();
@@ -1190,10 +1248,20 @@ void HGInstallAppearance(void) {
             if (!originalMetalFrame) {
                 IMP update=imp_implementationWithBlock(^(UIView *surface,CGRect frame) {
                     CGRect previous=surface.frame;
+                    CGRect target=frame;
                     if(frame.size.width>=600 && surface.superview.bounds.size.width>frame.size.width+1 &&
-                       !surface.layer.mask && CGAffineTransformIsIdentity(surface.transform) && surface.superview.subviews.count==1)
-                        frame=HGAPadMetalPictureRect(surface.superview,frame);
-                    ((void (*)(id,SEL,CGRect))originalMetalFrame)(surface,@selector(setFrame:),frame);
+                       !surface.layer.mask && CGAffineTransformIsIdentity(surface.transform) &&
+                       HGAPadRendererHasOnlyMetalSubviews(surface.superview))
+                        target=HGAPadMetalPictureRect(surface.superview,frame);
+                    if(!CGRectEqualToRect(target,frame)) {
+                        [UIView performWithoutAnimation:^{
+                            [CATransaction begin];[CATransaction setDisableActions:YES];
+                            ((void (*)(id,SEL,CGRect))originalMetalFrame)(surface,@selector(setFrame:),target);
+                            [CATransaction commit];
+                        }];
+                    } else {
+                        ((void (*)(id,SEL,CGRect))originalMetalFrame)(surface,@selector(setFrame:),target);
+                    }
                     if (surface.window && !CGRectEqualToRect(previous,surface.frame) &&
                         [surface.superview isKindOfClass:objc_lookUpClass("TTPlayerView")]) {
                         if (!HGAppearancePlayerIsTransferring(surface.superview) && !HGAApplying)
@@ -1322,8 +1390,25 @@ void HGInstallAppearance(void) {
             if([name isEqual:@"SSShortVideoTagListBottomInsertView"])
                 HGAHook(cls,sel_registerName("relayout"),"v16@0:8",NO);
             if([name isEqual:@"SSShortVideoTagListBottomInsertView"] || [name isEqual:@"SSShortVideoSingleBottomInsertView"] ||
-                [name isEqual:@"FQVShortVideoPlayerBottomView"])
-                HGAHook(cls,sel_registerName("setVideoDataModel:"),"v24@0:8@16",NO);
+                [name isEqual:@"SSShortVideoBottomInsertView"] || [name isEqual:@"FQVShortVideoPlayerBottomView"]) {
+                if(class_getInstanceMethod(cls,sel_registerName("setVideoDataModel:")))
+                    HGAHook(cls,sel_registerName("setVideoDataModel:"),"v24@0:8@16",NO);
+            }
+            if([name isEqual:@"SSShortVideoBottomInsertView"]) {
+                if(class_getInstanceMethod(cls,sel_registerName("updatePlayRate:")))
+                    HGAHook(cls,sel_registerName("updatePlayRate:"),"v24@0:8d16",NO);
+                if(class_getInstanceMethod(cls,sel_registerName("updateResolution:")))
+                    HGAHook(cls,sel_registerName("updateResolution:"),"v24@0:8Q16",NO);
+                for(NSString *boolSel in @[@"updateCleanMode:",@"updatePlayerZoomInModeIfNeed:"]) {
+                    SEL sel=NSSelectorFromString(boolSel);
+                    if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v20@0:8B16",NO);
+                }
+                for(NSString *voidSel in @[@"refreshPlayRateButtonIfNeed",@"updateCleanScreenViewLayout",
+                                           @"updateAdaptiveSubViews",@"refreshLayoutForResizing"]) {
+                    SEL sel=NSSelectorFromString(voidSel);
+                    if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v16@0:8",NO);
+                }
+            }
             if([name isEqual:@"FQVShortVideoControlCleanSwitchView"])
                 HGAHook(cls,sel_registerName("refreshLayout"),"v16@0:8",NO);
             if([name isEqual:@"FQVShortVideoVPlayerEpisodeInfoView"])
@@ -1373,8 +1458,16 @@ void HGInstallAppearance(void) {
                 if (!originalRendererFrame) {
                     IMP update=imp_implementationWithBlock(^(UIView *renderer,CGRect frame) {
                         CGRect previous=renderer.frame;
-                        frame=HGAPadFeedPlayerRect(renderer,frame);
-                        ((void (*)(id,SEL,CGRect))originalRendererFrame)(renderer,@selector(setFrame:),frame);
+                        CGRect target=HGAPadFeedPlayerRect(renderer,frame);
+                        if(!CGRectEqualToRect(target,frame)) {
+                            [UIView performWithoutAnimation:^{
+                                [CATransaction begin];[CATransaction setDisableActions:YES];
+                                ((void (*)(id,SEL,CGRect))originalRendererFrame)(renderer,@selector(setFrame:),target);
+                                [CATransaction commit];
+                            }];
+                        } else {
+                            ((void (*)(id,SEL,CGRect))originalRendererFrame)(renderer,@selector(setFrame:),target);
+                        }
                         if (renderer.window && !CGRectEqualToRect(previous,renderer.frame) &&
                             !HGAppearancePlayerIsTransferring(renderer) && !HGAApplying)
                             HGRefreshVideoBackdropForPlayer(renderer);
@@ -1589,14 +1682,18 @@ void HGInstallAppearance(void) {
         dispatch_once(&scrollDockHooksOnce, ^{
             __block IMP origSendEvent = NULL;
             IMP sendEventHook = imp_implementationWithBlock(^(UIWindow *win, UIEvent *event) {
-                if (NSThread.isMainThread && event.type == UIEventTypeTouches && HGAppearanceDockEnabled() &&
-                    HGADockUsesFeedMotionMode(HGACurrentDockCollapseMode())) {
-                    for (UITouch *touch in [event touchesForWindow:win]) {
-                        if (touch.phase == UITouchPhaseBegan)
-                            [HGADockScrollObserver.shared prepareForTouchOnView:touch.view];
+                BOOL mainTouches = NSThread.isMainThread && event.type == UIEventTypeTouches;
+                if (mainTouches) {
+                    HGAGateSharedFlexGlassTouches(win, event, NO);
+                    if (HGAppearanceDockEnabled() && HGADockUsesFeedMotionMode(HGACurrentDockCollapseMode())) {
+                        for (UITouch *touch in [event touchesForWindow:win]) {
+                            if (touch.phase == UITouchPhaseBegan)
+                                [HGADockScrollObserver.shared prepareForTouchOnView:touch.view];
+                        }
                     }
                 }
                 if (origSendEvent) ((void (*)(id, SEL, id))origSendEvent)(win, @selector(sendEvent:), event);
+                if (mainTouches) HGAGateSharedFlexGlassTouches(win, event, YES);
             });
             origSendEvent = HGInstallVerifiedHook(UIWindow.class, @selector(sendEvent:), "v24@0:8@16",
                                                   sendEventHook, @"appearance");

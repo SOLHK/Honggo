@@ -93,23 +93,58 @@ static void HGACheckLandscapeEpisodeAndTray(void) {
     Check(manager.opens==1,@"hidden, non-episode, and recycled entries cannot handle a right swipe");
     HGAPadTrayFixture *tray=[[HGAPadTrayFixture alloc] initWithFrame:CGRectMake(0,650,1180,80)];
     [player addSubview:tray];
-    tray.playRateButton=[UIButton buttonWithType:UIButtonTypeCustom];tray.resolutionButton=[UIButton buttonWithType:UIButtonTypeCustom];
-    [tray.playRateButton setTitle:@"倍速" forState:UIControlStateNormal];
-    [tray.resolutionButton setTitle:@"720P" forState:UIControlStateNormal];
-    tray.cleanSwitchLabel=[UILabel new];[tray addSubview:tray.playRateButton];[tray addSubview:tray.resolutionButton];[tray addSubview:tray.cleanSwitchLabel];
-    UIFont *original=[UIFont boldSystemFontOfSize:21];
+    tray.resolutionButton=[UIButton buttonWithType:UIButtonTypeCustom];
+    tray.playRateButton=[UIButton buttonWithType:UIButtonTypeCustom];
+    [tray.resolutionButton setTitle:@"1080P" forState:UIControlStateNormal];
+    [tray.playRateButton setTitle:@"1.25x" forState:UIControlStateNormal];
+    tray.cleanScreenView=[[UIView alloc] initWithFrame:CGRectMake(1106,21,58,28)];
+    tray.cleanSwitchView=[[FQVShortVideoControlCleanSwitchView alloc] initWithFrame:CGRectMake(0,6,16,16)];
+    tray.cleanSwitchLabel=[[UILabel alloc] initWithFrame:CGRectMake(20,4,38,20)];
+    tray.cleanSwitchLabel.text=@"清屏";
+    [tray.cleanScreenView addSubview:tray.cleanSwitchView];
+    [tray.cleanScreenView addSubview:tray.cleanSwitchLabel];
+    tray.resolutionButton.frame=CGRectMake(927,21,69,28);
+    tray.playRateButton.frame=CGRectMake(1020,21,62,28);
+    tray.resolutionButton.clipsToBounds=YES;
+    tray.playRateButton.clipsToBounds=YES;
+    tray.cleanScreenView.clipsToBounds=YES;
+    [tray addSubview:tray.resolutionButton];
+    [tray addSubview:tray.playRateButton];
+    [tray addSubview:tray.cleanScreenView];
+    UIFont *original=[UIFont boldSystemFontOfSize:16];
     NSArray<UILabel *> *labels=@[tray.playRateButton.titleLabel,tray.resolutionButton.titleLabel,tray.cleanSwitchLabel];
     for(UILabel *label in labels)label.font=original;
-    tray.playRateButton.frame=CGRectMake(50,0,86,28);CGRect hit=tray.playRateButton.frame;
+    HGAppearanceSet(@"player.controlsGlass",@YES,nil);
     HGAppearanceProcessView(tray);
-    Check(labels[0].font.pointSize==14 && labels[1].font.pointSize==14 && labels[2].font.pointSize==14 &&
-        [labels[2].font.fontName isEqual:original.fontName] && CGRectEqualToRect(hit,tray.playRateButton.frame),
-        @"all three iPad tray captions shrink in landscape while their typeface and hit area are preserved");
+    Layout(tray.cleanSwitchView);
+    UIView *resGlass=Find(tray.resolutionButton,@"honggo.appearance.material");
+    UIView *rateGlass=Find(tray.playRateButton,@"honggo.appearance.material");
+    UIView *cleanGlass=Find(tray.cleanScreenView,@"honggo.appearance.material");
+    CGRect resInTray=resGlass ? [resGlass convertRect:resGlass.bounds toView:tray] : CGRectZero;
+    CGRect rateInTray=rateGlass ? [rateGlass convertRect:rateGlass.bounds toView:tray] : CGRectZero;
+    CGRect cleanInTray=cleanGlass ? [cleanGlass convertRect:cleanGlass.bounds toView:tray] : CGRectZero;
+    Check([labels[0].font isEqual:original] && [labels[1].font isEqual:original] && [labels[2].font isEqual:original] &&
+        resGlass && rateGlass && cleanGlass && !Find(tray.cleanSwitchView,@"honggo.appearance.material") &&
+        !tray.resolutionButton.clipsToBounds && !tray.playRateButton.clipsToBounds && !tray.cleanScreenView.clipsToBounds &&
+        CGRectGetWidth(resInTray)>=CGRectGetWidth(tray.resolutionButton.bounds)+16 &&
+        CGRectGetWidth(rateInTray)>=CGRectGetWidth(tray.playRateButton.bounds)+16 &&
+        CGRectGetWidth(cleanInTray)>=CGRectGetWidth(tray.cleanScreenView.bounds)+16 &&
+        CGRectGetMinX(rateInTray)-CGRectGetMaxX(resInTray)>=7.5 &&
+        CGRectGetMinX(cleanInTray)-CGRectGetMaxX(rateInTray)>=7.5,
+        @"iPad tray preserves native font sizes, wraps all three right controls in non-overlapping padded capsules, and suppresses nested cleanSwitch disc");
+    Class listUICfgCls=NSClassFromString(@"FQVShortVideoListUIConfig");
+    id listUICfg=[listUICfgCls new];
+    BOOL previewEnabledWithAppearance=((BOOL (*)(id,SEL))objc_msgSend)(listUICfg,sel_registerName("shouldShowProgressPreviewImage"));
+    HGAppearanceSet(@"enabled",@NO,nil);
+    BOOL previewDisabledWithoutAppearance=!((BOOL (*)(id,SEL))objc_msgSend)(listUICfg,sel_registerName("shouldShowProgressPreviewImage"));
+    HGAppearanceSet(@"enabled",@YES,nil);
+    Check(previewEnabledWithAppearance && previewDisabledWithoutAppearance,
+        @"FQVShortVideoListUIConfig enables scrub thumbnail preview on feed players when appearance is active and restores native value when disabled");
     window.bounds=portrait;manager.isSeriesEntryVisible=YES;swipe(84,4);
     HGAppearanceProcessView(player);HGAppearanceProcessView(tray);
     Check(manager.opens==1 && ![player.gestureRecognizers containsObject:installed] &&
         [labels[0].font isEqual:original] && [labels[1].font isEqual:original] && [labels[2].font isEqual:original],
-        @"portrait restores all native captions and removes the right episode gesture");
+        @"portrait keeps native captions and removes the right episode gesture");
     window.hidden=YES;HGAppearanceApply(saved,nil);
 }
 static BOOL HGAGestureChromeCovered(UIView *view) {
@@ -156,6 +191,15 @@ static BOOL HGAGestureChromeCovered(UIView *view) {
 @implementation FQVShortVideoLoadingView @end
 @interface FQVShortVideoProgressFloatView : UIView @end
 @implementation FQVShortVideoProgressFloatView @end
+@interface FQVShortVideoLandscapeProgressFloatView : UIView @end
+@implementation FQVShortVideoLandscapeProgressFloatView @end
+@interface FQVShortVideoListUIConfig : NSObject
+@property(nonatomic) BOOL nativeShowPreview;
+- (BOOL)shouldShowProgressPreviewImage;
+@end
+@implementation FQVShortVideoListUIConfig
+- (BOOL)shouldShowProgressPreviewImage { return self.nativeShowPreview; }
+@end
 
 typedef NS_ENUM(NSUInteger,HGATestSeekMode) { HGATestSeekNormal,HGATestSeekManualClean,HGATestSeekAutomaticClean };
 static void HGATestSeekThumbnail(FQVShortVideoVPlayerControlView *hud,FQVShortVideoProgressView *rail,

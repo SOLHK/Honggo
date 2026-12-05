@@ -192,7 +192,9 @@ static void HGAUpdateFeedProgressWidth(UIView *view) {
     CATransform3D drawing=progress.layer.sublayerTransform;
     BOOL available=CATransform3DIsIdentity(drawing) || (state.matchesEpisodeRail &&
         CATransform3DEqualToTransform(drawing,CATransform3DMakeAffineTransform(state.railDrawingTransform)));
-    if(enabled && available && progress.window.bounds.size.height>progress.window.bounds.size.width &&
+    CGSize winSize=progress.window.bounds.size;
+    BOOL canMatchFeedCapsule=winSize.height>winSize.width || MIN(winSize.width,winSize.height)>=600.0;
+    if(enabled && available && canMatchFeedCapsule &&
         base.a>0 && base.b==0 && base.c==0) {
         UIView *wrapper=HGALazyControlSubview(control,"_insertAboveProgressView","insertAboveProgressView");
         UIView *entry=nil;
@@ -202,10 +204,22 @@ static void HGAUpdateFeedProgressWidth(UIView *view) {
             entry=child;
         }
         UIView *rail=HGAFeedRailBackground(progress);
-        if(entry && rail && CGRectGetWidth(rail.frame)>1) {
-            HGASetGeometryXY(progress,0,y,1,scale);
-            CGRect capsule=[entry convertRect:HGAEpisodeGlassFrame(entry) toView:progress];
-            if(CGRectGetWidth(capsule)>1) {
+        if(rail && CGRectGetWidth(rail.frame)>1) {
+            CGRect capsule=CGRectNull;
+            if(entry) {
+                capsule=[entry convertRect:HGAEpisodeGlassFrame(entry) toView:progress];
+            } else if(MIN(winSize.width,winSize.height)>=600.0 && HGABottomControlForView(progress)!=nil) {
+                CGRect visibleDock=HGADockRectInView(progress);
+                if(!CGRectIsNull(visibleDock) && !CGRectIsEmpty(visibleDock)) {
+                    CGRect dockWin=HGAExpandedCapsuleInWindow(progress.window);
+                    CGRect cand=(!CGRectIsNull(dockWin) && !CGRectIsEmpty(dockWin)) ?
+                        [progress convertRect:dockWin toView:progress] : visibleDock;
+                    if(CGRectGetWidth(cand)>=160.0 && CGRectGetWidth(cand)<CGRectGetWidth(progress.bounds)-48.0)
+                        capsule=cand;
+                }
+            }
+            if(!CGRectIsNull(capsule) && CGRectGetWidth(capsule)>1) {
+                HGASetGeometryXY(progress,0,y,1,scale);
                 CGRect track=rail.frame;
                 CGFloat scaleX=CGRectGetWidth(capsule)/CGRectGetWidth(track);
                 CGFloat anchor=CGRectGetMinX(progress.bounds)+progress.layer.anchorPoint.x*CGRectGetWidth(progress.bounds);
@@ -468,7 +482,8 @@ static void HGAUpdateBottomLayoutForView(UIView *view) {
         CGSizeEqualToSize(state.resumeSize,control.bounds.size) && HGAppearanceDockEnabled();
     if(state.resumeWindow && !resuming){state.resumeWindow=nil;state.measuredDockLift=0;}
     if(!HGAppearanceEnabled() || ![HGAppearanceString(@"player.separateProgress") isEqual:@"show"] ||
-        control.bounds.size.height<=control.bounds.size.width ||
+        (control.bounds.size.height<=control.bounds.size.width &&
+         MIN(control.bounds.size.width,control.bounds.size.height)<600.0) ||
         HGABottomHasCustomGeometry()) {HGARestoreBottomState(state);return;}
     if(!HGAVisible(control)) {if(!resuming)HGARestoreBottomState(state);return;}
     UIScrollView *feed = nil;

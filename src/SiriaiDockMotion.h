@@ -502,7 +502,7 @@ static inline int DKFeedScrollGeometryEligible(double winW, double winH,
                                                double insetTop, double insetBottom,
                                                int alwaysBounceVertical,
                                                double barMinX, double barW) {
-    if (winW <= 0.0 || winH <= 0.0 || winW >= winH) return 0;
+    if (winW <= 0.0 || winH <= 0.0) return 0;
     if (scrollW < winW * 0.78 || scrollH < winH * 0.38) return 0;
     double scrollMidX = scrollMinX + scrollW * 0.5;
     if (fabs(scrollMidX - winW * 0.5) > winW * 0.25) return 0;

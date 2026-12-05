@@ -437,8 +437,15 @@ static void HGRunStatusBarChecks(SSTabBarController *host) {
     messageSwitch.on=NO;[messageSwitch sendActionsForControlEvents:UIControlEventValueChanged];
     Check(host.badgeShown && !HGAppearanceFlag(@"chrome.hideMessageRedDot"),@"turning the switch off immediately restores a pending message");
     host.badge=nil;
-    [host dismissViewControllerAnimated:NO completion:nil];
-    HGBackdropFlushFrames(0.04);
+    __block BOOL sheetDismissed = (host.presentedViewController == nil);
+    if (!sheetDismissed) {
+        [host dismissViewControllerAnimated:NO completion:^{ sheetDismissed = YES; }];
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:0.5];
+        while (!sheetDismissed && [deadline timeIntervalSinceNow] > 0)
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+    }
+    host.view.tintAdjustmentMode = UIViewTintAdjustmentModeAutomatic;
+    HGBackdropFlushFrames(0.06);
 }
 
 static void HGRunRightButtonSizeChecks(UIWindow *window, Class settings) {

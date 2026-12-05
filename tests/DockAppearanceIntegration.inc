@@ -2164,6 +2164,37 @@ static void HGRunDockSelectionColorChecks(SSTabBarController *host) {
         fabs(CGRectGetMidX(narrow)-590)<1 && fabs(CGRectGetMidX(standard)-590)<1 &&
         narrow.size.height>=44 && standard.size.height>=44 && !padSel.hidden && Find(padSel,@"honggo.appearance.dock.selection-pill"),
         @"the 54pt iPad landscape bar keeps its rose selection and gives 1% and 50% distinct centered widths");
+
+    // 10. Landscape TikTok & Siri AI Dock interactive collapse eligibility and persistence across refresh:
+    UIWindow *savedHostWinFrameOwner = host.view.window;
+    CGRect savedWinBounds = savedHostWinFrameOwner.bounds;
+    if (savedHostWinFrameOwner) savedHostWinFrameOwner.bounds = CGRectMake(0, 0, 1180, 820);
+    Class feedCls = NSClassFromString(@"FQVCollectionView") ?: UIScrollView.class;
+    UIScrollView *landFeed = [[feedCls alloc] initWithFrame:CGRectMake(0, 0, 1180, 766)];
+    landFeed.contentSize = CGSizeMake(1180, 2298);
+    landFeed.alwaysBounceVertical = YES;
+    [padHost.view insertSubview:landFeed belowSubview:padBar];
+    BOOL landscapeMotionOK = YES;
+    Class obsCls = NSClassFromString(@"HGADockScrollObserver");
+    id observer = obsCls ? ((id (*)(id, SEL))objc_msgSend)(obsCls, sel_registerName("shared")) : nil;
+    for (NSString *modeName in @[@"tiktok", @"siriai"]) {
+        HGAppearanceSet(@"dock.collapseMode", modeName, nil);
+        HGAppearanceLayoutDock(padBar, padHost);
+        id matchedDock = observer ? ((id (*)(id, SEL, id, CGFloat))objc_msgSend)(observer,
+            sel_registerName("eligibleDockForFeed:scrollDeltaY:"), landFeed, 16.0) : nil;
+        ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(padDock, sel_registerName("setFeedCompact:animated:"), YES, NO);
+        BOOL compactAfterSet = ((BOOL (*)(id, SEL))objc_msgSend)(padDock, sel_registerName("isFeedCompact"));
+        HGAppearanceLayoutDock(padBar, padHost);
+        BOOL compactAfterRefresh = ((BOOL (*)(id, SEL))objc_msgSend)(padDock, sel_registerName("isFeedCompact"));
+        ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(padDock, sel_registerName("setFeedCompact:animated:"), NO, NO);
+        landscapeMotionOK &= (matchedDock == padDock && compactAfterSet && compactAfterRefresh);
+    }
+    HGAppearanceSet(@"dock.collapseMode", @"off", nil);
+    [landFeed removeFromSuperview];
+    if (savedHostWinFrameOwner) savedHostWinFrameOwner.bounds = savedWinBounds;
+    Check(landscapeMotionOK,
+        @"TikTok and Siri AI Dock collapse modes remain eligible and preserve compact state in landscape");
+
     HGAppearanceRestoreDock(padBar);
     [padHost willMoveToParentViewController:nil];
     [padHost.view removeFromSuperview];

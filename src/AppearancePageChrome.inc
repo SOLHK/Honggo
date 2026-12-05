@@ -1339,11 +1339,34 @@ static void HGAUpdateMineMenu(UIViewController *controller,UIView *titleBar,NSMu
     HGAConfigurePageButton(button,glass ? HGALiquidButtonMaterial() : nil,glyph);
     if(!glass && [button imageForState:UIControlStateNormal]!=glyph)[button setImage:glyph forState:UIControlStateNormal];
     CGFloat x=CGRectGetMaxX(titleBar.bounds)-28,y=CGRectGetMaxY(titleBar.bounds)-22;
+    CGFloat circleDiameter=36.0;
     UIView *neighbour=glyphs.firstObject;
     if(neighbour) {
         CGRect occupied=[neighbour convertRect:neighbour.bounds toView:titleBar];
+        CGFloat midX=CGRectGetMidX(occupied);
         y=CGRectGetMidY(occupied);
-        if(fabs(x-CGRectGetMidX(occupied))<32)x=CGRectGetMidX(occupied)-40;
+        if(x>=midX && x-midX<40) {
+            CGFloat rightCandidate=MIN(CGRectGetMaxX(titleBar.bounds)-22,midX+40);
+            if(rightCandidate-midX>=38) {
+                x=rightCandidate;
+                if(rightCandidate-midX<40)circleDiameter=floor(rightCandidate-midX-4.0);
+            } else {
+                x=midX-42;
+            }
+        } else if(x<midX && midX-x<40) {
+            x=midX-42;
+        }
+    }
+    if(glass && button.configuration) {
+        UIButtonConfiguration *cfg=button.configuration;
+        UIBackgroundConfiguration *bg=cfg.background;
+        CGFloat inset=MAX(2.0,(44.0-circleDiameter)*0.5);
+        NSDirectionalEdgeInsets targetInsets=NSDirectionalEdgeInsetsMake(inset,inset,inset,inset);
+        if(!NSDirectionalEdgeInsetsEqualToDirectionalEdgeInsets(bg.backgroundInsets,targetInsets)) {
+            bg.backgroundInsets=targetInsets;
+            cfg.background=bg;
+            button.configuration=cfg;
+        }
     }
     CGRect frame=CGRectMake(x-22,y-22,44,44);
     if(!CGRectEqualToRect(button.frame,frame))button.frame=frame;
@@ -1486,11 +1509,25 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
         }
         objc_setAssociatedObject(root,&HGAMineTitleGlassKey,backings,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    CGFloat side=36.0;
+    if(targets.count==2) {
+        CGRect r0=[targets[0] convertRect:targets[0].bounds toView:titleBar];
+        CGRect r1=[targets[1] convertRect:targets[1].bounds toView:titleBar];
+        CGFloat dx=fabs(CGRectGetMidX(r1)-CGRectGetMidX(r0));
+        if(dx>0 && dx<38.0)side=MAX(28.0,floor(dx-4.0));
+    } else if(targets.count==1) {
+        UIView *replacementMenu=objc_getAssociatedObject(controller,&HGAMineMenuButtonKey);
+        if(replacementMenu.superview==titleBar && !replacementMenu.hidden) {
+            CGRect r0=[targets[0] convertRect:targets[0].bounds toView:titleBar];
+            CGFloat dx=fabs(CGRectGetMidX(replacementMenu.frame)-CGRectGetMidX(r0));
+            if(dx>0 && dx<40.0)side=MAX(28.0,floor(dx-4.0));
+        }
+    }
     for(NSUInteger index=0;index<targets.count;index++) {
         UIView *glyph=targets[index],*backing=backings[index];
         CGRect glyphRect=[glyph convertRect:glyph.bounds toView:titleBar];
         CGPoint center=CGPointMake(CGRectGetMidX(glyphRect),CGRectGetMidY(glyphRect));
-        CGRect frame=CGRectMake(center.x-18,center.y-18,36,36);
+        CGRect frame=CGRectMake(center.x-side*0.5,center.y-side*0.5,side,side);
         if(!CGRectEqualToRect(backing.frame,frame))backing.frame=frame;
         // The Compose glyphs are clipped to 24pt. Use their title bar for the
         // glass so the original touch views, clipping and unread dot stay intact.

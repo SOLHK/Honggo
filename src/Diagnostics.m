@@ -46,6 +46,7 @@ static NSUInteger HGMaskBytes, HGMaskPruned, HGMaskRejected, HGMaskPending;
 @interface HGLogSlice : NSObject
 @property(nonatomic) int fd;
 @property(nonatomic) NSUInteger size;
+@property(nonatomic) BOOL preSanitized;
 @end
 @implementation HGLogSlice
 - (instancetype)init { if ((self = [super init])) _fd = -1; return self; }
@@ -73,7 +74,37 @@ static NSData *HGJSON(id value) {
 // Call sites supply plugin-generated fields. Apply the same restrictions to
 // imported files, structural snapshots and exported rows at the file boundary.
 static NSRegularExpression *HGSensitiveText, *HGSensitiveKey;
-static NSSet<NSString *> *HGTextFields;
+static NSSet<NSString *> *HGTextFields, *HGSafeKnownKeys;
+static BOOL HGStringMayNeedSensitiveRegex(NSString *value) {
+    NSUInteger len = value.length;
+    if (!len) return NO;
+    char stackBuf[1544];
+    const char *cstr = CFStringGetCStringPtr((__bridge CFStringRef)value, kCFStringEncodingUTF8);
+    if (!cstr) {
+        if (!CFStringGetCString((__bridge CFStringRef)value, stackBuf, sizeof(stackBuf), kCFStringEncodingUTF8))
+            return YES;
+        cstr = stackBuf;
+    }
+    NSUInteger digits = 0;
+    BOOL hasAt = NO, hasColonSlash = NO;
+    for (const unsigned char *p = (const unsigned char *)cstr; *p; p++) {
+        unsigned char c = *p;
+        if (c >= 0x80) return YES;
+        if (c >= '0' && c <= '9') {
+            if (++digits >= 10) return YES;
+        } else if (c == '@') {
+            hasAt = YES;
+        } else if (c == ':' && p[1] == '/' && p[2] == '/') {
+            hasColonSlash = YES;
+        }
+    }
+    if (hasAt || hasColonSlash) return YES;
+    static const char * const tokens[] = {"www.", "bearer", "token", "cookie", "password", "authorization"};
+    for (size_t i = 0; i < sizeof(tokens) / sizeof(tokens[0]); i++) {
+        if (strcasestr(cstr, tokens[i]) != NULL) return YES;
+    }
+    return NO;
+}
 static id HGSanitized(id value, NSString *key, NSUInteger depth) {
     if (depth > 10) return nil;
     if ([value isKindOfClass:NSNumber.class] || value == NSNull.null) return value;
@@ -81,11 +112,12 @@ static id HGSanitized(id value, NSString *key, NSUInteger depth) {
         if (![HGTextFields containsObject:key] || [value length] > 512) return nil;
         if ([key isEqual:@"session"] || [key isEqual:@"previousSession"])
             return [[NSUUID alloc] initWithUUIDString:value] ? value : nil;
-        if ([HGSensitiveText firstMatchInString:value options:0 range:NSMakeRange(0, [value length])]) return nil;
+        if (HGStringMayNeedSensitiveRegex(value) &&
+                [HGSensitiveText firstMatchInString:value options:0 range:NSMakeRange(0, [value length])]) return nil;
         return value;
     }
     if ([value isKindOfClass:NSArray.class]) {
-        NSMutableArray *result = [NSMutableArray array];
+        NSMutableArray *result = [NSMutableArray arrayWithCapacity:MIN([(NSArray *)value count], 256u)];
         for (id item in value) {
             id clean = HGSanitized(item, key, depth + 1);
             if (clean) [result addObject:clean];
@@ -94,9 +126,10 @@ static id HGSanitized(id value, NSString *key, NSUInteger depth) {
         return result;
     }
     if ([value isKindOfClass:NSDictionary.class]) {
-        NSMutableDictionary *result = [NSMutableDictionary dictionary];
+        NSMutableDictionary *result = [NSMutableDictionary dictionaryWithCapacity:MIN([(NSDictionary *)value count], 64u)];
         for (id name in value) {
-            if (![name isKindOfClass:NSString.class] || [name length] > 64 ||
+            if (![name isKindOfClass:NSString.class] || [name length] > 64) continue;
+            if (![HGSafeKnownKeys containsObject:name] &&
                     [HGSensitiveKey firstMatchInString:name options:0 range:NSMakeRange(0, [name length])]) continue;
             id clean = HGSanitized(value[name], name, depth + 1);
             if (clean) result[name] = clean;
@@ -471,7 +504,8 @@ static void HGMigrateLegacy(void) {
         }
         BOOL journalMatches = [journal isKindOfClass:NSDictionary.class] && [journal[@"session"] isEqual:identifier];
         NSDictionary *meta = HGSanitized(@{@"session": identifier, @"startedAt": [events.firstObject objectForKey:@"time"],
-            @"legacy": @YES, @"pluginVersion": journalMatches ? journal[@"version"] ?: @"unknown" : @"unknown"}, nil, 0);
+            @"legacy": @YES, @"sanitizedJournal": @YES,
+            @"pluginVersion": journalMatches ? journal[@"version"] ?: @"unknown" : @"unknown"}, nil, 0);
         HGPruneCapacity(lines.length + 4096);
         NSError *error = nil;
         // Write the metadata last. A partial migration is retried on next launch.
@@ -757,6 +791,13 @@ void HGDiagnosticsStart(NSURL *directory, NSDictionary *environment) {
             @"childrenSkipped", @"truncationReasons", @"effect", @"frame", @"bounds", @"windowRect", @"maskFrame",
             @"maskBounds", @"maskPathBounds", @"presentationWindowRect", @"windowBounds", @"offset", @"contentSize",
             @"inset", @"adjustedInset", @"transform", @"mainThreadStack", @"executable", @"tab"]];
+        HGSafeKnownKeys = [HGTextFields setByAddingObjectsFromArray:@[@"fields", @"time", @"recentEvents", @"scene",
+            @"nodes", @"roles", @"window", @"index", @"count", @"rule", @"requestGate", @"returnOrSkip", @"code",
+            @"enabled", @"attached", @"fullscreen", @"invocation", @"scale", @"width", @"height", @"nodeCount",
+            @"captureMs", @"summaryOnly", @"truncated", @"byteLimited", @"timeLimited", @"cancelled", @"uptime",
+            @"thermalState", @"processCPUPercent", @"intervalSeconds", @"startedAt", @"durationSeconds", @"probe",
+            @"legacyJournal", @"legacy", @"sanitizedJournal", @"sequence", @"available", @"landscapeOnly",
+            @"episodeGlass", @"rightGlass", @"dock", @"selected", @"installed", @"omitted", @"capacity", @"schema"]];
         char machine[128] = {0};
         size_t length = sizeof(machine);
         NSString *device = sysctlbyname("hw.machine", machine, &length, NULL, 0) == 0 ? @(machine) : @"unknown";
@@ -809,6 +850,7 @@ void HGDiagnosticsStart(NSURL *directory, NSDictionary *environment) {
             }
             NSMutableDictionary *metadata = fields.mutableCopy;
             metadata[@"session"] = info[@"session"];
+            metadata[@"sanitizedJournal"] = @YES;
             HGCurrentMetadata = metadata.copy;
             HGWriteRows(@[HGRow(@"session.started", fields)], YES);
             HGPruneExports();
@@ -893,9 +935,11 @@ static NSArray<HGLogSlice *> *HGSlices(NSArray<NSDictionary *> *sessions, BOOL t
         NSURL *directory = [HGLogDirectory URLByAppendingPathComponent:session[@"session"] isDirectory:YES];
         NSArray *segments = HGSegments(directory);
         NSUInteger first = tail && segments.count > 2 ? segments.count - 2 : 0;
+        BOOL preSanitized = [session[@"sanitizedJournal"] isEqual:@YES];
         for (NSUInteger i = first; i < segments.count; i++) {
             HGLogSlice *slice = HGOpenSlice(segments[i], error);
             if (!slice) return nil;
+            slice.preSanitized = preSanitized;
             [slices addObject:slice];
         }
     }
@@ -998,23 +1042,32 @@ static BOOL HGWriteExport(int fd, NSDictionary *report, NSArray<HGLogSlice *> *s
             !HGWrite(fd, [@",\"events\":[" dataUsingEncoding:NSUTF8StringEncoding])) return NO;
     // Stream one slice at a time and batch the output. Export never builds a
     // memory copy of the archive and does not contend with appends for the writer queue.
-    NSMutableData *output = [NSMutableData data];
+    NSMutableData *output = [NSMutableData dataWithCapacity:256 * 1024];
     __block BOOL first = YES;
-    BOOL (^appendRow)(NSDictionary *) = ^BOOL(NSDictionary *row) {
-        NSDictionary *clean = HGCleanRowForRead(row, cutoff);
-        if (!clean) return YES;
-        NSData *line = HGJSON(clean);
+    BOOL (^appendLineData)(NSData *) = ^BOOL(NSData *line) {
         if (!line.length) return YES;
         if (!first) [output appendBytes:",\n" length:2];
         first = NO;
         [output appendData:line];
-        if (output.length < 64 * 1024) return YES;
+        if (output.length < 256 * 1024) return YES;
         BOOL written = HGWrite(fd, output);
         [output setLength:0];
         return written;
     };
+    BOOL (^appendRow)(NSDictionary *) = ^BOOL(NSDictionary *row) {
+        NSDictionary *clean = HGCleanRowForRead(row, cutoff);
+        return clean ? appendLineData(HGJSON(clean)) : YES;
+    };
     for (HGLogSlice *slice in slices) @autoreleasepool {
-        if (!HGReadRows(slice, ^BOOL(NSDictionary *row, NSData *line) { return appendRow(row); })) return NO;
+        BOOL preSanitized = slice.preSanitized;
+        if (!HGReadRows(slice, ^BOOL(NSDictionary *row, NSData *line) {
+            if (preSanitized) {
+                if ([row[@"time"] doubleValue] < cutoff) return YES;
+                if (![row[@"event"] isEqual:@"scene.capture"] && !row[@"recentEvents"])
+                    return appendLineData(line);
+            }
+            return appendRow(row);
+        })) return NO;
     }
     for (NSDictionary *row in fallback) @autoreleasepool {
         if (!appendRow(row)) return NO;
@@ -1080,7 +1133,8 @@ void HGExportDiagnosticSessions(HGDiagnosticScope scope, NSString *identifier, N
             dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, openError); });
             return;
         }
-        dispatch_async(HGReadQueue, ^{
+        dispatch_block_t exportWork = dispatch_block_create_with_qos_class(
+            DISPATCH_BLOCK_ENFORCE_QOS_CLASS, QOS_CLASS_USER_INITIATED, 0, ^{
             BOOL success = HGWriteExport(fd, report, slices, fallback, cutoff);
             close(fd);
             dispatch_async(HGLogQueue, ^{
@@ -1094,6 +1148,7 @@ void HGExportDiagnosticSessions(HGDiagnosticScope scope, NSString *identifier, N
                 dispatch_async(dispatch_get_main_queue(), ^{ completion(result ? nil : url, result); });
             });
         });
+        dispatch_async(HGReadQueue, exportWork);
     });
 }
 

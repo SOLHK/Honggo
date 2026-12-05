@@ -18,8 +18,12 @@ static BOOL HGAUsesNativeGlass(NSString *style) {
 @property(nonatomic,strong) CALayer *gaussianBackdrop;
 @property(nonatomic,strong) CAShapeLayer *contourRimLayer;
 @property(nonatomic,weak) UIView *flexTouchHost;
+@property(nonatomic,weak) UIView *trackedFlexHost;
+@property(nonatomic,copy) NSSet<UIGestureRecognizer *> *ownedFlexRecognizers;
 - (void)requestMaterialRefresh;
+- (void)restoreOwnedFlexRecognizers;
 @end
+static NSHashTable<HGAAppearanceMaterial *> *HGASharedFlexMaterials;
 // Only the backing pixels enter this filter. Comment text, avatars and the
 // composer stay in the ordinary view hierarchy above the material.
 static CALayer *HGACreateGaussianBackdrop(void) {
@@ -77,6 +81,29 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     _materialSignature=[materialSignature copy];
     if(!materialSignature)_materialKey=0;
 }
+- (void)restoreOwnedFlexRecognizers {
+    for(UIGestureRecognizer *gr in self.ownedFlexRecognizers) {
+        if(!gr.enabled)gr.enabled=YES;
+    }
+    self.ownedFlexRecognizers=nil;
+    self.trackedFlexHost=nil;
+}
+- (void)setFlexTouchHost:(UIView *)flexTouchHost {
+    if(_flexTouchHost==flexTouchHost)return;
+    [self restoreOwnedFlexRecognizers];
+    _flexTouchHost=flexTouchHost;
+    if(self.effect) {
+        self.effect=nil;
+        self.materialSignature=nil;
+    }
+    [self setNeedsLayout];
+}
+- (BOOL)usesSharedFlexTouchHost:(UIView *)host {
+    if(!host || host==self || !self.window || host.window!=self.window)return NO;
+    if(host!=self.superview)return YES;
+    return CGRectGetWidth(host.bounds)>CGRectGetWidth(self.bounds)+12.0 ||
+        CGRectGetHeight(host.bounds)>CGRectGetHeight(self.bounds)+12.0;
+}
 - (UIView *)_flexInteractionGestureView {
     UIView *host=self.flexTouchHost;
     if(host.window && host.window==self.window && host.userInteractionEnabled)return host;
@@ -108,6 +135,7 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     // A live glass effect must never be carried into a detached scene. Its
     // replacement is created only after attachment with final, nonzero bounds.
     if(window!=self.window){
+        [self restoreOwnedFlexRecognizers];
         [self.gaussianBackdrop removeFromSuperlayer];
         self.gaussianBackdrop=nil;
         self.effect=nil;self.materialSignature=nil;
@@ -245,10 +273,97 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
             }
         }
     }
+    [self restoreOwnedFlexRecognizers];
+    UIView *gestureHost=self.interactiveGlass ? [self _flexInteractionGestureView] : nil;
+    BOOL sharedHost=[self usesSharedFlexTouchHost:gestureHost];
+    NSSet<UIGestureRecognizer *> *beforeGRs=sharedHost ?
+        [NSSet setWithArray:gestureHost.gestureRecognizers ?: @[]] : nil;
     self.effect=effect;
+    if(sharedHost && effect) {
+        NSMutableSet<UIGestureRecognizer *> *added=[NSMutableSet set];
+        for(UIGestureRecognizer *gr in gestureHost.gestureRecognizers) {
+            if(![beforeGRs containsObject:gr])[added addObject:gr];
+        }
+        if(added.count) {
+            self.ownedFlexRecognizers=added;
+            self.trackedFlexHost=gestureHost;
+            if(!HGASharedFlexMaterials)HGASharedFlexMaterials=[NSHashTable weakObjectsHashTable];
+            [HGASharedFlexMaterials addObject:self];
+        }
+    }
     if(![self.contentView.backgroundColor isEqual:color])self.contentView.backgroundColor=color;
 }
 @end
+
+static void HGAGateSharedFlexGlassTouches(UIWindow *win,UIEvent *event,BOOL afterSend) {
+    if(!win || !HGASharedFlexMaterials.count)return;
+    NSSet<UITouch *> *touches=[event touchesForWindow:win];
+    if(afterSend) {
+        BOOL anyActive=NO;
+        for(UITouch *t in touches) {
+            UITouchPhase ph=t.phase;
+            if(ph==UITouchPhaseBegan || ph==UITouchPhaseMoved || ph==UITouchPhaseStationary){anyActive=YES;break;}
+        }
+        if(!anyActive) {
+            for(HGAAppearanceMaterial *mat in HGASharedFlexMaterials.allObjects) {
+                if(mat.window!=win)continue;
+                for(UIGestureRecognizer *gr in mat.ownedFlexRecognizers)
+                    if(!gr.enabled)gr.enabled=YES;
+            }
+        }
+        return;
+    }
+    NSMutableArray<UITouch *> *began=[NSMutableArray array];
+    for(UITouch *t in touches)
+        if(t.phase==UITouchPhaseBegan)[began addObject:t];
+    if(!began.count)return;
+
+    NSMutableArray<HGAAppearanceMaterial *> *candidates=[NSMutableArray array];
+    for(HGAAppearanceMaterial *mat in HGASharedFlexMaterials.allObjects) {
+        if(mat.window==win && mat.ownedFlexRecognizers.count && HGAVisible(mat))
+            [candidates addObject:mat];
+    }
+    if(!candidates.count)return;
+
+    NSMutableSet<HGAAppearanceMaterial *> *hitSet=[NSMutableSet set];
+    for(UITouch *t in began) {
+        CGPoint ptWin=[t locationInView:win];
+        UIView *hitView=t.view;
+        NSMapTable<UIView *,HGAAppearanceMaterial *> *bestByHost=[NSMapTable weakToWeakObjectsMapTable];
+        NSMapTable<UIView *,NSNumber *> *bestDistByHost=[NSMapTable weakToStrongObjectsMapTable];
+        for(HGAAppearanceMaterial *mat in candidates) {
+            UIView *host=mat.trackedFlexHost ?: mat.flexTouchHost;
+            if(!host)continue;
+            // If an explicit sibling UIControl (e.g. replacement Mine menu button)
+            // received the touch directly and is unrelated to this material, skip it.
+            if([hitView isKindOfClass:UIControl.class] && hitView!=host &&
+               ![mat isDescendantOfView:hitView] && ![hitView isDescendantOfView:mat.superview])continue;
+            CGPoint local=[t locationInView:mat];
+            if(!CGRectContainsPoint(CGRectInset(mat.bounds,-3.0,-3.0),local))continue;
+            CGPoint centerWin=[mat convertPoint:CGPointMake(CGRectGetMidX(mat.bounds),CGRectGetMidY(mat.bounds)) toView:win];
+            CGFloat dx=ptWin.x-centerWin.x,dy=ptWin.y-centerWin.y;
+            CGFloat distSq=dx*dx+dy*dy;
+            NSNumber *prevDist=[bestDistByHost objectForKey:host];
+            if(!prevDist || distSq<prevDist.doubleValue) {
+                [bestDistByHost setObject:@(distSq) forKey:host];
+                [bestByHost setObject:mat forKey:host];
+            }
+        }
+        for(UIView *host in bestByHost.keyEnumerator) {
+            HGAAppearanceMaterial *winner=[bestByHost objectForKey:host];
+            if(winner)[hitSet addObject:winner];
+        }
+    }
+
+    for(HGAAppearanceMaterial *mat in candidates) {
+        BOOL hit=[hitSet containsObject:mat];
+        for(UIGestureRecognizer *gr in mat.ownedFlexRecognizers) {
+            UIGestureRecognizerState st=gr.state;
+            if(st==UIGestureRecognizerStateBegan || st==UIGestureRecognizerStateChanged)continue;
+            if(gr.enabled!=hit)gr.enabled=hit;
+        }
+    }
+}
 @interface HGAAdaptiveInkEntry : NSObject
 @property(nonatomic,strong) UIColor *sourceColor;
 @property(nonatomic,strong) UIColor *appliedColor;
@@ -640,6 +755,8 @@ static BOOL HGAHasRoleAncestor(UIView *view,NSString *role) {
 @property(nonatomic) UIViewContentMode contentMode;
 @property(nonatomic) UIViewContentMode appliedContentMode;
 @property(nonatomic) BOOL ownsContentMode;
+@property(nonatomic) UIViewTintAdjustmentMode tintAdjustmentMode;
+@property(nonatomic) BOOL ownsTintAdjustmentMode;
 @property(nonatomic,strong) id sparkleIdentity;
 @property(nonatomic,strong) id sparkleTapIdentity;
 @property(nonatomic,strong) id sparkleAnimationIdentity;
@@ -658,6 +775,8 @@ static void HGARestoreIcon(UIView *root) {
     HGARestoreGeometry(s.imageView);
     BOOL ownedImage=s.imageView.image==s.applied || [s.imageView.image isEqual:s.applied];
     if(s.appliedTint && [s.imageView.tintColor isEqual:s.appliedTint])s.imageView.tintColor=s.tint;
+    if(s.ownsTintAdjustmentMode && s.imageView.tintAdjustmentMode==UIViewTintAdjustmentModeNormal)
+        s.imageView.tintAdjustmentMode=s.tintAdjustmentMode;
     if(s.ownsContentMode && s.imageView.contentMode==s.appliedContentMode)s.imageView.contentMode=s.contentMode;
     if(ownedImage)s.imageView.image=s.source;
     objc_setAssociatedObject(root,&HGAIconKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -805,6 +924,11 @@ static void HGAApplyIcon(UIView *root,NSString *role,BOOL flat,BOOL sparkles,BOO
     }
     if(!state.appliedTint || ![icon.tintColor isEqual:state.appliedTint])state.tint=icon.tintColor;
     state.appliedTint=color;
+    if(!state.ownsTintAdjustmentMode || icon.tintAdjustmentMode!=UIViewTintAdjustmentModeNormal)
+        state.tintAdjustmentMode=icon.tintAdjustmentMode;
+    state.ownsTintAdjustmentMode=YES;
+    if(icon.tintAdjustmentMode!=UIViewTintAdjustmentModeNormal)
+        icon.tintAdjustmentMode=UIViewTintAdjustmentModeNormal;
     if(![icon.tintColor isEqual:color])icon.tintColor=color;
     if(!state.ownsContentMode || icon.contentMode!=state.appliedContentMode)state.contentMode=icon.contentMode;
     state.ownsContentMode=YES;
@@ -821,7 +945,7 @@ static void HGAApplyIcon(UIView *root,NSString *role,BOOL flat,BOOL sparkles,BOO
 @property(nonatomic,copy) NSAttributedString *richApplied;
 @end
 @implementation HGATextState @end
-static char HGATextKey,HGAPadTrayFontKey;
+static char HGATextKey;
 static NSHashTable<UIView *> *HGATexts;
 static UIFont *HGAGetFont(UIView *view) {
     if([view isKindOfClass:UILabel.class])return [(UILabel *)view font];
@@ -865,7 +989,6 @@ static void HGAApplyTypography(UIView *root) {
     BOOL enabled=HGAppearanceEnabled() && HGAppearanceFlag(@"fonts.enabled") && root.window;
     if(!enabled && !HGATexts.count)return;
     for(UIView *view in HGADescendants(root,180)) {
-        if(objc_getAssociatedObject(view,&HGAPadTrayFontKey))continue;
         UIFont *font=HGAGetFont(view);if(!font)continue;
         if([view isKindOfClass:UITextField.class] && ([(UITextField *)view isSecureTextEntry] || view.isFirstResponder))continue;
         if([view isKindOfClass:UITextView.class] && ([(UITextView *)view isEditable] || view.isFirstResponder))continue;
@@ -1046,6 +1169,14 @@ static CGRect HGAPadMetalPictureRect(UIView *renderer,CGRect picture) {
     return CGRectMake((size.width-fitted.width)/2,(size.height-fitted.height)/2,fitted.width,fitted.height);
 }
 
+static BOOL HGAPadRendererHasOnlyMetalSubviews(UIView *renderer) {
+    Class metalCls=objc_lookUpClass("TTMetalView");
+    if(!renderer || !metalCls || !renderer.subviews.count)return NO;
+    for(UIView *sub in renderer.subviews)
+        if(![sub isKindOfClass:metalCls])return NO;
+    return YES;
+}
+
 // The engine can bind its render view before either it or the first cell has
 // a window. By the time the feed is mounted the frame getters can already be
 // correct while the actual render view and poster still carry the old rect.
@@ -1055,19 +1186,27 @@ static void HGAPadRepairCellPoster(UIView *canvas) {
     UIImageView *cover=HGReadObjectGetter(canvas,"coverImageView");
     if(![cover isKindOfClass:UIImageView.class] || cover.layer.mask || !CGAffineTransformIsIdentity(cover.transform))return;
     UIView *holder=cover.superview;
-    if(holder!=canvas) {
-        if(holder.superview!=canvas || holder.class!=UIView.class || holder.subviews.count!=1 ||
-           !CGAffineTransformIsIdentity(holder.transform))return;
-        CGRect before=holder.frame, after=HGAPadFeedPlayerRect(canvas,before);
-        if(!CGRectEqualToRect(before,after)) {
-            BOOL fills=CGRectEqualToRect(cover.frame,holder.bounds);
-            holder.frame=after;
-            if(fills)cover.frame=holder.bounds;
+    [UIView performWithoutAnimation:^{
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        if(holder!=canvas) {
+            if(holder.superview!=canvas || holder.class!=UIView.class || holder.subviews.count!=1 ||
+               !CGAffineTransformIsIdentity(holder.transform)) {
+                [CATransaction commit];
+                return;
+            }
+            CGRect before=holder.frame, after=HGAPadFeedPlayerRect(canvas,before);
+            if(!CGRectEqualToRect(before,after)) {
+                BOOL fills=CGRectEqualToRect(cover.frame,holder.bounds);
+                holder.frame=after;
+                if(fills)cover.frame=holder.bounds;
+            }
         }
-    }
-    CGRect native=[holder convertRect:cover.frame toView:canvas];
-    CGRect target=HGAPadFeedPlayerRect(canvas,native);
-    if(!CGRectEqualToRect(target,native))cover.frame=[canvas convertRect:target toView:holder];
+        CGRect native=[holder convertRect:cover.frame toView:canvas];
+        CGRect target=HGAPadFeedPlayerRect(canvas,native);
+        if(!CGRectEqualToRect(target,native))cover.frame=[canvas convertRect:target toView:holder];
+        [CATransaction commit];
+    }];
 }
 
 static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
@@ -1089,30 +1228,35 @@ static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
     HGAPlayerState(player,YES).checkedLandscapePage=size;
     UIView *cover=HGReadObjectGetter(player,"coverImageView");
     Class rendererClass=objc_lookUpClass("TTPlayerView");
-    for(UIView *child in player.subviews) {
-        CGRect current=child.frame;
-        BOOL renderer=[child isKindOfClass:rendererClass];
-        if(!CGAffineTransformIsIdentity(child.transform))continue;
-        if(fabs(current.size.width-window.height)<=1 && fabs(current.origin.x)<=1 &&
-           (renderer || child==cover || [cover isDescendantOfView:child] ||
-            child==HGReadObjectGetter(player,"playerViewMaskView") || child==HGReadObjectGetter(player,"playerViewContainerView"))) {
-            CGRect target=HGAPadFeedPlayerRect(renderer ? child : player,current);
-            if(!CGRectEqualToRect(current,target)) {
-                BOOL posterFills=cover.superview==child && CGRectEqualToRect(cover.frame,child.bounds);
-                child.frame=target;
-                if(posterFills)cover.frame=child.bounds;
-                [child setNeedsLayout];
+    [UIView performWithoutAnimation:^{
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        for(UIView *child in player.subviews) {
+            CGRect current=child.frame;
+            BOOL renderer=[child isKindOfClass:rendererClass];
+            if(!CGAffineTransformIsIdentity(child.transform))continue;
+            if(fabs(current.size.width-window.height)<=1 && fabs(current.origin.x)<=1 &&
+               (renderer || child==cover || [cover isDescendantOfView:child] ||
+                child==HGReadObjectGetter(player,"playerViewMaskView") || child==HGReadObjectGetter(player,"playerViewContainerView"))) {
+                CGRect target=HGAPadFeedPlayerRect(renderer ? child : player,current);
+                if(!CGRectEqualToRect(current,target)) {
+                    BOOL posterFills=cover.superview==child && CGRectEqualToRect(cover.frame,child.bounds);
+                    child.frame=target;
+                    if(posterFills)cover.frame=child.bounds;
+                    [child setNeedsLayout];
+                }
+            }
+            if(renderer && HGAPadRendererHasOnlyMetalSubviews(child)) {
+                for(UIView *surface in child.subviews) {
+                    if(!surface.layer.mask && CGAffineTransformIsIdentity(surface.transform)) {
+                        CGRect old=surface.frame, fitted=HGAPadMetalPictureRect(child,old);
+                        if(!CGRectEqualToRect(old,fitted))surface.frame=fitted;
+                    }
+                }
             }
         }
-        if(renderer && child.subviews.count==1) {
-            UIView *surface=child.subviews.firstObject;
-            if([surface isKindOfClass:objc_lookUpClass("TTMetalView")] && !surface.layer.mask &&
-               CGAffineTransformIsIdentity(surface.transform)) {
-                CGRect old=surface.frame, fitted=HGAPadMetalPictureRect(child,old);
-                if(!CGRectEqualToRect(old,fitted))surface.frame=fitted;
-            }
-        }
-    }
+        [CATransaction commit];
+    }];
 }
 
 static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
@@ -1131,69 +1275,74 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
     CGRect targetBounds=cell ? cell.bounds : (canvas.superview ? canvas.superview.bounds : CGRectZero);
     CGFloat targetW=CGRectGetWidth(targetBounds),targetH=CGRectGetHeight(targetBounds);
     if(targetW<600.0 || targetH<500.0 || fabs(targetW-targetH)<=2.0)return NO;
-    BOOL changed=NO;
-    if(cell && !CGRectEqualToRect(cell.contentView.frame,cell.bounds)) {
-        cell.contentView.frame=cell.bounds;
-        changed=YES;
-    }
-    NSArray<UIView *> *candidates=canvas ? @[canvas] : HGADescendants(cell,12);
-    for(UIView *sub in candidates) {
-        if(![sub isKindOfClass:cellViewCls])continue;
-        if(fabs(sub.frame.origin.x)<1.0 && fabs(sub.frame.origin.y)<1.0 && CGRectGetWidth(sub.frame)>=600.0 &&
-           (fabs(CGRectGetWidth(sub.frame)-targetW)>2.0 || fabs(CGRectGetHeight(sub.frame)-targetH)>2.0)) {
-            sub.frame=CGRectMake(0,0,targetW,targetH);
+    __block BOOL changed=NO;
+    [UIView performWithoutAnimation:^{
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        if(cell && !CGRectEqualToRect(cell.contentView.frame,cell.bounds)) {
+            cell.contentView.frame=cell.bounds;
             changed=YES;
         }
-        CGRect cvBounds=sub.bounds;
-        if(CGRectGetWidth(cvBounds)<600.0 || CGRectGetHeight(cvBounds)<500.0)continue;
-        BOOL cellChildrenChanged=NO;
-        for(UIView *child in sub.subviews) {
-            BOOL isControl=HGAIsBottomControl(child) || (baseControlCls && [child isKindOfClass:baseControlCls]);
-            BOOL isPlayer=playerCls && [child isKindOfClass:playerCls];
-            BOOL isPlainWrapper=(child.class==UIView.class);
-            if(!(isControl || isPlayer || isPlainWrapper))continue;
-            if(fabs(child.frame.origin.x)<1.0 && fabs(child.frame.origin.y)<1.0 && CGRectGetWidth(child.frame)>=600.0 &&
-               (fabs(CGRectGetWidth(child.frame)-CGRectGetWidth(cvBounds))>2.0 ||
-                fabs(CGRectGetHeight(child.frame)-CGRectGetHeight(cvBounds))>2.0)) {
-                child.frame=cvBounds;
-                [child setNeedsLayout];
-                if(isControl)[child layoutIfNeeded];
-                cellChildrenChanged=YES;
+        NSArray<UIView *> *candidates=canvas ? @[canvas] : HGADescendants(cell,12);
+        for(UIView *sub in candidates) {
+            if(![sub isKindOfClass:cellViewCls])continue;
+            if(fabs(sub.frame.origin.x)<1.0 && fabs(sub.frame.origin.y)<1.0 && CGRectGetWidth(sub.frame)>=600.0 &&
+               (fabs(CGRectGetWidth(sub.frame)-targetW)>2.0 || fabs(CGRectGetHeight(sub.frame)-targetH)>2.0)) {
+                sub.frame=CGRectMake(0,0,targetW,targetH);
+                changed=YES;
             }
-            if(isPlayer) {
-                if(cellChildrenChanged) {
-                    HGAPadInvokeVoidIfPresent(child,"updatePlayerLayout");
-                    HGAPadInvokeVoidIfPresent(child,"refreshPlayerViewLayout");
+            CGRect cvBounds=sub.bounds;
+            if(CGRectGetWidth(cvBounds)<600.0 || CGRectGetHeight(cvBounds)<500.0)continue;
+            BOOL cellChildrenChanged=NO;
+            for(UIView *child in sub.subviews) {
+                BOOL isControl=HGAIsBottomControl(child) || (baseControlCls && [child isKindOfClass:baseControlCls]);
+                BOOL isPlayer=playerCls && [child isKindOfClass:playerCls];
+                BOOL isPlainWrapper=(child.class==UIView.class);
+                if(!(isControl || isPlayer || isPlainWrapper))continue;
+                if(fabs(child.frame.origin.x)<1.0 && fabs(child.frame.origin.y)<1.0 && CGRectGetWidth(child.frame)>=600.0 &&
+                   (fabs(CGRectGetWidth(child.frame)-CGRectGetWidth(cvBounds))>2.0 ||
+                    fabs(CGRectGetHeight(child.frame)-CGRectGetHeight(cvBounds))>2.0)) {
+                    child.frame=cvBounds;
                     [child setNeedsLayout];
-                    [child layoutIfNeeded];
+                    if(isControl)[child layoutIfNeeded];
+                    cellChildrenChanged=YES;
                 }
-                HGAPadRepairMountedMedia(child,NO);
-            } else if(isPlainWrapper && playerCls) {
-                for(UIView *grand in child.subviews) {
-                    if(![grand isKindOfClass:playerCls])continue;
-                    if(fabs(grand.frame.origin.x)<1.0 && fabs(grand.frame.origin.y)<1.0 && CGRectGetWidth(grand.frame)>=600.0 &&
-                       (fabs(CGRectGetWidth(grand.frame)-CGRectGetWidth(cvBounds))>2.0 ||
-                        fabs(CGRectGetHeight(grand.frame)-CGRectGetHeight(cvBounds))>2.0)) {
-                        grand.frame=cvBounds;
-                        HGAPadInvokeVoidIfPresent(grand,"updatePlayerLayout");
-                        HGAPadInvokeVoidIfPresent(grand,"refreshPlayerViewLayout");
-                        [grand setNeedsLayout];
-                        [grand layoutIfNeeded];
-                        cellChildrenChanged=YES;
+                if(isPlayer) {
+                    if(cellChildrenChanged) {
+                        HGAPadInvokeVoidIfPresent(child,"updatePlayerLayout");
+                        HGAPadInvokeVoidIfPresent(child,"refreshPlayerViewLayout");
+                        [child setNeedsLayout];
+                        [child layoutIfNeeded];
                     }
-                    HGAPadRepairMountedMedia(grand,NO);
+                    HGAPadRepairMountedMedia(child,NO);
+                } else if(isPlainWrapper && playerCls) {
+                    for(UIView *grand in child.subviews) {
+                        if(![grand isKindOfClass:playerCls])continue;
+                        if(fabs(grand.frame.origin.x)<1.0 && fabs(grand.frame.origin.y)<1.0 && CGRectGetWidth(grand.frame)>=600.0 &&
+                           (fabs(CGRectGetWidth(grand.frame)-CGRectGetWidth(cvBounds))>2.0 ||
+                            fabs(CGRectGetHeight(grand.frame)-CGRectGetHeight(cvBounds))>2.0)) {
+                            grand.frame=cvBounds;
+                            HGAPadInvokeVoidIfPresent(grand,"updatePlayerLayout");
+                            HGAPadInvokeVoidIfPresent(grand,"refreshPlayerViewLayout");
+                            [grand setNeedsLayout];
+                            [grand layoutIfNeeded];
+                            cellChildrenChanged=YES;
+                        }
+                        HGAPadRepairMountedMedia(grand,NO);
+                    }
                 }
             }
+            if(changed || cellChildrenChanged) {
+                HGAPadInvokeVoidIfPresent(sub,"updatePlayerSuperViewLayout");
+                HGAPadInvokeVoidIfPresent(sub,"layoutVideoView");
+                HGAPadInvokeVoidIfPresent(sub,"refreshCellViewLayoutForResizing");
+                HGAPadRepairCellPoster(sub);
+                [sub setNeedsLayout];
+                changed=YES;
+            }
         }
-        if(changed || cellChildrenChanged) {
-            HGAPadInvokeVoidIfPresent(sub,"updatePlayerSuperViewLayout");
-            HGAPadInvokeVoidIfPresent(sub,"layoutVideoView");
-            HGAPadInvokeVoidIfPresent(sub,"refreshCellViewLayoutForResizing");
-            HGAPadRepairCellPoster(sub);
-            [sub setNeedsLayout];
-            changed=YES;
-        }
-    }
+        [CATransaction commit];
+    }];
     return changed;
 }
 

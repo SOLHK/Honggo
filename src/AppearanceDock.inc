@@ -147,6 +147,7 @@ static char HGAFeedDockItemPartKey;
 @property(nonatomic) CGFloat feedCompactCapsuleWidth;
 @property(nonatomic) CGFloat feedExtraScale;
 @property(nonatomic) NSInteger feedLastSelectedTab;
+@property(nonatomic) NSInteger feedLastOrientation;
 @property(nonatomic) BOOL feedControlsHidden;
 @property(nonatomic) BOOL feedLightSurface;
 @property(nonatomic) BOOL sidebarSuspended;
@@ -441,7 +442,8 @@ static void HGAInvalidateDockDependentLayout(UIWindow *window) {
     BOOL sync=HGAppearanceFlag(@"player.episodeDockWidth") ||
         (window && CGRectGetWidth(window.bounds)>=600);
     for(UIView *view in HGAManaged.allObjects) {
-        if(view.window==window && (HGAIsBottomControl(view) || (sync && [HGARole(view) isEqual:@"episodes"])))
+        if(view.window==window && (HGAIsBottomControl(view) ||
+           (sync && ([HGARole(view) isEqual:@"episodes"] || [HGARole(view) isEqual:@"progress"]))))
             [view setNeedsLayout];
     }
 }
@@ -807,6 +809,7 @@ static void HGADockSetViewGeometry(UIView *view,CGAffineTransform transform,CGPo
         _feedSystemBaseScale=1.0;
         _feedExtraScale=1.0;
         _feedLastSelectedTab=NSNotFound;
+        _feedLastOrientation=-1;
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleApplicationDidEnterBackground:)
             name:UIApplicationDidEnterBackgroundNotification object:nil];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleApplicationDidBecomeActive:)
@@ -2014,10 +2017,13 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             _feedSpring.siriai=(collapseMode==HGADockCollapseModeSiriai) ? 1 : 0;
             NSInteger selected=[self selectedCanonicalTab];
             BOOL landscape=bar.window && CGRectGetWidth(bar.window.bounds)>CGRectGetHeight(bar.window.bounds);
+            NSInteger orientation=landscape ? 1 : 0;
+            BOOL orientationChanged=(self.feedLastOrientation>=0 && self.feedLastOrientation!=orientation);
+            self.feedLastOrientation=orientation;
             BOOL wasColdStart=(self.feedLastSelectedTab==NSNotFound);
             BOOL tabChanged=(!wasColdStart && selected!=NSNotFound && selected!=self.feedLastSelectedTab);
-            DKFeedTabSyncAction syncAction=DKFeedResolveTabSyncAction(0,tabChanged ? 1 : 0,_feedSpring.following ? 1 : 0);
-            if(self.hidden || landscape) {
+            DKFeedTabSyncAction syncAction=DKFeedResolveTabSyncAction(orientationChanged ? 1 : 0,tabChanged ? 1 : 0,_feedSpring.following ? 1 : 0);
+            if(self.hidden) {
                 [self cancelActiveFeedObserverIfNeeded];
                 [self setFeedCompact:NO animated:NO];
             } else if(syncAction!=DKFeedTabSyncKeep) {
@@ -2025,7 +2031,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
                 // Keep spring expansion smooth on tab switches instead of hard-snapping.
                 [self setFeedCompact:NO animated:(syncAction==DKFeedTabSyncResetAnimate)];
             }
-            if(wasColdStart || tabChanged || modeChanged) {
+            if(wasColdStart || tabChanged || modeChanged || orientationChanged) {
                 dispatch_async(dispatch_get_main_queue(),^{
                     [HGADockScrollObserver.shared scanWindowsForMountedScrollViews];
                 });
@@ -2043,6 +2049,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             if(selected!=NSNotFound)self.feedLastSelectedTab=selected;
         } else {
             self.feedLastSelectedTab=NSNotFound;
+            self.feedLastOrientation=-1;
         }
         [self renderGeometry];
         HGRecordCapability(@"appearance.dock.navigation",@{@"module":@"appearance",@"state":@"installed",@"reason":@"native control actions mapped; host retains navigation decisions"});
@@ -2474,6 +2481,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         [self resetFeedMotionState];
         self.appliedCollapseMode=HGADockCollapseModeOff;
         self.feedLastSelectedTab=NSNotFound;
+        self.feedLastOrientation=-1;
         if(preserveSystem) {
             [self endQuietLens];
             UIView *wrapper=self.systemWrapper;
@@ -4156,7 +4164,7 @@ static char HGAFeedPanAttachedKey;
         if(v.hidden || v.alpha<=0.01)return nil;
     }
     CGRect winBounds=win.bounds;
-    if(CGRectGetHeight(winBounds)<=CGRectGetWidth(winBounds))return nil;
+    if(CGRectIsEmpty(winBounds))return nil;
     CGRect inWin=[feed convertRect:feed.bounds toView:win];
     if(HGFeedSidebarOwnsLayout(win) || HGAWindowHasActionSheet(win) || HGAWindowHasModalTransitionOverlay(win,feed))return nil;
     Class videoFeedCls=objc_lookUpClass("FQVCollectionView");

@@ -73,15 +73,42 @@ static NSUInteger nativeGameInitializations;
 @property(nonatomic) NSUInteger cacheLookups;
 @property(nonatomic) NSUInteger requests;
 - (BOOL)checkHomePageAdBasicReqRulesWithEpisodeIndex:(NSInteger)index;
+- (BOOL)shouldRequestShortVideoAd;
+- (BOOL)shouldRequestPauseAd;
+- (BOOL)shouldRequestPatchAd;
 - (NSString *)homepageCard:(NSString *)card cached:(BOOL)cached;
 @end
 @implementation BDADShortVideoCommonAdManager
 - (BOOL)checkHomePageAdBasicReqRulesWithEpisodeIndex:(NSInteger)index {return index>0;}
+- (BOOL)shouldRequestShortVideoAd {return YES;}
+- (BOOL)shouldRequestPauseAd {return YES;}
+- (BOOL)shouldRequestPatchAd {return YES;}
 - (NSString *)homepageCard:(NSString *)card cached:(BOOL)cached {
     if (![self checkHomePageAdBasicReqRulesWithEpisodeIndex:3]) return nil;
     self.cacheLookups++;
     if (!cached) self.requests++;
     return card;
+}
+@end
+
+@interface BDADShortVideoAdStrategyImp : NSObject
+- (BOOL)shouldRequestShortVideoAd:(id)context;
+- (BOOL)shouldRequestPauseAd:(id)context;
+- (BOOL)shouldRequestPatchAd:(id)context;
+@end
+@implementation BDADShortVideoAdStrategyImp
+- (BOOL)shouldRequestShortVideoAd:(id)context {return context!=nil;}
+- (BOOL)shouldRequestPauseAd:(id)context {return context!=nil;}
+- (BOOL)shouldRequestPatchAd:(id)context {return context!=nil;}
+@end
+
+@interface BDADShortVideoNewManager : NSObject
+- (BOOL)isDisableRequestAd:(NSInteger)adType reason:(id *)reason;
+@end
+@implementation BDADShortVideoNewManager
+- (BOOL)isDisableRequestAd:(NSInteger)adType reason:(id *)reason {
+    if(reason)*reason=@"nativeAllowed";
+    return NO;
 }
 @end
 
@@ -643,6 +670,26 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
         [source reqVideoDataIfNeedWithCellViewDataArr:@[title] beforeBuild:nil completion:^{done++;}];
     [self check:done==5 && [source.requestedOffsets isEqual:@[@0,@1,@2,@3]]
         name:@"a failed refill completes both builds and never retries the same cursor"];
+
+    // Rapid empty-page refill burst cap (streak >= 4 within 5.0s stops automatic load-more):
+    SSShortVideoRecommendOutterListDataSource *burstSource=[SSShortVideoRecommendOutterListDataSource new];
+    burstSource.hasMore=YES;burstSource.nextOffset=10;
+    burstSource.requestedOffsets=[NSMutableArray array];burstSource.replies=[NSMutableArray array];
+    for(NSInteger c=11;c<=18;c++) {
+        SSShortVideoRecommendOutterCellChangeResult *r=[SSShortVideoRecommendOutterCellChangeResult new];
+        r.success=YES;r.nextOffset=c;r.hasMore=YES;
+        r.cellViewData=[HGKeywordFixtureCell new];r.cellViewData.cellData=@[title];
+        [burstSource.replies addObject:r];
+    }
+    for(NSUInteger attempt=0;attempt<7;attempt++)
+        [burstSource reqVideoDataIfNeedWithCellViewDataArr:@[title] beforeBuild:nil completion:nil];
+    [self check:burstSource.requestedOffsets.count==4 &&
+        [burstSource.requestedOffsets isEqual:@[@10,@11,@12,@13]]
+        name:@"rapid consecutive empty pages cap automatic load-more refills at four to avoid rate-limit bursts"];
+    [burstSource reqVideoDataIfNeedWithCellViewDataArr:@[keep] beforeBuild:nil completion:nil];
+    [burstSource reqVideoDataIfNeedWithCellViewDataArr:@[title] beforeBuild:nil completion:nil];
+    [self check:burstSource.requestedOffsets.count==5
+        name:@"a non-empty page resets the empty-page streak and allows normal refill again"];
     HGAppearanceSet(@"video.blockedKeywords",@[],nil);
     HGKeywordFixtureCell *recPeople=[HGKeywordFixtureCell new];
     recPeople.isRecommendPeople=YES;
@@ -1156,10 +1203,16 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     HGInstallAds();
     [self checkVideoKeywords];
     BDADShortVideoCommonAdManager *homepageAds=[BDADShortVideoCommonAdManager new];
+    BDADShortVideoAdStrategyImp *strategy=[BDADShortVideoAdStrategyImp new];
+    BDADShortVideoNewManager *newMgr=[BDADShortVideoNewManager new];
+    id disableReason=nil;
     [self check:[[homepageAds homepageCard:@"quote" cached:YES] isEqual:@"quote"] &&
         [[homepageAds homepageCard:@"external-game" cached:NO] isEqual:@"external-game"] &&
+        [homepageAds shouldRequestShortVideoAd] && [homepageAds shouldRequestPauseAd] && [homepageAds shouldRequestPatchAd] &&
+        [strategy shouldRequestShortVideoAd:@"ctx"] && [strategy shouldRequestPauseAd:@"ctx"] && [strategy shouldRequestPatchAd:@"ctx"] &&
+        ![newMgr isDisableRequestAd:0 reason:&disableReason] && [disableReason isEqual:@"nativeAllowed"] &&
         homepageAds.cacheLookups==2 && homepageAds.requests==1
-        name:@"an explicit feed opt-out keeps the original homepage cache and request paths"];
+        name:@"an explicit feed opt-out keeps the original homepage cache and 7.4.7 request paths"];
     SSShortVideoInsertModel *sdk=[SSShortVideoInsertModel new];
     sdk.materielData=[HGAdMaterialFixture new];
     sdk.materielData.contentModel=[HGAdContentFixture new];
@@ -1210,13 +1263,22 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
         name:@"disabled patch filtering preserves the original ready callback"];
 
     [defaults setBool:YES forKey:@"HongguoGlass.feed"];
+    [defaults setBool:YES forKey:@"HongguoGlass.pause"];
     [defaults setBool:YES forKey:@"HongguoGlass.patch"];
     HGInstallAds();
+    id feedReason=nil,pauseReason=nil,patchReason=nil,otherReason=nil;
     [self check:![homepageAds homepageCard:@"quote" cached:YES] &&
         ![homepageAds homepageCard:@"external-game" cached:NO] &&
+        ![homepageAds shouldRequestShortVideoAd] && ![homepageAds shouldRequestPauseAd] && ![homepageAds shouldRequestPatchAd] &&
+        ![strategy shouldRequestShortVideoAd:@"ctx"] && ![strategy shouldRequestPauseAd:@"ctx"] && ![strategy shouldRequestPatchAd:@"ctx"] &&
+        [newMgr isDisableRequestAd:0 reason:&feedReason] && [feedReason isEqual:@"forbidPlayletAd"] &&
+        [newMgr isDisableRequestAd:1 reason:&pauseReason] && [pauseReason isEqual:@"forbidPlayletAd"] &&
+        [newMgr isDisableRequestAd:2 reason:&patchReason] && [patchReason isEqual:@"forbidPlayletAd"] &&
+        ![newMgr isDisableRequestAd:99 reason:&otherReason] && [otherReason isEqual:@"nativeAllowed"] &&
         homepageAds.cacheLookups==2 && homepageAds.requests==1
-        name:@"the recommendation gate omits the entire sponsored card before cache lookup or a fresh request"];
+        name:@"the recommendation gate and 7.4.7 strategy/new-manager gates decline feed, pause and patch ad requests before network traffic"];
     SSBizVideoAdInsertMaterielData *prepared=[SSBizVideoAdInsertMaterielData new];
+    SSShortVideoInsertModel *nonAdInsert=[SSShortVideoInsertModel new];
     BOOL preserved=YES;
     for (HGHomepageInsertFixture *queue in @[[FQVShortVideoListVCInsertComponent new],[FQVShortVideoListVCLandSpaceInsertComponent new]]) {
         prepared.isInShortVideoHomePage=YES;
@@ -1226,23 +1288,21 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
         preserved &= [queue insertModel:commercial videoIndex:7 isAfter:YES]==2 &&
             [queue insertModel:commercial videoDataModelUUID:8]==2 && !queue.accepted;
         prepared.isInShortVideoHomePage=NO;
-        preserved &= [queue insertModel:prepared videoIndex:7 isAfter:YES]==7 &&
-            [queue insertModel:@"ordinary drama" videoDataModelUUID:8]==8 && queue.accepted==2;
+        preserved &= [queue insertModel:prepared videoIndex:7 isAfter:YES]==2 &&
+            [queue insertModel:prepared videoDataModelUUID:8]==2 &&
+            [queue insertModel:@"ordinary drama" videoDataModelUUID:8]==8 && queue.accepted==1;
         sdk.materielData.contentModel.context=context;
-        for (NSNumber *scene in @[@2,@3]) {
+        for (NSNumber *scene in @[@0,@1,@2,@3,@4]) {
             context.sceneType=scene.integerValue;
             preserved &= [queue insertModel:sdk videoIndex:7 isAfter:YES]==2 &&
-                [queue insertModel:sdk videoDataModelUUID:8]==2 && queue.accepted==2;
-        }
-        for (NSNumber *scene in @[@1,@4]) {
-            context.sceneType=scene.integerValue;
-            preserved &= [queue insertModel:sdk videoIndex:7 isAfter:NO]==7 &&
-                [queue insertModel:sdk videoDataModelUUID:8]==8;
+                [queue insertModel:sdk videoDataModelUUID:8]==2 && queue.accepted==1;
         }
         sdk.materielData.contentModel.context=nil;
-        preserved &= [queue insertModel:sdk videoDataModelUUID:8]==8 && queue.accepted==7;
+        preserved &= [queue insertModel:sdk videoDataModelUUID:8]==2 &&
+            [queue insertModel:nonAdInsert videoIndex:7 isAfter:NO]==7 &&
+            [queue insertModel:nonAdInsert videoDataModelUUID:8]==8 && queue.accepted==3;
     }
-    [self check:preserved name:@"both queues reject a prepared homepage ad with the native decline result and preserve unrelated insertions"];
+    [self check:preserved name:@"both portrait and landscape queues reject homepage and inner-series ad models while preserving non-ad insertions"];
     [self checkNaturalAdInsertionEnabled:YES original:originalNaturalInsert];
     [self checkGameBindingHidden:YES];
     [self checkForwardingInterposers];

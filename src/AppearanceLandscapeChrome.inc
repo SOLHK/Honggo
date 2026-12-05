@@ -288,7 +288,6 @@ static void HGALandscapeApplyView(UIView *root) {
     }
     if(!kind)return;
     BOOL options=[kind isEqual:@"FQVShortVideoLandscapeBottomRightView"];
-    if(options)HGAApplyPadTrayCaptions(root,YES);
     NSMapTable<UIView *,HGALandscapeSurface *> *states=objc_getAssociatedObject(root,&HGALandscapeSurfacesKey);
     // Native landscape builds its HUD before revealing it through alpha-only
     // animations. Its original controls and groups own visibility.
@@ -397,9 +396,18 @@ static void HGALandscapeApplyView(UIView *root) {
             UIButton *option=(UIButton *)target;
             UILabel *label=option.titleLabel;
             CGFloat text=option.currentAttributedTitle.length ? option.currentAttributedTitle.size.width :
-                [option.currentTitle sizeWithAttributes:@{NSFontAttributeName:label.font}].width;
+                (label.font ? [option.currentTitle sizeWithAttributes:@{NSFontAttributeName:label.font}].width : 0);
+            CGRect contentUnion=CGRectNull;
+            if(option.imageView.image && !option.imageView.hidden && !CGRectIsEmpty(option.imageView.bounds))
+                contentUnion=[option.imageView convertRect:option.imageView.bounds toView:option];
+            if(label && !label.hidden && (option.currentTitle.length || option.currentAttributedTitle.length)) {
+                CGRect lr=[label convertRect:label.bounds toView:option];
+                lr.size.width=MAX(CGRectGetWidth(lr),ceil(text));
+                contentUnion=CGRectIsNull(contentUnion) ? lr : CGRectUnion(contentUnion,lr);
+            }
+            CGFloat contentW=CGRectIsNull(contentUnion) ? ceil(text) : MAX(ceil(text),ceil(CGRectGetWidth(contentUnion)));
             UIStackView *stack=[target.superview isKindOfClass:UIStackView.class] ? (UIStackView *)target.superview : nil;
-            size.width=HGALandscapeSlotWidth(target,stack.arrangedSubviews ?: targets,MAX(48,ceil(text)+20));
+            size.width=HGALandscapeSlotWidth(target,stack.arrangedSubviews ?: targets,MAX(52,contentW+20));
         } else if (target==input || inflow || target==next) {
             size.width=MAX(diameter,CGRectGetWidth(target.bounds)+(target==input ? 0 : 8));
         } else if (biz) {
