@@ -2170,7 +2170,9 @@ static void HGRunDockSelectionColorChecks(SSTabBarController *host) {
     CGRect savedWinBounds = savedHostWinFrameOwner.bounds;
     if (savedHostWinFrameOwner) savedHostWinFrameOwner.bounds = CGRectMake(0, 0, 1180, 820);
     Class feedCls = NSClassFromString(@"FQVCollectionView") ?: UIScrollView.class;
-    UIScrollView *landFeed = [[feedCls alloc] initWithFrame:CGRectMake(0, 0, 1180, 766)];
+    UIScrollView *landFeed = [feedCls isSubclassOfClass:UICollectionView.class]
+        ? [[feedCls alloc] initWithFrame:CGRectMake(0, 0, 1180, 766) collectionViewLayout:[UICollectionViewFlowLayout new]]
+        : [[feedCls alloc] initWithFrame:CGRectMake(0, 0, 1180, 766)];
     landFeed.contentSize = CGSizeMake(1180, 2298);
     landFeed.alwaysBounceVertical = YES;
     [padHost.view insertSubview:landFeed belowSubview:padBar];

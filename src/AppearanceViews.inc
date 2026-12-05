@@ -174,8 +174,28 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
 - (void)requestMaterialRefresh {
     if(!_materialSignature || [self currentMaterialKey]!=_materialKey)[self setNeedsLayout];
 }
+- (void)captureFlexRecognizersOnHost:(UIView *)gestureHost before:(NSSet<UIGestureRecognizer *> *)beforeGRs {
+    if(!gestureHost || !self.effect)return;
+    NSMutableSet<UIGestureRecognizer *> *added=[NSMutableSet set];
+    for(UIGestureRecognizer *gr in gestureHost.gestureRecognizers) {
+        if(![beforeGRs containsObject:gr])[added addObject:gr];
+    }
+    if(added.count) {
+        if(self.ownedFlexRecognizers.count && self.trackedFlexHost==gestureHost)
+            [added unionSet:self.ownedFlexRecognizers];
+        self.ownedFlexRecognizers=added;
+        self.trackedFlexHost=gestureHost;
+        if(!HGASharedFlexMaterials)HGASharedFlexMaterials=[NSHashTable weakObjectsHashTable];
+        [HGASharedFlexMaterials addObject:self];
+    }
+}
 - (void)layoutSubviews {
+    UIView *preHost=self.interactiveGlass ? [self _flexInteractionGestureView] : nil;
+    BOOL preShared=[self usesSharedFlexTouchHost:preHost] && self.effect!=nil;
+    NSSet<UIGestureRecognizer *> *preGRs=preShared ?
+        [NSSet setWithArray:preHost.gestureRecognizers ?: @[]] : nil;
     [super layoutSubviews];
+    if(preShared)[self captureFlexRecognizersOnHost:preHost before:preGRs];
     if(!self.window || CGRectIsEmpty(self.bounds))return;
     BOOL native=self.untintedGlass && HGAUsesNativeGlass(self.style);
     if (@available(iOS 26.0,*)) {
@@ -280,16 +300,10 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
         [NSSet setWithArray:gestureHost.gestureRecognizers ?: @[]] : nil;
     self.effect=effect;
     if(sharedHost && effect) {
-        NSMutableSet<UIGestureRecognizer *> *added=[NSMutableSet set];
-        for(UIGestureRecognizer *gr in gestureHost.gestureRecognizers) {
-            if(![beforeGRs containsObject:gr])[added addObject:gr];
-        }
-        if(added.count) {
-            self.ownedFlexRecognizers=added;
-            self.trackedFlexHost=gestureHost;
-            if(!HGASharedFlexMaterials)HGASharedFlexMaterials=[NSHashTable weakObjectsHashTable];
-            [HGASharedFlexMaterials addObject:self];
-        }
+        // UIKit attaches UIGlassEffect's interactive flex recognizer to
+        // _flexInteractionGestureView during UIVisualEffectView's layout pass.
+        [super layoutSubviews];
+        [self captureFlexRecognizersOnHost:gestureHost before:beforeGRs];
     }
     if(![self.contentView.backgroundColor isEqual:color])self.contentView.backgroundColor=color;
 }
@@ -1063,6 +1077,12 @@ static void HGAApplyTypography(UIView *root) {
     if(!appEnabled && !HGATexts.count)return;
     NSUInteger limit=[root isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerCellView")] ? 420 : 180;
     for(UIView *view in HGADescendants(root,limit)) {
+        CGFloat targetSize=appEnabled ? HGAPlayerHarmonizedTargetSize(view) : 0;
+        BOOL shouldApply=customEnabled || targetSize>0;
+        if(!shouldApply) {
+            if(objc_getAssociatedObject(view,&HGATextKey))HGARestoreText(view);
+            continue;
+        }
         UIFont *font=HGAGetFont(view);
         NSAttributedString *rich=HGAGetRichText(view);
         if(!font && HGAIsYYLabel(view) && rich.length) {
@@ -1072,9 +1092,6 @@ static void HGAApplyTypography(UIView *root) {
         if(!font)continue;
         if([view isKindOfClass:UITextField.class] && ([(UITextField *)view isSecureTextEntry] || view.isFirstResponder))continue;
         if([view isKindOfClass:UITextView.class] && ([(UITextView *)view isEditable] || view.isFirstResponder))continue;
-        CGFloat targetSize=appEnabled ? HGAPlayerHarmonizedTargetSize(view) : 0;
-        BOOL shouldApply=customEnabled || targetSize>0;
-        if(!shouldApply){HGARestoreText(view);continue;}
         HGATextState *s=objc_getAssociatedObject(view,&HGATextKey);
         if(s && rich && ![rich isEqual:s.richApplied]) {s.richSource=rich;s.source=font;}
         else if(s && !rich && ![font isEqual:s.applied])s.source=font;

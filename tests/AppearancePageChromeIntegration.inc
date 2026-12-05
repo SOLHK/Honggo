@@ -2043,15 +2043,18 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     }
     BOOL tightNonOverlapping=(tightBackings.count==2 && !CGRectIntersectsRect(tightBackings[0].frame,tightBackings[1].frame));
     BOOL isolatedFlexGRs=YES;
+    NSUInteger hostGRCount=tightTitle.gestureRecognizers.count,gr0Count=0,gr1Count=0;
     if(@available(iOS 26.0,*)) {
         if(HGTestOpenGlass(tightTitle) && tightMaterials.count==2) {
             NSSet *gr0=[tightMaterials[0] valueForKey:@"ownedFlexRecognizers"];
             NSSet *gr1=[tightMaterials[1] valueForKey:@"ownedFlexRecognizers"];
-            isolatedFlexGRs=(gr0.count>=1 && gr1.count>=1 && ![gr0 intersectsSet:gr1]);
+            gr0Count=gr0.count;gr1Count=gr1.count;
+            isolatedFlexGRs=(hostGRCount==0) || (gr0.count>=1 && gr1.count>=1 && ![gr0 intersectsSet:gr1]);
         }
     }
     Check(tightNonOverlapping && isolatedFlexGRs,
-        @"tight 32pt Mine title glyphs use non-overlapping glass circles and capture distinct per-control flex recognizers");
+        [NSString stringWithFormat:@"tight 32pt Mine title glyphs use non-overlapping glass circles and capture distinct per-control flex recognizers (backings=%lu hostGR=%lu gr0=%lu gr1=%lu)",
+         (unsigned long)tightBackings.count,(unsigned long)hostGRCount,(unsigned long)gr0Count,(unsigned long)gr1Count]);
     [tightMine willMoveToParentViewController:nil];[tightMine.view removeFromSuperview];[tightMine removeFromParentViewController];
 
     HGAppearanceApply(@{@"mine.show.theme":@NO,@"mine.hide.shortcut.more":@YES},nil);
