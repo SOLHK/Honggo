@@ -10,6 +10,27 @@
 - (id)videoDataModel {return self;}
 - (BOOL)enterCleanMode:(BOOL)enabled {self.cleanChanges++;self.isCleanMode=enabled;return YES;}
 @end
+@interface SSShortVideoAboveProgressViewManager : NSObject
+@property(nonatomic,weak) id videoDataModel,currentPlayModel;
+@property(nonatomic,weak) UIView *distributionView;
+@property(nonatomic) BOOL isSeriesEntryVisible;
+@property(nonatomic) NSUInteger opens;
+- (void)configDistributionView:(id)config;
+- (void)distributionViewDidClick;
+@end
+@implementation SSShortVideoAboveProgressViewManager
+- (id)vcContext {return self;}
+- (void)configDistributionView:(id)config {}
+- (void)distributionViewDidClick {self.opens++;}
+@end
+@interface HGARightEpisodePanFixture : UIPanGestureRecognizer
+@property(nonatomic) UIGestureRecognizerState phase;
+@property(nonatomic) CGPoint travel;
+@end
+@implementation HGARightEpisodePanFixture
+- (UIGestureRecognizerState)state {return self.phase;}
+- (CGPoint)translationInView:(UIView *)view {return self.travel;}
+@end
 @interface HGAGestureCommentFixture : SSShortVideoRightInteractionCommentView
 @property(nonatomic) NSUInteger opens;
 @end
@@ -41,7 +62,56 @@
 @protocol HGAGestureFixtureActions <UIGestureRecognizerDelegate>
 - (void)pinched:(UIPinchGestureRecognizer *)pinch;
 - (void)tapped:(UITapGestureRecognizer *)tap;
+- (void)swipedRight:(UIPanGestureRecognizer *)pan;
 @end
+static void HGACheckLandscapeEpisodeAndTray(void) {
+    NSDictionary *saved=HGAppearanceValues();
+    HGAppearanceApply(@{@"enabled":@YES,@"gestures.landscapeRightEpisode":@YES,@"fonts.enabled":@NO},nil);
+    CGRect landscape=CGRectMake(0,0,1180,820),portrait=CGRectMake(0,0,820,1180);
+    UIWindow *window=[[UIWindow alloc] initWithFrame:landscape];
+    window.rootViewController=[UIViewController new];window.hidden=NO;window.bounds=landscape;
+    HGAGesturePlayerFixture *player=[[HGAGesturePlayerFixture alloc] initWithFrame:landscape];
+    [window.rootViewController.view addSubview:player];
+    UIView *entry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(100,700,282,36)];
+    [player addSubview:entry];
+    SSShortVideoAboveProgressViewManager *manager=[SSShortVideoAboveProgressViewManager new];
+    manager.videoDataModel=player;manager.currentPlayModel=player;manager.distributionView=entry;manager.isSeriesEntryVisible=YES;
+    [manager configDistributionView:nil];HGAppearanceProcessView(player);
+    UIPanGestureRecognizer *installed=nil;
+    for(UIGestureRecognizer *gesture in player.gestureRecognizers)
+        if([gesture.name isEqual:@"Honggo.LandscapeRightEpisode"])installed=(id)gesture;
+    id<HGAGestureFixtureActions> driver=(id)installed.delegate;
+    HGARightEpisodePanFixture *pan=[HGARightEpisodePanFixture new];
+    void (^swipe)(CGFloat,CGFloat)=^(CGFloat x,CGFloat y){
+        pan.phase=UIGestureRecognizerStateBegan;[driver swipedRight:pan];
+        pan.travel=CGPointMake(x,y);pan.phase=UIGestureRecognizerStateEnded;[driver swipedRight:pan];
+    };
+    swipe(-80,2);swipe(12,92);swipe(20,2);swipe(84,4);
+    Check(installed && manager.opens==1,@"only a deliberate landscape right swipe opens the mounted native series entry");
+    manager.currentPlayModel=nil;swipe(84,4);manager.currentPlayModel=player;
+    entry.hidden=YES;swipe(84,4);entry.hidden=NO;manager.isSeriesEntryVisible=NO;swipe(84,4);
+    Check(manager.opens==1,@"hidden, non-episode, and recycled entries cannot handle a right swipe");
+    HGAPadTrayFixture *tray=[[HGAPadTrayFixture alloc] initWithFrame:CGRectMake(0,650,1180,80)];
+    [player addSubview:tray];
+    tray.playRateButton=[UIButton buttonWithType:UIButtonTypeCustom];tray.resolutionButton=[UIButton buttonWithType:UIButtonTypeCustom];
+    [tray.playRateButton setTitle:@"倍速" forState:UIControlStateNormal];
+    [tray.resolutionButton setTitle:@"720P" forState:UIControlStateNormal];
+    tray.cleanSwitchLabel=[UILabel new];[tray addSubview:tray.playRateButton];[tray addSubview:tray.resolutionButton];[tray addSubview:tray.cleanSwitchLabel];
+    UIFont *original=[UIFont boldSystemFontOfSize:21];
+    NSArray<UILabel *> *labels=@[tray.playRateButton.titleLabel,tray.resolutionButton.titleLabel,tray.cleanSwitchLabel];
+    for(UILabel *label in labels)label.font=original;
+    tray.playRateButton.frame=CGRectMake(50,0,86,28);CGRect hit=tray.playRateButton.frame;
+    HGAppearanceProcessView(tray);
+    Check(labels[0].font.pointSize==14 && labels[1].font.pointSize==14 && labels[2].font.pointSize==14 &&
+        [labels[2].font.fontName isEqual:original.fontName] && CGRectEqualToRect(hit,tray.playRateButton.frame),
+        @"all three iPad tray captions shrink in landscape while their typeface and hit area are preserved");
+    window.bounds=portrait;manager.isSeriesEntryVisible=YES;swipe(84,4);
+    HGAppearanceProcessView(player);HGAppearanceProcessView(tray);
+    Check(manager.opens==1 && ![player.gestureRecognizers containsObject:installed] &&
+        [labels[0].font isEqual:original] && [labels[1].font isEqual:original] && [labels[2].font isEqual:original],
+        @"portrait restores all native captions and removes the right episode gesture");
+    window.hidden=YES;HGAppearanceApply(saved,nil);
+}
 static BOOL HGAGestureChromeCovered(UIView *view) {
     CABasicAnimation *opacity=(id)[view.layer animationForKey:@"honggo.clean.opacity"];
     return [opacity.keyPath isEqual:@"opacity"] && [opacity.toValue isEqual:@0] && !view.userInteractionEnabled;
@@ -287,8 +357,9 @@ static void RunTransientPauseFlashChecks(UIView *root) {
     HGAppearanceApply(saved,nil);
 }
 static void RunPlayerGestureChecks(UIView *root) {
+    HGACheckLandscapeEpisodeAndTray();
     NSDictionary *saved=HGAppearanceValues();
-    HGAppearanceApply(@{@"enabled":@NO,@"gestures.pinchClean":@YES,@"gestures.doubleTapComments":@YES},nil);
+    HGAppearanceApply(@{@"enabled":@NO,@"gestures.landscapeRightEpisode":@NO,@"gestures.pinchClean":@YES,@"gestures.doubleTapComments":@YES},nil);
     UIViewController *host=(id)root.nextResponder;
     UIViewController *list=[NSClassFromString(@"FQVShortVideoListViewController") new];
     [host addChildViewController:list];list.view.frame=root.bounds;[root addSubview:list.view];

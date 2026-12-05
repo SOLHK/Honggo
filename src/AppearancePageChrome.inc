@@ -875,7 +875,8 @@ static id HGAMineSidebarSnapshot(UIViewController *owner,SEL cmd,id depend) {
     id original;
     @try { original=((id (*)(id,SEL,id))HGAOriginalMineSidebarSnapshot)(owner,cmd,depend); }
     @finally { HGAFilteringMessageDots=previousDots; }
-    if(!HGAMineHidesMore() || depend!=HGReadObjectGetter(owner,"minePageKMPDepend"))return original;
+    BOOL replaceEntry=HGAMineHidesMore(), hideDot=HGAppearanceFlag(@"chrome.hideMessageRedDot");
+    if((!replaceEntry && !hideDot) || depend!=HGReadObjectGetter(owner,"minePageKMPDepend"))return original;
     SEL copy=sel_registerName("doCopyIsVisible:showRedDot:");
     SEL visible=sel_registerName("isVisible"), dot=sel_registerName("showRedDot");
     Class cls=object_getClass(original);
@@ -883,7 +884,10 @@ static id HGAMineSidebarSnapshot(UIViewController *owner,SEL cmd,id depend) {
     if(!clone || !v || !d || strcmp(method_getTypeEncoding(clone),"@18@0:8c16c17") ||
        strcmp(method_getTypeEncoding(v),"c16@0:8") || strcmp(method_getTypeEncoding(d),"c16@0:8"))return original;
     BOOL shown=((signed char (*)(id,SEL))objc_msgSend)(original,visible);
-    BOOL red=shown && ((signed char (*)(id,SEL))objc_msgSend)(original,dot);
+    BOOL nativeRed=((signed char (*)(id,SEL))objc_msgSend)(original,dot);
+    if(!replaceEntry)
+        return nativeRed ? (((id (*)(id,SEL,signed char,signed char))objc_msgSend)(original,copy,shown,0) ?: original) : original;
+    BOOL red=shown && !hideDot && nativeRed;
     id filtered=shown ? ((id (*)(id,SEL,signed char,signed char))objc_msgSend)(original,copy,0,0) : original;
     if(!filtered)return original;
     NSNumber *value=@(shown ? (red ? 2 : 1) : 0);

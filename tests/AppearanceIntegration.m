@@ -428,6 +428,12 @@ static void HGRunStatusBarChecks(SSTabBarController *host) {
     Check(!host.badgeShown,@"a native child excluded from its parent cannot re-enable the message-only tab badge");
     host.badge=message;[host checkRedDot];
     Check(!host.badgeShown && message.shouldShow,@"a subsequent native message update keeps its data and hides its dot");
+    for(NSString *key in @[@"SSRedDotIdMyJGZoneGameCenter",@"SSRedDotIdMySliderBarGameCenter"]) {
+        SSRedDot *game=[SSRedDot new];game.redDotId=key;game.enabled=YES;
+        host.badge=game;[host checkRedDot];
+        Check(!host.badgeShown && game.shouldShow,@"the game badge is suppressed in presentation only");
+    }
+    host.badge=message;
     messageSwitch.on=NO;[messageSwitch sendActionsForControlEvents:UIControlEventValueChanged];
     Check(host.badgeShown && !HGAppearanceFlag(@"chrome.hideMessageRedDot"),@"turning the switch off immediately restores a pending message");
     host.badge=nil;

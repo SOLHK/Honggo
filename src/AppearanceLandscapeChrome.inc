@@ -287,6 +287,8 @@ static void HGALandscapeApplyView(UIView *root) {
         if(getters[name]) {kind=name;break;}
     }
     if(!kind)return;
+    BOOL options=[kind isEqual:@"FQVShortVideoLandscapeBottomRightView"];
+    if(options)HGAApplyPadTrayCaptions(root,YES);
     NSMapTable<UIView *,HGALandscapeSurface *> *states=objc_getAssociatedObject(root,&HGALandscapeSurfacesKey);
     // Native landscape builds its HUD before revealing it through alpha-only
     // animations. Its original controls and groups own visibility.
@@ -302,7 +304,6 @@ static void HGALandscapeApplyView(UIView *root) {
     BOOL info=[kind isEqual:@"FQVShortVideoPlayerLandscapeBaseInfoView"];
     BOOL biz=[kind isEqual:@"SSShortVideoLandscapeBizInteractionView"];
     BOOL adjustmentButton=[kind isEqual:@"FQVLandscapeVolumeButton"] || [kind isEqual:@"FQVLandscapeBrightnessButton"];
-    BOOL options=[kind isEqual:@"FQVShortVideoLandscapeBottomRightView"];
     BOOL inflow=[kind isEqual:@"SSShortVideoLandscapeAutoInflowTipView"];
     if(control) {
         HGALandscapeApplyView(HGAViewGetter(root,"infoView",root));

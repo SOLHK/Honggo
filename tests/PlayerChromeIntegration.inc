@@ -50,8 +50,14 @@
 @interface SSShortVideoBottomInsertView : UIView
 @property(nonatomic,strong) UIView *cleanSwitchView;
 @property(nonatomic,strong) UIView *cleanScreenView;
+@property(nonatomic,strong) UILabel *cleanSwitchLabel;
+@property(nonatomic,strong) UIButton *playRateButton,*resolutionButton;
 @end
 @implementation SSShortVideoBottomInsertView @end
+@interface HGAPadTrayFixture : SSShortVideoBottomInsertView @end
+@implementation HGAPadTrayFixture
+- (UITraitCollection *)traitCollection {return [UITraitCollection traitCollectionWithUserInterfaceIdiom:UIUserInterfaceIdiomPad];}
+@end
 
 @interface FQVShortVideoControlCleanSwitchView : UIView @end
 @implementation FQVShortVideoControlCleanSwitchView @end

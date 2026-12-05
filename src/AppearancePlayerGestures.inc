@@ -374,10 +374,61 @@ static BOOL HGAPlayerGestureSurface(UIView *player,UIView *hit) {
     return YES;
 }
 
+static NSMapTable *HGARightEpisodeManagers;
+static void (*HGARightEpisodeOriginalConfig)(id,SEL,id);
+static void HGARightEpisodeConfigured(id manager,SEL cmd,id config) {
+    HGARightEpisodeOriginalConfig(manager,cmd,config);
+    id model=HGReadObjectGetter(manager,"videoDataModel");
+    if(model)[HGARightEpisodeManagers setObject:manager forKey:model];
+}
+static void HGAInstallRightEpisodeRoute(void) {
+    if(HGARightEpisodeOriginalConfig)return;
+    Class cls=objc_lookUpClass("SSShortVideoAboveProgressViewManager");
+    if(!HGAPreviewMethod(cls,@"distributionViewDidClick","v16@0:8") ||
+       !HGAPreviewMethod(cls,@"videoDataModel","@16@0:8") ||
+       !HGAPreviewMethod(cls,@"distributionView","@16@0:8"))return;
+    HGARightEpisodeManagers=[NSMapTable weakToWeakObjectsMapTable];
+    HGARightEpisodeOriginalConfig=(void(*)(id,SEL,id))HGInstallVerifiedHook(cls,sel_registerName("configDistributionView:"),
+        "v24@0:8@16",(IMP)HGARightEpisodeConfigured,@"appearance");
+}
+
+static id HGARightEpisodeRoute(UIView *player) {
+    CGSize size=player.window.bounds.size;
+    if(size.width<=size.height || !HGAppearanceFlag(@"gestures.landscapeRightEpisode") ||
+       HGAOwner(player).transitionCoordinator || HGAWindowInManualClean(player.window))return nil;
+    id model=HGReadObjectGetter(player,"videoDataModel");
+    id manager=model ? [HGARightEpisodeManagers objectForKey:model] : nil;
+    if(!manager || HGReadObjectGetter(manager,"videoDataModel")!=model ||
+       HGReadObjectGetter(HGReadObjectGetter(manager,"vcContext"),"currentPlayModel")!=model)return nil;
+    UIView *entry=HGAViewGetter(manager,"distributionView",player);
+    if(!entry || !HGAVisible(entry))return nil;
+    BOOL series=NO;
+    if(HGABoolGetter(manager,@"isSeriesEntryVisible",&series) && series)return manager;
+    // The album variant uses the same native tap handler as books, reservations
+    // and promotions. Only take it when its mounted title identifies episodes.
+    UIView *content=HGAViewGetter(entry,"contentView",entry);
+    UIView *title=HGAViewGetter(content,"titleView",content);
+    id label=HGAViewGetter(title,"textLabel",title);
+    NSString *text=HGReadObjectGetter(label,"text");
+    if((![text isKindOfClass:NSString.class] || !text.length) &&
+       HGAPreviewMethod(object_getClass(title),@"titleStringWithTextArray:","@24@0:8@16")) {
+        NSArray *parts=HGReadObjectGetter(title,"textArray");
+        if([parts isKindOfClass:NSArray.class])
+            text=((id(*)(id,SEL,id))objc_msgSend)(title,sel_registerName("titleStringWithTextArray:"),parts);
+    }
+    if(![text isKindOfClass:NSString.class])return nil;
+    text=[text stringByReplacingOccurrencesOfString:@" " withString:@""];
+    BOOL episodes=[text hasPrefix:@"观看完整"] && ([text containsString:@"剧"] || [text containsString:@"集"]);
+    return episodes || [text hasPrefix:@"合集·"] ? manager : nil;
+}
+
 @interface HGAPlayerGestures : NSObject <UIGestureRecognizerDelegate>
 @property(nonatomic,weak) UIView *player;
 @property(nonatomic,strong) UIPinchGestureRecognizer *pinch;
 @property(nonatomic,strong) UITapGestureRecognizer *doubleTap;
+@property(nonatomic,strong) UIPanGestureRecognizer *rightEpisode;
+@property(nonatomic,weak) UIView *rightHit;
+@property(nonatomic,weak) id swipedModel;
 @property(nonatomic) BOOL changedCleanMode;
 @end
 @implementation HGAPlayerGestures
@@ -386,11 +437,22 @@ static BOOL HGAPlayerGestureSurface(UIView *player,UIView *hit) {
     return cls ? HGAPlayerCommentAction(self.player,cls) : nil;
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
+    if(gesture==self.rightEpisode) {
+        CGPoint point=[touch locationInView:self.player.window];
+        CGFloat width=CGRectGetWidth(self.player.window.bounds);
+        self.rightHit=touch.view;
+        return point.x>32 && point.x<width-32 &&
+            [touch locationInView:self.player].y<CGRectGetMaxY(self.player.bounds)-44;
+    }
     UIView *page=[HGACleanPages objectForKey:self.player.window].page;
     BOOL canRestore=gesture==self.pinch && page && [self.player isDescendantOfView:page];
     return (canRestore || HGAPlayerIsSeries(self.player)) && HGAPlayerGestureSurface(self.player,touch.view);
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+    if(gesture==self.rightEpisode) {
+        CGPoint delta=[self.rightEpisode velocityInView:self.player];
+        return delta.x>fabs(delta.y)*1.4 && HGAPlayerGestureSurface(self.player,self.rightHit) && HGARightEpisodeRoute(self.player)!=nil;
+    }
     if(gesture==self.doubleTap) {
         UIView *page=[HGACleanPages objectForKey:self.player.window].page;
         return HGAppearanceFlag(@"gestures.doubleTapComments") && !(page && [self.player isDescendantOfView:page]) &&
@@ -399,6 +461,14 @@ static BOOL HGAPlayerGestureSurface(UIView *player,UIView *hit) {
     return HGAppearanceFlag(@"gestures.pinchClean");
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+    if(gesture==self.rightEpisode) {
+        if(![other isKindOfClass:UIPanGestureRecognizer.class] ||
+           [other isKindOfClass:UIScreenEdgePanGestureRecognizer.class] || ![self.player isDescendantOfView:other.view])return NO;
+        if([other isKindOfClass:NSClassFromString(@"HGAFixedChannelPan")])return YES;
+        UIScrollView *pager=(id)other.view;
+        return [pager isKindOfClass:UIScrollView.class] && pager.panGestureRecognizer==other &&
+            pager.contentSize.width>CGRectGetWidth(pager.bounds)+1;
+    }
     // The native getters construct recognizers on access. Inspect the installed
     // ivars instead. Native single-tap playback still fires if the second tap never arrives.
     if(gesture==self.pinch) {
@@ -448,15 +518,30 @@ static BOOL HGAPlayerGestureSurface(UIView *player,UIView *hit) {
     UIView *action=[self commentAction];
     if(action)((void(*)(id,SEL))objc_msgSend)(action,sel_registerName("commentViewDidClicked"));
 }
+- (void)swipedRight:(UIPanGestureRecognizer *)gesture {
+    if(gesture.state==UIGestureRecognizerStateBegan) {
+        self.swipedModel=HGReadObjectGetter(self.player,"videoDataModel");
+        return;
+    }
+    if(gesture.state!=UIGestureRecognizerStateEnded)return;
+    id start=self.swipedModel;
+    self.swipedModel=nil;
+    CGPoint travel=[gesture translationInView:self.player];
+    if(!start || start!=HGReadObjectGetter(self.player,"videoDataModel") || travel.x<48 || travel.x<=fabs(travel.y)*1.4)return;
+    id manager=HGARightEpisodeRoute(self.player);
+    if(manager)((void(*)(id,SEL))objc_msgSend)(manager,sel_registerName("distributionViewDidClick"));
+}
 @end
 
 static char HGAPlayerGesturesKey;
 static void HGAUpdatePlayerGestures(UIView *player) {
     BOOL pinch=player.window && HGAppearanceFlag(@"gestures.pinchClean");
     BOOL tap=player.window && HGAppearanceFlag(@"gestures.doubleTapComments");
+    CGSize size=player.window.bounds.size;
+    BOOL right=HGARightEpisodeOriginalConfig && size.width>size.height && HGAppearanceFlag(@"gestures.landscapeRightEpisode");
     HGAPlayerGestures *state=objc_getAssociatedObject(player,&HGAPlayerGesturesKey);
     if(!state) {
-        if(!pinch && !tap)return;
+        if(!pinch && !tap && !right)return;
         state=[HGAPlayerGestures new]; state.player=player;
         objc_setAssociatedObject(player,&HGAPlayerGesturesKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -471,5 +556,11 @@ static void HGAUpdatePlayerGestures(UIView *player) {
         state.doubleTap.name=@"Honggo.PlayerCommentDoubleTap"; state.doubleTap.delegate=state;
         [player addGestureRecognizer:state.doubleTap];
     }else if(!tap && state.doubleTap){[player removeGestureRecognizer:state.doubleTap];state.doubleTap=nil;}
-    if(!pinch && !tap)objc_setAssociatedObject(player,&HGAPlayerGesturesKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if(right && !state.rightEpisode) {
+        state.rightEpisode=[[UIPanGestureRecognizer alloc] initWithTarget:state action:@selector(swipedRight:)];
+        state.rightEpisode.maximumNumberOfTouches=1; state.rightEpisode.cancelsTouchesInView=NO;
+        state.rightEpisode.name=@"Honggo.LandscapeRightEpisode"; state.rightEpisode.delegate=state;
+        [player addGestureRecognizer:state.rightEpisode];
+    }else if(!right && state.rightEpisode){[player removeGestureRecognizer:state.rightEpisode];state.rightEpisode=nil;}
+    if(!pinch && !tap && !right)objc_setAssociatedObject(player,&HGAPlayerGesturesKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }

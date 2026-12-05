@@ -464,7 +464,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         section(@"显示以下项目");
         HGAAddDefs(rows,[HGHostSettingsEntries() valueForKey:@"key"]);
     } else if([self.group isEqual:@"gestures"]) {
-        HGAAddDefs(rows,@[@"gestures.cleanWhilePlaying",@"gestures.pinchClean",@"gestures.pinchCleanKeepDanmaku",@"gestures.doubleTapComments"]);
+        HGAAddDefs(rows,@[@"gestures.landscapeRightEpisode",@"gestures.cleanWhilePlaying",@"gestures.pinchClean",@"gestures.pinchCleanKeepDanmaku",@"gestures.doubleTapComments"]);
     } else if([self.group isEqual:@"chrome.finder.hide"]) {
         NSArray *prefixes=@[@"finder.hide.category.",@"finder.hide.shortcut."];
         for(NSString *prefix in prefixes) {
@@ -483,7 +483,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     } else if([self.group isEqual:@"player"]) {
         section(@"播放与手势");
         HGAAddDefs(rows,@[@"player.fullscreen",@"player.highestQuality",@"player.hideNowPlayingIsland",
-            @"player.disableEpisodeSwipe",@"gestures.cleanWhilePlaying",@"gestures.pinchClean",@"gestures.pinchCleanKeepDanmaku"]);
+            @"player.disableEpisodeSwipe",@"gestures.landscapeRightEpisode",@"gestures.cleanWhilePlaying",@"gestures.pinchClean",@"gestures.pinchCleanKeepDanmaku"]);
         section(@"播放控件");
         [rows addObject:HGASubpage(@"@group.player.visibility",@"画面控件显隐",@"顶部频道、全屏观看、右侧按钮与底部信息")];
         [rows addObject:HGASubpage(@"@group.rightButtons",@"右侧按钮",@"头像、收藏、评论、点赞、分享、更多")];
@@ -614,7 +614,9 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         if([key isEqual:@"chrome.hideStatusBar"])
             cell.detailTextLabel.text=@"在红果内隐藏系统时间、网络信号和电量图标。";
         if([key isEqual:@"chrome.hideMessageRedDot"])
-            cell.detailTextLabel.text=@"隐藏消息、评论通知及其在「我的」入口汇总的红点。消息仍可正常查看。";
+            cell.detailTextLabel.text=@"隐藏消息、评论通知，以及「我的」菜单和游戏入口的红点。消息仍可正常查看。";
+        if([key isEqual:@"gestures.landscapeRightEpisode"])
+            cell.detailTextLabel.text=@"横屏时，在首页视频画面内从左向右滑动，打开当前视频的全集或合集。";
         if([key isEqual:@"player.fullscreen"])
             cell.detailTextLabel.text=@"横屏播放宽画幅视频时铺满。竖屏短剧已默认等比铺满。";
         if([key isEqual:@"player.disableAutoEnterSeries"])
@@ -630,7 +632,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         if([key isEqual:@"player.hideAIFictionNotice"])
             cell.detailTextLabel.text=@"显示播放器左侧的独立文字提示，保留原始画幅。";
         if([key isEqual:@"player.hideNowPlayingIsland"])
-            cell.detailTextLabel.text=@"进入后台后恢复红果的系统播放信息";
+            cell.detailTextLabel.text=@"关闭后，上滑离开红果时清理短剧灵动岛。主动开启后台播放仍可使用系统播放控件。";
         if([key isEqual:@"player.highestQuality"])
             cell.detailTextLabel.text=@"新视频在预加载或起播时选择最高可用画质，保留已缓存或手动选择的画质。";
         if([key isEqual:@"player.commentMovesVideo"])
@@ -677,7 +679,8 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
 - (void)save:(NSString *)key value:(id)value {
     NSError *error=nil;
     BOOL autoEnableMaster=!HGAppearanceEnabled() && ![key isEqual:@"enabled"] && ![key isEqual:@"chrome.hideStatusBar"] &&
-        ![key isEqual:@"chrome.hideMessageRedDot"] &&
+        ![key isEqual:@"chrome.hideMessageRedDot"] && ![key isEqual:@"gestures.landscapeRightEpisode"] &&
+        ![key isEqual:@"player.hideNowPlayingIsland"] &&
         ![key isEqual:@"player.homePreviewRepair"] && ![key isEqual:@"player.hideExitCollectPopup"] &&
         (![self.group hasPrefix:@"setting."] || [key hasPrefix:@"mine.settings.show."]);
     NSString *area=@{@"dock.style":@"dock.enabled",@"player.headerStyle":@"player.headerGlass",

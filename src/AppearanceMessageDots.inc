@@ -2,17 +2,19 @@
 // the tab, profile or sidebar is reading a badge to build its presentation.
 static _Thread_local BOOL HGAFilteringMessageDots;
 static BOOL (*HGANativeDotShouldShow)(id,SEL);
+static int (*HGANativeGameReminderType)(id,SEL);
 static void (*HGANativeCheckTabDots)(id,SEL);
 static void (*HGANativeRefreshSidebarCell)(id,SEL,id);
 static void (*HGANativeDrawerDot)(id,SEL,NSInteger,BOOL);
 static NSHashTable *HGAMessageTabOwners, *HGAMessageSidebarCells;
 static NSMapTable *HGAMessageDrawerDots;
 // Both host versions publish SSRedDotIdMyShortVideoComment to this drawer row.
-static const NSInteger HGACommentDrawerRow=135;
+static const NSInteger HGACommentDrawerRow=135, HGAGameDrawerRow=105;
 
 static BOOL HGAMessageOnlyDot(id dot) {
     NSString *identifier=HGReadObjectGetter(dot,"redDotId");
-    if ([identifier isEqual:@"SSRedDotIdMyMessage"] || [identifier isEqual:@"SSRedDotIdMyShortVideoComment"]) return YES;
+    if ([identifier isEqual:@"SSRedDotIdMyMessage"] || [identifier isEqual:@"SSRedDotIdMyShortVideoComment"] ||
+        [identifier isEqual:@"SSRedDotIdMySliderBarGameCenter"] || [identifier isEqual:@"SSRedDotIdMyJGZoneGameCenter"]) return YES;
     if (![identifier isEqual:@"SSRedDotIdMy"] && ![identifier isEqual:@"SSRedDotIdMySliderBarButton"]) return NO;
     NSArray *children=HGReadObjectGetter(dot,"subRedDots");
     if (![children isKindOfClass:NSArray.class]) return NO;
@@ -34,6 +36,11 @@ static BOOL HGAMessageDotShouldShow(id dot,SEL cmd) {
     return shown && !(HGAFilteringMessageDots && HGAMessageOnlyDot(dot));
 }
 
+// The KMP game tile also builds its game-progress dot independently of SSRedDot.
+static int HGAGameReminderType(id owner,SEL cmd) {
+    return HGAFilteringMessageDots ? 0 : HGANativeGameReminderType(owner,cmd);
+}
+
 static void HGACheckTabDots(id tabs,SEL cmd) {
     [HGAMessageTabOwners addObject:tabs];
     BOOL previous=HGAFilteringMessageDots;
@@ -51,8 +58,10 @@ static void HGARefreshSidebarMessageDot(id cell,SEL cmd,id item) {
 }
 
 static void HGAUpdateDrawerDot(id owner,SEL cmd,NSInteger row,BOOL shown) {
-    if (row==HGACommentDrawerRow) {
-        [HGAMessageDrawerDots setObject:@(shown) forKey:owner];
+    if (row==HGACommentDrawerRow || row==HGAGameDrawerRow) {
+        NSMutableDictionary *rows=[HGAMessageDrawerDots objectForKey:owner];
+        if (!rows) { rows=[NSMutableDictionary dictionary]; [HGAMessageDrawerDots setObject:rows forKey:owner]; }
+        rows[@(row)]=@(shown);
         shown=shown && !HGAppearanceFlag(@"chrome.hideMessageRedDot");
     }
     HGANativeDrawerDot(owner,cmd,row,shown);
@@ -64,6 +73,9 @@ static void HGAInstallMessageDotHooks(void) {
         HGANativeDotShouldShow=(BOOL(*)(id,SEL))HGInstallVerifiedHook(dot,sel_registerName("shouldShow"),
             "B16@0:8",(IMP)HGAMessageDotShouldShow,@"appearance");
     if (!HGANativeDotShouldShow) return;
+    if (!HGANativeGameReminderType)
+        HGANativeGameReminderType=(int(*)(id,SEL))HGInstallVerifiedHook(objc_lookUpClass("SSUserDataManager"),
+            sel_registerName("gameCenterReminderDotType"),"i16@0:8",(IMP)HGAGameReminderType,@"appearance");
     if (!HGANativeCheckTabDots) {
         HGAMessageTabOwners=[NSHashTable weakObjectsHashTable];
         HGANativeCheckTabDots=(void(*)(id,SEL))HGInstallVerifiedHook(objc_lookUpClass("SSTabBarController"),
@@ -92,7 +104,10 @@ static void HGARefreshMessageDots(void) {
         id item=HGReadObjectGetter(cell,"item");
         if (cell.window && item) HGARefreshSidebarMessageDot(cell,sel_registerName("refreshWithItem:"),item);
     }
-    for (id owner in HGAMessageDrawerDots.keyEnumerator.allObjects)
-        HGANativeDrawerDot(owner,sel_registerName("updateSidebarItemRedDotForCellType:show:"),HGACommentDrawerRow,
-            !hidden && [[HGAMessageDrawerDots objectForKey:owner] boolValue]);
+    for (id owner in HGAMessageDrawerDots.keyEnumerator.allObjects) {
+        NSDictionary *rows=[[HGAMessageDrawerDots objectForKey:owner] copy];
+        for (NSNumber *row in rows)
+            HGANativeDrawerDot(owner,sel_registerName("updateSidebarItemRedDotForCellType:show:"),row.integerValue,
+                !hidden && [rows[row] boolValue]);
+    }
 }

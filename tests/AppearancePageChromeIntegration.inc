@@ -1960,16 +1960,23 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Check([drawer.controllerHandle[@129] isEqual:@YES],@"host can show the scanner again after its switch is cleared");
     drawer.badgeVisibility=[NSMutableDictionary dictionary];
     [drawer updateSidebarItemRedDotForCellType:135 show:YES];
+    [drawer updateSidebarItemRedDotForCellType:105 show:YES];
     [drawer updateSidebarItemRedDotForCellType:129 show:YES];
     HGAppearanceSet(@"chrome.hideMessageRedDot",@YES,nil);
-    Check([drawer.badgeVisibility[@135] isEqual:@NO] && [drawer.badgeVisibility[@129] isEqual:@YES],
-        @"the drawer suppresses the comment notification on its own row");
+    Check([drawer.badgeVisibility[@135] isEqual:@NO] && [drawer.badgeVisibility[@105] isEqual:@NO] && [drawer.badgeVisibility[@129] isEqual:@YES],
+        @"the drawer suppresses comment and game dots while preserving other rows");
     [drawer updateSidebarItemRedDotForCellType:135 show:NO];
     HGAppearanceSet(@"chrome.hideMessageRedDot",@NO,nil);
-    Check([drawer.badgeVisibility[@135] isEqual:@NO],@"reopening the switch uses the latest native unread visibility");
+    Check([drawer.badgeVisibility[@135] isEqual:@NO] && [drawer.badgeVisibility[@105] isEqual:@YES],
+        @"each drawer row restores its latest native unread visibility");
     [drawer attachControllerHandle:nil];
     nativeMine.sidebarSnapshot=[HGAMineSidebarSnapshotFixture new];
     nativeMine.sidebarSnapshot.isVisible=1;nativeMine.sidebarSnapshot.showRedDot=1;
+    HGAppearanceSet(@"chrome.hideMessageRedDot",@YES,nil);
+    HGAMineSidebarSnapshotFixture *noBadge=[nativeMine minePageKMPSidebarEntrySnapshot:nativeMine.minePageKMPDepend];
+    Check(noBadge.isVisible && !noBadge.showRedDot && nativeMine.sidebarSnapshot.showRedDot,
+        @"the visible profile menu suppresses its own aggregate dot without modifying the original snapshot");
+    HGAppearanceSet(@"chrome.hideMessageRedDot",@NO,nil);
     BOOL originalMaster=HGAppearanceEnabled();
     HGAppearanceApply(@{@"enabled":@NO,@"mine.hide.shortcut.more":@YES},nil);
     HGAppearanceProcessController(nativeMine);

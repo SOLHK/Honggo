@@ -1,6 +1,28 @@
 #include "AppearancePlayerGestures.inc"
 // Host 7.4.3.33: each named object getter has @16@0:8. Keep the original
 // controls, gestures and labels; decorate only their existing bounds.
+static void HGAApplyPadTrayCaption(UILabel *label,BOOL compact) {
+    if(![label isKindOfClass:UILabel.class])return;
+    NSArray<UIFont *> *record=objc_getAssociatedObject(label,&HGAPadTrayFontKey);
+    if(!compact) {
+        if(record) {
+            if([label.font isEqual:record.lastObject])label.font=record.firstObject;
+            objc_setAssociatedObject(label,&HGAPadTrayFontKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if(HGAppearanceEnabled() && HGAppearanceFlag(@"fonts.enabled"))HGAApplyTypography(label);
+        }
+        return;
+    }
+    if(!record)HGARestoreText(label);
+    BOOL owned=record && [label.font isEqual:record.lastObject];
+    UIFont *native=owned ? record.firstObject : label.font;
+    if(!native)return;
+    UIFont *base=owned ? record[1] : (native.pointSize>14 ? [native fontWithSize:14] : native);
+    UIFont *caption=HGAppearanceFlag(@"fonts.enabled") ? HGAConfiguredFont(base) : base;
+    if(!owned || ![record.lastObject isEqual:caption])
+        objc_setAssociatedObject(label,&HGAPadTrayFontKey,@[native,base,caption],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if(![label.font isEqual:caption])label.font=caption;
+}
+
 static NSDictionary<NSString *,NSArray<NSString *> *> *HGAPlayerControlGetters(void) {
     static NSDictionary *getters;static dispatch_once_t once;
     dispatch_once(&once,^{getters=@{
@@ -268,6 +290,21 @@ static UIView *HGALazyControlSubview(UIView *owner,const char *ivarName,const ch
         return [value isKindOfClass:UIView.class] && (value==owner || [value isDescendantOfView:owner]) ? value : nil;
     }
     return getterName ? HGAViewGetter(owner,getterName,owner) : nil;
+}
+
+static void HGAApplyPadTrayCaptions(UIView *root,BOOL fullscreen) {
+    if(root.traitCollection.userInterfaceIdiom!=UIUserInterfaceIdiomPad)return;
+    CGSize size=root.window.bounds.size;
+    BOOL compact=HGAppearanceEnabled() && size.width>size.height && size.height>0 &&
+        !UIContentSizeCategoryIsAccessibilityCategory(root.traitCollection.preferredContentSizeCategory);
+    UIButton *rate=(id)HGALazyControlSubview(root,fullscreen ? "_playRateBtn" : "_playRateButton",NULL);
+    UIButton *quality=(id)HGALazyControlSubview(root,fullscreen ? "_resolutionBtn" : "_resolutionButton",NULL);
+    if([rate isKindOfClass:UIButton.class])HGAApplyPadTrayCaption(rate.titleLabel,compact);
+    if([quality isKindOfClass:UIButton.class])HGAApplyPadTrayCaption(quality.titleLabel,compact);
+    if(fullscreen) {
+        UIButton *series=(id)HGALazyControlSubview(root,"_seriesBtn",NULL);
+        if([series isKindOfClass:UIButton.class])HGAApplyPadTrayCaption(series.titleLabel,compact);
+    }else HGAApplyPadTrayCaption((id)HGALazyControlSubview(root,"_cleanSwitchLabel",NULL),compact);
 }
 
 // 7.4.5.33 exposes the portrait player's playBtn as a lazy UIButton getter that
@@ -597,6 +634,7 @@ static void HGAApplyPlayerControls(UIView *root) {
     }
     if([root isKindOfClass:NSClassFromString(@"SSShortVideoBottomInsertView")]) {
         HGARegisterView(root);
+        HGAApplyPadTrayCaptions(root,NO);
         UIView *cleanSwitch=HGAViewGetter(root,"cleanSwitchView",root);
         if(cleanSwitch && cleanSwitch!=root)HGAApplyPlayerControls(cleanSwitch);
     }

@@ -821,7 +821,7 @@ static void HGAApplyIcon(UIView *root,NSString *role,BOOL flat,BOOL sparkles,BOO
 @property(nonatomic,copy) NSAttributedString *richApplied;
 @end
 @implementation HGATextState @end
-static char HGATextKey;
+static char HGATextKey,HGAPadTrayFontKey;
 static NSHashTable<UIView *> *HGATexts;
 static UIFont *HGAGetFont(UIView *view) {
     if([view isKindOfClass:UILabel.class])return [(UILabel *)view font];
@@ -865,6 +865,7 @@ static void HGAApplyTypography(UIView *root) {
     BOOL enabled=HGAppearanceEnabled() && HGAppearanceFlag(@"fonts.enabled") && root.window;
     if(!enabled && !HGATexts.count)return;
     for(UIView *view in HGADescendants(root,180)) {
+        if(objc_getAssociatedObject(view,&HGAPadTrayFontKey))continue;
         UIFont *font=HGAGetFont(view);if(!font)continue;
         if([view isKindOfClass:UITextField.class] && ([(UITextField *)view isSecureTextEntry] || view.isFirstResponder))continue;
         if([view isKindOfClass:UITextView.class] && ([(UITextView *)view isEditable] || view.isFirstResponder))continue;

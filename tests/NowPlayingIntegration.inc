@@ -12,6 +12,22 @@
 @property(nonatomic,copy) NSDictionary *nowPlayingInfo;
 @end
 @implementation HGEpisodeSourceFixture @end
+@interface HGBackgroundSourceFixture : HGEpisodeSourceFixture
+@property(nonatomic) BOOL isPlaying;
+@end
+@implementation HGBackgroundSourceFixture @end
+@interface HGShortVideoActivityFixture : NSObject
+@property(nonatomic) BOOL pendingShortVideoResignRequest;
+@property(nonatomic) NSUInteger presentations, resets, clears;
+- (void)applicationWillResignActiveForShortVideo:(id)note;
+- (void)resetMediaIslandLiveActivityPreparation;
+- (void)clearCurrentShortVideoLiveActivity;
+@end
+@implementation HGShortVideoActivityFixture
+- (void)applicationWillResignActiveForShortVideo:(id)note { self.presentations++; }
+- (void)resetMediaIslandLiveActivityPreparation { self.resets++; }
+- (void)clearCurrentShortVideoLiveActivity { self.clears++; }
+@end
 @interface HGEpisodeCenterFixture : NSObject
 @property(nonatomic,strong) id playingPlayer;
 + (instancetype)defaultCenter;
@@ -27,6 +43,8 @@ static Class HGMediaFixtureClass(const char *name) {
     if(!strcmp(name,"MPNowPlayingInfoCenter"))return HGMediaFixture.class;
     if(!strcmp(name,"FQVNowPlayingInfoCenter"))return HGEpisodeCenterFixture.class;
     if(!strcmp(name,"FQVShortVideoListVCRemoteControlComponent"))return HGEpisodeSourceFixture.class;
+    if(!strcmp(name,"FQVBackgroundPlayManager"))return HGBackgroundSourceFixture.class;
+    if(!strcmp(name,"SSBookLiveActivityService"))return HGShortVideoActivityFixture.class;
     return Nil;
 }
 #define objc_lookUpClass HGMediaFixtureClass
@@ -41,16 +59,27 @@ static void RunEpisodeMediaChecks(void) {
     HGEpisodeSourceFixture *source=[HGEpisodeSourceFixture new];
     NSDictionary *first=@{@"episode":@1},*second=@{@"episode":@2},*foreign=@{@"audio":@1};
     source.nowPlayingInfo=first;center.playingPlayer=source;
-    HGAppearanceApply(@{@"enabled":@YES,@"player.hideNowPlayingIsland":@NO},nil);
+    HGAppearanceApply(@{@"enabled":@NO,@"player.hideNowPlayingIsland":@NO},nil);
     HGAUpdateEpisodeMedia(YES);
     [center setNowPlayingInfo:first];
     HGAppearanceSet(@"player.hideNowPlayingIsland",@YES,nil);HGAUpdateEpisodeMedia(YES);
     source.nowPlayingInfo=second;[center setNowPlayingInfo:second];
     Check(!system.nowPlayingInfo,@"enabling while playing clears the episode and holds the next foreground update");
     HGAUpdateEpisodeMedia(NO);
-    Check([system.nowPlayingInfo isEqual:second],@"background entry republishes the current episode");
+    [center setNowPlayingInfo:second];
+    HGShortVideoActivityFixture *activity=[HGShortVideoActivityFixture new];
+    activity.pendingShortVideoResignRequest=YES;[activity applicationWillResignActiveForShortVideo:nil];
+    Check(!system.nowPlayingInfo && !activity.pendingShortVideoResignRequest && activity.resets==1 &&
+        activity.clears==1 && activity.presentations==0,@"leaving the app clears both short-video publishers and holds late metadata");
+    HGBackgroundSourceFixture *audio=[HGBackgroundSourceFixture new];
+    audio.nowPlayingInfo=second;center.playingPlayer=audio;[center setNowPlayingInfo:second];
+    Check(!system.nowPlayingInfo,@"an idle background manager does not resurrect the Island");
+    audio.isPlaying=YES;[center setNowPlayingInfo:second];
+    Check([system.nowPlayingInfo isEqual:second],@"intentional background playback publishes its system controls");
+    center.playingPlayer=source;
     HGAUpdateEpisodeMedia(YES);HGAppearanceSet(@"player.hideNowPlayingIsland",@NO,nil);HGAUpdateEpisodeMedia(YES);
-    Check([system.nowPlayingInfo isEqual:second],@"disabling the setting immediately restores the current foreground episode");
+    [activity applicationWillResignActiveForShortVideo:nil];
+    Check([system.nowPlayingInfo isEqual:second] && activity.presentations==1,@"enabling the Island restores the two native publishers");
     system.nowPlayingInfo=foreign;HGAppearanceSet(@"player.hideNowPlayingIsland",@YES,nil);HGAUpdateEpisodeMedia(YES);
     [center setNowPlayingInfo:second];HGAUpdateEpisodeMedia(NO);
     Check([system.nowPlayingInfo isEqual:foreign],@"hiding and restoring a drama never replace the audio that took ownership");

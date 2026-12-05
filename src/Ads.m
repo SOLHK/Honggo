@@ -499,18 +499,24 @@ static HGForwardingAdHook HGKeywordFeedHook;
 @end
 static NSHashTable<UIViewController<HGKeywordFeedPage> *> *HGKeywordFeedPages;
 static NSUInteger HGKeywordRevision;
-static char HGKeywordPageRevisionKey, HGKeywordPageVisibleKey;
+static char HGKeywordPageRevisionKey, HGKeywordPageVisibleKey, HGKeywordSourceRevisionKey, HGKeywordRefillPositionKey;
 static HGForwardingAdHook HGKeywordAppearHook, HGKeywordDisappearHook, HGKeywordFinishHook;
 
 static void HGRefreshKeywordFeedIfNeeded(UIViewController<HGKeywordFeedPage> *page) {
+    NSNumber *applied=objc_getAssociatedObject(page,&HGKeywordPageRevisionKey);
     if (!page.viewIfLoaded.window || ![objc_getAssociatedObject(page,&HGKeywordPageVisibleKey) boolValue] ||
-        [objc_getAssociatedObject(page,&HGKeywordPageRevisionKey) unsignedIntegerValue]==HGKeywordRevision ||
+        (applied && applied.unsignedIntegerValue==HGKeywordRevision) ||
         [page videoFeedRefreshing]) return;
     id source=[page currentVideoFeedListDataSource];
     if (![source isKindOfClass:objc_lookUpClass("SSShortVideoRecommendOutterListDataSource")]) return;
     objc_setAssociatedObject(page,&HGKeywordPageRevisionKey,@(HGKeywordRevision),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if(!applied) {
+        NSNumber *buffered=objc_getAssociatedObject(source,&HGKeywordSourceRevisionKey);
+        if(!buffered || buffered.unsignedIntegerValue==HGKeywordRevision)return;
+    }
     // The container uses these same arguments to rebuild its existing feed
     // and publishes the new video and mixed-item indexes as one refresh.
+    HGLog(@"feed.plugin-request",@{@"reason":@"filter-settings-refresh"});
     [page commonRefreshPageWithReloadPage:YES clientReqType:1 withCallBack:nil];
 }
 static void HGKeywordPageAppeared(UIViewController<HGKeywordFeedPage> *page, SEL cmd) {
@@ -531,12 +537,24 @@ static void HGKeywordPageFinished(UIViewController<HGKeywordFeedPage> *page, SEL
 
 static void HGBuildKeywordFeedPage(id<HGKeywordFeedSource> source, SEL cmd, NSArray *cells, id beforeBuild, id completion) {
     HGKeywordFeedBuilder original=(HGKeywordFeedBuilder)atomic_load_explicit(&HGKeywordFeedHook.original,memory_order_acquire);
+    objc_setAssociatedObject(source,&HGKeywordSourceRevisionKey,@(HGKeywordRevision),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSArray *kept=HGFilterFeedPageForSource(source,cells,HGVideoBlockedKeywords());
     if (kept==cells || kept.count || ![source hasMore]) {
         original(source,cmd,kept,beforeBuild,completion);
         return;
     }
     NSInteger offset=[source nextOffset], cellId=[source nextLoadMoreCellId];
+    NSArray *position=@[@(offset),@(cellId)];
+    BOOL duplicate;
+    @synchronized(source) {
+        duplicate=[position isEqual:objc_getAssociatedObject(source,&HGKeywordRefillPositionKey)];
+        if(!duplicate)objc_setAssociatedObject(source,&HGKeywordRefillPositionKey,position,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if(duplicate) {
+        original(source,cmd,kept,beforeBuild,completion);
+        return;
+    }
+    HGLog(@"feed.plugin-request",@{@"reason":@"filtered-page-refill"});
     [source requestLoadMoreDataWithCellId:cellId completion:^(id<HGKeywordFeedResult> result) {
         if (![result isKindOfClass:objc_lookUpClass("SSShortVideoRecommendOutterCellChangeResult")]) {
             // The 7.4.5 host also supplies alternate implementations of its load-more result protocol.
@@ -564,16 +582,9 @@ static void HGBuildKeywordFeedPage(id<HGKeywordFeedSource> source, SEL cmd, NSAr
             return;
         }
         [source updatePagingWithCellChangeResult:result];
-        if (!more || nextOffset<=offset || !next.count) {
-            original(source,cmd,HGFilterFeedPageForSource(source,next,HGVideoBlockedKeywords()),beforeBuild,completion);
-            return;
-        }
-        // Cached results may call back synchronously. Start the next pass on
-        // the host UI queue so consecutive hidden pages never consume the stack.
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if ([source nextOffset]!=nextOffset) original(source,cmd,kept,beforeBuild,completion);
-            else HGBuildKeywordFeedPage(source,cmd,next,beforeBuild,completion);
-        });
+        // One refill per native build. A second fully filtered page returns
+        // through the host completion; subsequent paging belongs to the host.
+        original(source,cmd,HGFilterFeedPageForSource(source,next,HGVideoBlockedKeywords()),beforeBuild,completion);
     }];
 }
 

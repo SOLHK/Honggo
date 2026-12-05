@@ -587,6 +587,7 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     SSVideoFeedContainerViewController *page=[SSVideoFeedContainerViewController new];
     page.currentVideoFeedListDataSource=source;[self.window addSubview:page.view];[page feedHostDidAppear];
     NSUInteger baseline=page.reloads;
+    [self check:baseline==0 name:@"opening a fresh recommendation page relies on the host's own initial request"];
     HGKeywordFixtureCell *keep=[HGKeywordFixtureCell new], *title=[HGKeywordFixtureCell new], *desc=[HGKeywordFixtureCell new];
     HGKeywordFixtureCell *author=[HGKeywordFixtureCell new], *tags=[HGKeywordFixtureCell new], *series=[HGKeywordFixtureCell new];
     for(HGKeywordFixtureCell *cell in @[keep,title,desc,author,tags,series])
@@ -631,11 +632,17 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     }
     __block NSUInteger before=0,done=0;
     [source reqVideoDataIfNeedWithCellViewDataArr:@[title,tags] beforeBuild:^{before++;} completion:^{done++;}];
-    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:1];
-    while(!done && deadline.timeIntervalSinceNow>0)
-        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
-    [self check:before==1 && done==1 && [source.built isEqual:@[keep]] && source.nextOffset==3 &&
-        [source.requestedOffsets isEqual:@[@0,@1,@2]] name:@"consecutive fully blocked pages advance real host offsets and deliver one final page"];
+    [self check:before==1 && done==1 && !source.built.count && source.nextOffset==1 &&
+        [source.requestedOffsets isEqual:@[@0]] name:@"one host build can refill a fully hidden page only once"];
+    for(NSUInteger i=0;i<2;i++)
+        [source reqVideoDataIfNeedWithCellViewDataArr:@[title] beforeBuild:^{before++;} completion:^{done++;}];
+    [self check:before==3 && done==3 && [source.built isEqual:@[keep]] && source.nextOffset==3 &&
+        [source.requestedOffsets isEqual:@[@0,@1,@2]] name:@"later native demand continues from the updated cursor"];
+    source.hasMore=YES;
+    for(NSUInteger i=0;i<2;i++)
+        [source reqVideoDataIfNeedWithCellViewDataArr:@[title] beforeBuild:nil completion:^{done++;}];
+    [self check:done==5 && [source.requestedOffsets isEqual:@[@0,@1,@2,@3]]
+        name:@"a failed refill completes both builds and never retries the same cursor"];
     HGAppearanceSet(@"video.blockedKeywords",@[],nil);
     HGKeywordFixtureCell *recPeople=[HGKeywordFixtureCell new];
     recPeople.isRecommendPeople=YES;
