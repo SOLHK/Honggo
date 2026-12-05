@@ -34,6 +34,7 @@ build_variant() {
 BOOL HGFeedSidebarOwnsLayout(UIWindow *window) { (void)window; return NO; }
 BOOL HGTabBarKeepsFallbackFill(UIView *bar, UIColor *color) { (void)bar; (void)color; return NO; }
 CGRect HGTabBarGlassRectInWindow(UIWindow *window) { (void)window; return CGRectNull; }
+CGRect HGTabBarMountedGlassRectInWindow(UIWindow *window) { (void)window; return CGRectNull; }
 UIColor *HGOriginalTabTitleColor(UILabel *label) { return label.textColor; }
 void HGRefreshVideoBackdropForFeed(UIScrollView *feed) { (void)feed; }
 void HGRefreshVideoBackdropForFeedLayout(UIScrollView *feed) { HGScheduleFeedLayoutRefresh(feed); }

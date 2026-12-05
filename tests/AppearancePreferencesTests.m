@@ -151,19 +151,20 @@ int main(void) {@autoreleasepool {
     HGAppearanceReset();
     [NSUserDefaults.standardUserDefaults setObject:@"preserve" forKey:@"host.fixture"];
     NSMutableSet *keys=[NSMutableSet set];
-    NSMutableSet *onWhenEnabled=[NSMutableSet setWithArray:@[@"dock.enabled",@"player.finderGlass",@"player.finderSearch",@"player.finderRecognition",@"player.finderAI",@"player.mineGlass",@"player.episodeGlass",
+    NSMutableSet *defaultOnKeys=[NSMutableSet setWithArray:@[@"dock.enabled",@"player.finderGlass",@"player.finderSearch",@"player.finderRecognition",@"player.finderAI",@"player.mineGlass",@"player.episodeGlass",
         @"player.controlsGlass",@"player.commentMovesVideo",@"panels.episodes",@"panels.commentFloatingBar",
-        @"panels.commentDetachedInput",@"mine.show.publish",@"mine.show.theme",@"player.homePreviewRepair"]];
-    [onWhenEnabled addObjectsFromArray:[HGHostSettingsEntries() valueForKey:@"key"]];
+        @"panels.commentDetachedInput",@"mine.show.publish",@"mine.show.theme",@"player.homePreviewRepair",
+        @"gestures.landscapeRightEpisode"]];
+    [defaultOnKeys addObjectsFromArray:[HGHostSettingsEntries() valueForKey:@"key"]];
     BOOL unique=YES,defaults=YES;
     for(NSDictionary *entry in HGAppearanceCatalog()) {
         unique &= ![keys containsObject:entry[@"key"]];[keys addObject:entry[@"key"]];
         if([entry[@"kind"] isEqual:@"bool"])
-            defaults &= HGAppearanceFlag(entry[@"key"])==[onWhenEnabled containsObject:entry[@"key"]];
+            defaults &= HGAppearanceFlag(entry[@"key"])==[defaultOnKeys containsObject:entry[@"key"]];
     }
     Check(unique && keys.count>100,@"every visual option has one stable key");
-    Check(defaults && [onWhenEnabled isSubsetOfSet:keys] && !HGAppearanceEnabled(),
-        @"appearance remains opt-in with the new scoped defaults ready under its master switch");
+    Check(defaults && [defaultOnKeys isSubsetOfSet:keys] && !HGAppearanceEnabled(),
+        @"appearance remains opt-in and each switch starts at its intended default");
     Check(!HGAppearanceFlag(@"player.hideExitCollectPopup") &&
         HGAppearanceSet(@"player.hideExitCollectPopup",@YES,nil) &&
         HGAppearanceFlag(@"player.hideExitCollectPopup") &&
