@@ -2166,6 +2166,8 @@ static void HGRunDockSelectionColorChecks(SSTabBarController *host) {
         @"the 54pt iPad landscape bar keeps its rose selection and gives 1% and 50% distinct centered widths");
 
     // 10. Landscape TikTok & Siri AI Dock interactive collapse eligibility and persistence across refresh:
+    BOOL savedOuterBarHidden = bar.hidden;
+    bar.hidden = YES;
     UIWindow *savedHostWinFrameOwner = host.view.window;
     CGRect savedWinBounds = savedHostWinFrameOwner.bounds;
     if (savedHostWinFrameOwner) savedHostWinFrameOwner.bounds = CGRectMake(0, 0, 1180, 820);
@@ -2193,6 +2195,7 @@ static void HGRunDockSelectionColorChecks(SSTabBarController *host) {
     }
     HGAppearanceSet(@"dock.collapseMode", @"off", nil);
     [landFeed removeFromSuperview];
+    bar.hidden = savedOuterBarHidden;
     if (savedHostWinFrameOwner) savedHostWinFrameOwner.bounds = savedWinBounds;
     Check(landscapeMotionOK,
         @"TikTok and Siri AI Dock collapse modes remain eligible and preserve compact state in landscape");
