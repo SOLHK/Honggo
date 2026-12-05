@@ -1926,13 +1926,13 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         UIView *glass=Find(backing,material);
         if(!HGTestPageGlassSurface(glass,titleBar) || backing.userInteractionEnabled)continue;
         CGRect frame=[glass convertRect:glass.bounds toView:titleBar];
-        moonGlass|=CGRectEqualToRect(frame,CGRectMake(354,66,36,36));
-        menuGlass|=CGRectEqualToRect(frame,CGRectMake(394,66,36,36));
+        moonGlass|=CGRectEqualToRect(frame,CGRectMake(357,69,30,30));
+        menuGlass|=CGRectEqualToRect(frame,CGRectMake(397,69,30,30));
     }
     Check(moonGlass && menuGlass && titleBar.subviews.lastObject==renderer &&
         moon.clipsToBounds && menu.clipsToBounds && CGRectEqualToRect(moon.frame,CGRectMake(360,72,24,24)) &&
         CGRectEqualToRect(menu.frame,CGRectMake(400,72,24,24)),
-        @"Mine places equal 36pt glass behind both clipped title glyphs while keeping the native frames");
+        @"Mine places equal 30pt non-overlapping glass behind both 40pt-spaced clipped title glyphs while keeping the native frames");
     HGAppearanceSet(@"player.mineGlass",@NO,nil);
     Check(!Find(nativeMine.view,material),@"Mine's title-bar materials restore together with the appearance switch");
     nativeMine.minePageKMPDepend=[SSMinePageKMPDepend new];
