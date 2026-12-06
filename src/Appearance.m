@@ -188,7 +188,7 @@ static NSError *HGAAssetError(NSString *message) {
 }
 #include "AppearanceAssets.inc"
 #include "AppearanceSelectionPill.inc"
-static char HGAPadNativeSettlementKey;
+static char HGAPadNativeSettlementKey, HGAPadPreRotationWindowSizeKey;
 static CGRect HGAPadEffectiveSceneBounds(UIWindow *window);
 static BOOL HGAPadWindowHasNativeRotation(UIWindow *window);
 #include "AppearanceViews.inc"
@@ -318,21 +318,21 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
               !strcmp(encoding,"{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16")) {
         replacement=imp_implementationWithBlock(^CGRect(id component,id model) {
             CGRect native=((CGRect(*)(id,SEL,id))original)(component,selector,model);
-            return HGAPadInitialVideoRect(component,native);
+            return HGAPadInitialVideoRect(component,model,native);
         });
     } else if([className isEqual:@"FQVShortVideoListVCPlayerComponent"] &&
               selector==sel_registerName("videoPlayerViewFrameWithModel:sourcePlayer:inheritedOriginY:") &&
               !strcmp(encoding,"{CGRect={CGPoint=dd}{CGSize=dd}}40@0:8@16@24@32")) {
         replacement=imp_implementationWithBlock(^CGRect(id component,id model,id sourcePlayer,id inheritedOriginY) {
             CGRect native=((CGRect(*)(id,SEL,id,id,id))original)(component,selector,model,sourcePlayer,inheritedOriginY);
-            return HGAPadInitialVideoRect(component,native);
+            return HGAPadInitialVideoRect(component,model,native);
         });
     } else if([className isEqual:@"FQVShortVideoListVCPlayerComponent"] &&
               selector==sel_registerName("horizontalVideoAvoidanceFrameFromDefaultFrame:model:") &&
               !strcmp(encoding,"{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48")) {
         replacement=imp_implementationWithBlock(^CGRect(id component,CGRect defaultFrame,id model) {
             CGRect native=((CGRect(*)(id,SEL,CGRect,id))original)(component,selector,defaultFrame,model);
-            return HGAPadAvoidanceFrame(component,defaultFrame,native);
+            return HGAPadAvoidanceFrame(component,model,defaultFrame,native);
         });
     } else if (((mediaPlayer && (selector==sel_registerName("playerViewFrame") || selector==sel_registerName("containerViewFrame"))) ||
                 (playerCanvas && selector==sel_registerName("getPlayerViewFrame"))) &&
@@ -479,7 +479,9 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             // Keep HUD bounds on the host's left split pane so controls stay
             // clear of the right overlay panel while video remains fullscreen.
             CGRect adjusted=HGAPadFeedPlayerRectWithSplitOption(hud,frame,NO);
-            if(!CGRectEqualToRect(adjusted,frame)) {
+            BOOL inRotation=(hud.window && HGAPadWindowHasNativeRotation(hud.window)) ||
+                HGAPadNativeListRotation(HGAOwner(HGAPlayerCanvas(hud) ?: hud));
+            if(!inRotation && !CGRectEqualToRect(adjusted,frame)) {
                 [UIView performWithoutAnimation:^{
                     [CATransaction begin];[CATransaction setDisableActions:YES];
                     ((void(*)(id,SEL,CGRect))original)(hud,selector,adjusted);
@@ -1033,7 +1035,7 @@ static BOOL HGAPadIsMainContentWindow(UIWindow *window) {
     return (ssRoot && [rootVC isKindOfClass:ssRoot]) || (ssTab && [rootVC isKindOfClass:ssTab]);
 }
 
-static char HGAPadWindowRotationComponentsKey, HGAPadWindowAwaitingSceneSizeKey, HGAPadPreRotationWindowSizeKey;
+static char HGAPadWindowRotationComponentsKey, HGAPadWindowAwaitingSceneSizeKey;
 
 static BOOL HGAPadWindowHasNativeRotation(UIWindow *window) {
     NSHashTable *components=objc_getAssociatedObject(window,&HGAPadWindowRotationComponentsKey);
@@ -1066,6 +1068,8 @@ static void HGAPadSetTransitioning(id component,SEL selector,BOOL transitioning)
     UIWindow *window=view.window;
     BOOL mountedPad=window && MIN(view.bounds.size.width,view.bounds.size.height)>=600;
     if(transitioning && mountedPad) {
+        if(window.bounds.size.width<window.bounds.size.height)
+            HGAPadSnapshotPortraitAvoidanceForController(controller);
         objc_setAssociatedObject(component,&HGAPadNativeSettlementKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(component,&HGAPadPreRotationWindowSizeKey,[NSValue valueWithCGSize:window.bounds.size],
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1604,6 +1608,8 @@ void HGInstallAppearance(void) {
                     HGAHook(cls,sel_registerName("updateHighlightForCurrentDragPosition"),"v16@0:8",NO);
                 if(class_getInstanceMethod(cls,sel_registerName("layoutOptionSlider")))
                     HGAHook(cls,sel_registerName("layoutOptionSlider"),"v16@0:8",NO);
+                if(class_getInstanceMethod(cls,sel_registerName("updateSettingsControlAppearance")))
+                    HGAHook(cls,sel_registerName("updateSettingsControlAppearance"),"v16@0:8",NO);
             }
             if([name isEqual:@"FQVShortVideoLandscapeNavBar"])
                 HGAHook(cls,sel_registerName("refreshLayout"),"v16@0:8",NO);
@@ -1721,8 +1727,11 @@ void HGInstallAppearance(void) {
                 HGAHook(cls,sel_registerName("setIsSelected:"),"v20@0:8B16",NO);
             if([name isEqual:@"FQVShortVideoSettingsSwitchOptionView"])
                 HGAHook(cls,sel_registerName("setOptionSelected:"),"v20@0:8B16",NO);
-            if([name isEqual:@"FQVShortVideoSettingsCell"])
+            if([name isEqual:@"FQVShortVideoSettingsCell"]) {
                 HGAHook(cls,sel_registerName("refreshUIWhenApplayNewStyle"),"v16@0:8",NO);
+                if(class_getInstanceMethod(cls,sel_registerName("setItem:")))
+                    HGAHook(cls,sel_registerName("setItem:"),"v24@0:8@16",NO);
+            }
             if([name isEqual:@"SSShortVideoDefaultPlayRateEntranceView"] &&
                class_getInstanceMethod(cls,sel_registerName("configureAppearanceWithLandscapeStyleEnabled:")))
                 HGAHook(cls,sel_registerName("configureAppearanceWithLandscapeStyleEnabled:"),"v20@0:8B16",NO);
@@ -1758,6 +1767,10 @@ void HGInstallAppearance(void) {
                             }];
                         } else {
                             ((void (*)(id,SEL,CGRect))originalRendererFrame)(renderer,@selector(setFrame:),target);
+                        }
+                        if (renderer.window && !inRotation && !HGAppearancePlayerIsTransferring(renderer) &&
+                            renderer.window.bounds.size.width < renderer.window.bounds.size.height) {
+                            HGAPadObserveSettledPortraitPlayerFrame(renderer, renderer.frame);
                         }
                         if (renderer.window && !CGRectEqualToRect(previous,renderer.frame) &&
                             !HGAppearancePlayerIsTransferring(renderer) && !HGAApplying)
@@ -1905,11 +1918,25 @@ void HGInstallAppearance(void) {
                 }
             }
         }
-        // These overrides update their trailing glyph after the base cell's
+        // These overrides update their trailing glyph or labels after the base cell's
         // refresh. Reapply only after the last native paint write.
-        for(NSString *name in @[@"FQVShortVideoSettingsArrowCell",@"FQVShortVideoSettingsArrowWithInfoCell"]) {
+        for(NSString *name in @[@"FQVShortVideoSettingsArrowCell",@"FQVShortVideoSettingsArrowWithInfoCell",
+                                @"FQVShortVideoSettingsSwitchCell",@"FQVShortVideoSettingsSwitchOptionCell"]) {
             Class cls=NSClassFromString(name);
-            if(cls)HGAHook(cls,sel_registerName("refreshUIWhenApplayNewStyle"),"v16@0:8",NO);
+            if(!cls)continue;
+            Class superCls=class_getSuperclass(cls);
+            SEL refreshSel=sel_registerName("refreshUIWhenApplayNewStyle");
+            Method refreshM=class_getInstanceMethod(cls,refreshSel);
+            if(refreshM && (!superCls || refreshM!=class_getInstanceMethod(superCls,refreshSel)))
+                HGAHook(cls,refreshSel,"v16@0:8",NO);
+            SEL itemSel=sel_registerName("setItem:");
+            Method itemM=class_getInstanceMethod(cls,itemSel);
+            if(itemM && (!superCls || itemM!=class_getInstanceMethod(superCls,itemSel)))
+                HGAHook(cls,itemSel,"v24@0:8@16",NO);
+            SEL infoSel=sel_registerName("setInfoLabelText:");
+            Method infoM=class_getInstanceMethod(cls,infoSel);
+            if(infoM && (!superCls || infoM!=class_getInstanceMethod(superCls,infoSel)))
+                HGAHook(cls,infoSel,"v24@0:8@16",NO);
         }
         Class scrollComponent=NSClassFromString(@"FQVShortVideoListVCScrollComponent");
         Class uiComponent=objc_lookUpClass("FQVShortVideoListVCUIComponent");

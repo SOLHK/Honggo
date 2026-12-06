@@ -109,14 +109,18 @@
 @implementation SSShortVideoOutterSeriesInfoView @end
 @interface FQVShortVideoPlayerCellView : UIView
 @property(nonatomic) CGRect nativeMediaRect, refreshedMediaRect;
+@property(nonatomic,strong) id model;
+@property(nonatomic) NSUInteger avoidanceResets;
 - (CGRect)getPlayerViewFrame;
 - (void)refreshUIWithPlayViewFrame:(CGRect)frame;
 - (void)refreshCellViewLayoutForResizing;
+- (void)resetHorizontalVideoAvoidance;
 @end
 @implementation FQVShortVideoPlayerCellView
 - (CGRect)getPlayerViewFrame { return self.nativeMediaRect; }
 - (void)refreshUIWithPlayViewFrame:(CGRect)frame { self.refreshedMediaRect=frame; }
 - (void)refreshCellViewLayoutForResizing {}
+- (void)resetHorizontalVideoAvoidance { self.avoidanceResets++; }
 @end
 @interface TTMetalView : UIView @end
 @implementation TTMetalView @end

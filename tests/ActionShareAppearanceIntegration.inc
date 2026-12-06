@@ -72,9 +72,11 @@
 @implementation SSShortVideoMorePanelShareHeaderCell @end
 @interface FQVShortVideoSettingsCell : UITableViewCell
 - (void)refreshUIWhenApplayNewStyle;
+- (void)setItem:(id)item;
 @end
 @implementation FQVShortVideoSettingsCell
 - (void)refreshUIWhenApplayNewStyle {}
+- (void)setItem:(id)item {}
 @end
 @interface FQVShortVideoSettingsArrowCell : FQVShortVideoSettingsCell
 @property(nonatomic,strong) UIImageView *iconImageView;
@@ -93,6 +95,56 @@
     self.nextImageView.tintColor=UIColor.blackColor;
 }
 @end
+@interface FQVShortVideoSettingsSwitchCell : FQVShortVideoSettingsCell
+@property(nonatomic,strong) UILabel *titleLabel;
+@property(nonatomic,strong) UIFont *nativeTitleFont;
+@end
+@implementation FQVShortVideoSettingsSwitchCell
+- (void)refreshUIWhenApplayNewStyle {
+    [super refreshUIWhenApplayNewStyle];
+    if(self.nativeTitleFont)self.titleLabel.font=self.nativeTitleFont;
+}
+@end
+@interface FQVShortVideoSettingsArrowWithInfoCell : FQVShortVideoSettingsCell
+@property(nonatomic,strong) UILabel *titleLabel;
+@property(nonatomic,strong) UILabel *infoLabel;
+@property(nonatomic,strong) UIImageView *nextImageView;
+@property(nonatomic,strong) UIFont *nativeTitleFont;
+@property(nonatomic,strong) UIFont *nativeInfoFont;
+- (void)setInfoLabelText:(NSString *)text;
+@end
+@implementation FQVShortVideoSettingsArrowWithInfoCell
+- (void)refreshUIWhenApplayNewStyle {
+    [super refreshUIWhenApplayNewStyle];
+    if(self.nativeTitleFont)self.titleLabel.font=self.nativeTitleFont;
+    if(self.nativeInfoFont)self.infoLabel.font=self.nativeInfoFont;
+}
+- (void)setInfoLabelText:(NSString *)text {
+    self.infoLabel.text=text;
+    if(self.nativeInfoFont)self.infoLabel.font=self.nativeInfoFont;
+}
+@end
+@interface FQVShortVideoSettingsSwitchOptionCell : FQVShortVideoSettingsCell
+@property(nonatomic,strong) UILabel *titleLabel;
+@property(nonatomic,strong) UIControl *settingsControl;
+@property(nonatomic,strong) UILabel *settingsLabel;
+@property(nonatomic,strong) UIFont *nativeTitleFont;
+@property(nonatomic,strong) UIFont *nativeSettingsFont;
+- (void)updateSettingsControlAppearance;
+@end
+@implementation FQVShortVideoSettingsSwitchOptionCell
+- (void)refreshUIWhenApplayNewStyle {
+    [super refreshUIWhenApplayNewStyle];
+    if(self.nativeTitleFont)self.titleLabel.font=self.nativeTitleFont;
+}
+- (void)updateSettingsControlAppearance {
+    if(self.nativeSettingsFont)self.settingsLabel.font=self.nativeSettingsFont;
+}
+@end
+@interface FQVShortVideoSettingsOptionCell : FQVShortVideoSettingsCell
+@property(nonatomic,strong) UILabel *titleLabel;
+@end
+@implementation FQVShortVideoSettingsOptionCell @end
 @interface FQVShortVideoSettingsOptionView : UIView
 @property(nonatomic,getter=isSelected,setter=setIsSelected:) BOOL selected;
 @property(nonatomic,strong) CALayer *shadowLayer;
@@ -1538,6 +1590,162 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         [poolTrans removeFromSuperview];
         Check(allCyclesHarmonized && poolRestored,
             @"comment panel keeps 14pt/12.5pt typography and unclipped line height across repeated open/close cycles, 15 pooled hidden cells, YYLabel setTextLayout:/ignoreCommonProperties, CTFontRef runs, and reply cells");
+
+        // === 1.6.1beta5 regression: iPad long-press popup typography harmonization ===
+        HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@NO,@"fonts.scale":@1.0,@"panels.longpress":@YES,@"panels.material":@"clear"},nil);
+        UIWindow *padLPWin=[[UIWindow alloc] initWithWindowScene:root.window.windowScene];
+        padLPWin.frame=CGRectMake(0,0,820,1180);
+        UIViewController *padLPHost=[UIViewController new];
+        padLPWin.rootViewController=padLPHost;padLPWin.hidden=NO;[padLPHost loadViewIfNeeded];
+        padLPHost.view.frame=padLPWin.bounds;
+        FQVTransitionView *padLPTrans=[[FQVTransitionView alloc] initWithFrame:padLPHost.view.bounds];
+        padLPTrans.backgroundColor=UIColor.blackColor;
+        [padLPHost.view addSubview:padLPTrans];
+        FQVShortVideoSettingsViewController *padLP=[FQVShortVideoSettingsViewController_hmd_subfix_ new];
+        [padLPHost addChildViewController:padLP];[padLP loadViewIfNeeded];
+        padLP.view.frame=CGRectMake(200,236,420,708);
+        padLP.view.backgroundColor=[UIColor colorWithWhite:0.14 alpha:0.9];
+        UITableView *padLPTable=[[UITableView alloc] initWithFrame:CGRectMake(0,28,420,680) style:UITableViewStyleInsetGrouped];
+        padLP.tableView=padLPTable;[padLP.view addSubview:padLPTable];
+
+        // Share header with one normal 11.5pt caption and one oversized 15pt caption:
+        SSShortVideoMorePanelShareHeaderView *padShareHdr=[[SSShortVideoMorePanelShareHeaderView alloc] initWithFrame:CGRectMake(0,0,420,87)];
+        SSShortVideoMorePanelShareHeaderCell *padShareWx=[[SSShortVideoMorePanelShareHeaderCell alloc] initWithFrame:CGRectMake(8,0,68,75)];
+        UILabel *padWxLbl=[[UILabel alloc] initWithFrame:CGRectMake(0,56,68,19)];
+        padWxLbl.text=@"微信";padWxLbl.font=[UIFont systemFontOfSize:11.5];
+        [padShareWx.contentView addSubview:padWxLbl];[padShareHdr addSubview:padShareWx];
+        SSShortVideoMorePanelShareHeaderCell *padShareWb=[[SSShortVideoMorePanelShareHeaderCell alloc] initWithFrame:CGRectMake(80,0,68,75)];
+        UILabel *padWbLbl=[[UILabel alloc] initWithFrame:CGRectMake(0,56,68,19)];
+        padWbLbl.text=@"微博";padWbLbl.font=[UIFont systemFontOfSize:15.0];
+        [padShareWb.contentView addSubview:padWbLbl];[padShareHdr addSubview:padShareWb];
+        [padLPTable addSubview:padShareHdr];
+
+        // Row 0: SwitchOptionCell (当前倍速 20pt + 设置默认倍速 17pt + 1.25x chip 17pt):
+        FQVShortVideoSettingsSwitchOptionCell *padSpeedRow=[[FQVShortVideoSettingsSwitchOptionCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        padSpeedRow.frame=CGRectMake(16,87,388,140);
+        padSpeedRow.nativeTitleFont=[UIFont systemFontOfSize:20.0 weight:UIFontWeightMedium];
+        padSpeedRow.nativeSettingsFont=[UIFont systemFontOfSize:17.0];
+        padSpeedRow.titleLabel=[[UILabel alloc] initWithFrame:CGRectMake(49,19,80,28)];
+        padSpeedRow.titleLabel.text=@"当前倍速";padSpeedRow.titleLabel.font=padSpeedRow.nativeTitleFont;
+        padSpeedRow.settingsControl=[[UIControl alloc] initWithFrame:CGRectMake(246,2,125,62)];
+        padSpeedRow.settingsLabel=[[UILabel alloc] initWithFrame:CGRectMake(0,19,102,24)];
+        padSpeedRow.settingsLabel.text=@"设置默认倍速";padSpeedRow.settingsLabel.font=padSpeedRow.nativeSettingsFont;
+        [padSpeedRow.settingsControl addSubview:padSpeedRow.settingsLabel];
+        Class lpOptContCls=objc_lookUpClass("FQVShortVideoSettingsSwitchOptionContainerView");
+        UIView *padSpeedCont=[[lpOptContCls alloc] initWithFrame:CGRectMake(17,76,354,48)];
+        FQVShortVideoSettingsSwitchOptionView *padSpeedOpt=[[FQVShortVideoSettingsSwitchOptionView alloc] initWithFrame:CGRectMake(119,3,58,42)];
+        UILabel *padSpeedChipLbl=[[UILabel alloc] initWithFrame:CGRectMake(0,0,58,42)];
+        padSpeedChipLbl.text=@"1.25x";padSpeedChipLbl.font=[UIFont systemFontOfSize:17.0];
+        [padSpeedOpt addSubview:padSpeedChipLbl];[padSpeedCont addSubview:padSpeedOpt];
+        [padSpeedRow.contentView addSubview:padSpeedRow.titleLabel];
+        [padSpeedRow.contentView addSubview:padSpeedRow.settingsControl];
+        [padSpeedRow.contentView addSubview:padSpeedCont];
+        [padLPTable addSubview:padSpeedRow];
+
+        // Row 1: OptionCell (清晰度 20pt + 720P chip 17pt):
+        FQVShortVideoSettingsOptionCell *padResRow=[[FQVShortVideoSettingsOptionCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        padResRow.frame=CGRectMake(16,227,388,54);
+        padResRow.titleLabel=[[UILabel alloc] initWithFrame:CGRectMake(42,13,60,28)];
+        padResRow.titleLabel.text=@"清晰度";padResRow.titleLabel.font=[UIFont systemFontOfSize:20.0];
+        FQVShortVideoSettingsOptionView *padResOpt=[[FQVShortVideoSettingsOptionView alloc] initWithFrame:CGRectMake(191,6,63,42)];
+        UILabel *padResChipLbl=[[UILabel alloc] initWithFrame:CGRectMake(1,1,61,40)];
+        padResChipLbl.text=@"720P";padResChipLbl.font=[UIFont systemFontOfSize:17.0];
+        [padResOpt addSubview:padResChipLbl];
+        [padResRow.contentView addSubview:padResRow.titleLabel];[padResRow.contentView addSubview:padResOpt];
+        [padLPTable addSubview:padResRow];
+
+        // Row 2: SwitchCell (弹幕 20pt):
+        FQVShortVideoSettingsSwitchCell *padDanRow=[[FQVShortVideoSettingsSwitchCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        padDanRow.frame=CGRectMake(16,281,388,54);
+        padDanRow.nativeTitleFont=[UIFont systemFontOfSize:20.0];
+        padDanRow.titleLabel=[[UILabel alloc] initWithFrame:CGRectMake(42,13,40,28)];
+        padDanRow.titleLabel.text=@"弹幕";padDanRow.titleLabel.font=padDanRow.nativeTitleFont;
+        [padDanRow.contentView addSubview:padDanRow.titleLabel];
+        [padLPTable addSubview:padDanRow];
+
+        // Row 3: ArrowCell with attributedText (清屏播放 20pt bold black -> 15pt bold white over clear glass):
+        FQVShortVideoSettingsArrowCell *padArrowRow=[[FQVShortVideoSettingsArrowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        padArrowRow.frame=CGRectMake(16,335,388,54);
+        padArrowRow.nativePaint=[UIColor colorWithWhite:0.14 alpha:0.46];
+        padArrowRow.nativeTitle=[[NSAttributedString alloc] initWithString:@"清屏播放" attributes:
+            @{NSForegroundColorAttributeName:UIColor.blackColor,NSFontAttributeName:[UIFont boldSystemFontOfSize:20.0]}];
+        padArrowRow.titleLabel=[[UILabel alloc] initWithFrame:CGRectMake(42,13,80,28)];
+        padArrowRow.titleLabel.attributedText=padArrowRow.nativeTitle;
+        [padArrowRow.contentView addSubview:padArrowRow.titleLabel];
+        [padLPTable addSubview:padArrowRow];
+
+        // Row 4: ArrowWithInfoCell (字体大小 21pt + 大号 17pt):
+        FQVShortVideoSettingsArrowWithInfoCell *padInfoRow=[[FQVShortVideoSettingsArrowWithInfoCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        padInfoRow.frame=CGRectMake(16,389,388,54);
+        padInfoRow.nativeTitleFont=[UIFont systemFontOfSize:21.0];
+        padInfoRow.nativeInfoFont=[UIFont systemFontOfSize:17.0];
+        padInfoRow.titleLabel=[[UILabel alloc] initWithFrame:CGRectMake(42,13,80,28)];
+        padInfoRow.titleLabel.text=@"字体大小";padInfoRow.titleLabel.font=padInfoRow.nativeTitleFont;
+        padInfoRow.infoLabel=[[UILabel alloc] initWithFrame:CGRectMake(320,15,34,24)];
+        padInfoRow.infoLabel.text=@"大号";padInfoRow.infoLabel.font=padInfoRow.nativeInfoFont;
+        [padInfoRow.contentView addSubview:padInfoRow.titleLabel];[padInfoRow.contentView addSubview:padInfoRow.infoLabel];
+        [padLPTable addSubview:padInfoRow];
+
+        [padLPTrans addSubview:padLP.view];[padLP didMoveToParentViewController:padLPHost];
+        [padLP viewDidLayoutSubviews];
+        [padSpeedRow refreshUIWhenApplayNewStyle];
+        [padSpeedRow updateSettingsControlAppearance];
+        [padDanRow refreshUIWhenApplayNewStyle];
+        [padArrowRow refreshUIWhenApplayNewStyle];
+        [padInfoRow refreshUIWhenApplayNewStyle];
+        [padInfoRow setInfoLabelText:@"大号"];
+        UIFont *padArrowFont=[padArrowRow.titleLabel.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+        UIColor *padArrowInk=[padArrowRow.titleLabel.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
+        CGFloat padArrowWhite=0;[padArrowInk getWhite:&padArrowWhite alpha:NULL];
+        BOOL padLPHarmonized=fabs(padWxLbl.font.pointSize-11.5)<0.01 &&
+            fabs(padWbLbl.font.pointSize-12.0)<0.01 &&
+            fabs(padSpeedRow.titleLabel.font.pointSize-15.0)<0.01 &&
+            fabs(padSpeedRow.settingsLabel.font.pointSize-13.0)<0.01 &&
+            fabs(padSpeedChipLbl.font.pointSize-13.5)<0.01 &&
+            fabs(padResRow.titleLabel.font.pointSize-15.0)<0.01 &&
+            fabs(padResChipLbl.font.pointSize-13.5)<0.01 &&
+            fabs(padDanRow.titleLabel.font.pointSize-15.0)<0.01 &&
+            fabs(padArrowFont.pointSize-15.0)<0.01 &&
+            (!nativeGlass || padArrowWhite>0.90) &&
+            fabs(padInfoRow.titleLabel.font.pointSize-15.0)<0.01 &&
+            fabs(padInfoRow.infoLabel.font.pointSize-13.0)<0.01;
+        // Custom scale multiplies harmonized targets cleanly:
+        HGAppearanceApply(@{@"fonts.enabled":@YES,@"fonts.scale":@1.1},nil);[padLP viewDidLayoutSubviews];
+        BOOL padLPScaled=fabs(padSpeedRow.titleLabel.font.pointSize-15.0*1.1)<0.05 &&
+            fabs(padSpeedChipLbl.font.pointSize-13.5*1.1)<0.05 &&
+            fabs(padInfoRow.infoLabel.font.pointSize-13.0*1.1)<0.05;
+        // iPhone (440x956) long-press popup keeps native sizes untouched when fonts.enabled=NO:
+        HGAppearanceApply(@{@"fonts.enabled":@NO,@"fonts.scale":@1.0},nil);
+        FQVShortVideoSettingsViewController *phoneLP=[FQVShortVideoSettingsViewController_hmd_subfix_ new];
+        [host addChildViewController:phoneLP];[phoneLP loadViewIfNeeded];
+        phoneLP.view.frame=CGRectMake(0,root.bounds.size.height-320,root.bounds.size.width,320);
+        FQVShortVideoSettingsSwitchCell *phoneRow=[[FQVShortVideoSettingsSwitchCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        phoneRow.frame=CGRectMake(16,40,388,54);
+        phoneRow.titleLabel=[[UILabel alloc] initWithFrame:CGRectMake(42,13,80,28)];
+        phoneRow.titleLabel.text=@"弹幕";phoneRow.titleLabel.font=[UIFont systemFontOfSize:20.0];
+        [phoneRow.contentView addSubview:phoneRow.titleLabel];[phoneLP.view addSubview:phoneRow];
+        [root addSubview:phoneLP.view];[phoneLP didMoveToParentViewController:host];
+        [phoneLP viewDidLayoutSubviews];Layout(phoneRow);
+        BOOL phoneLPUnchanged=fabs(phoneRow.titleLabel.font.pointSize-20.0)<0.01;
+        [phoneLP.view removeFromSuperview];[phoneLP removeFromParentViewController];
+        // Master disable restores every iPad long-press font losslessly:
+        HGAppearanceSet(@"enabled",@NO,nil);
+        UIFont *restoredPadArrowFont=[padArrowRow.titleLabel.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+        BOOL padLPRestored=fabs(padWbLbl.font.pointSize-15.0)<0.01 &&
+            fabs(padSpeedRow.titleLabel.font.pointSize-20.0)<0.01 &&
+            fabs(padSpeedRow.settingsLabel.font.pointSize-17.0)<0.01 &&
+            fabs(padSpeedChipLbl.font.pointSize-17.0)<0.01 &&
+            fabs(padResRow.titleLabel.font.pointSize-20.0)<0.01 &&
+            fabs(padResChipLbl.font.pointSize-17.0)<0.01 &&
+            fabs(padDanRow.titleLabel.font.pointSize-20.0)<0.01 &&
+            fabs(restoredPadArrowFont.pointSize-20.0)<0.01 &&
+            fabs(padInfoRow.titleLabel.font.pointSize-21.0)<0.01 &&
+            fabs(padInfoRow.infoLabel.font.pointSize-17.0)<0.01;
+        [padLP.view removeFromSuperview];[padLP removeFromParentViewController];
+        padLPWin.hidden=YES;padLPWin.rootViewController=nil;padLPWin.windowScene=nil;
+        Check(padLPHarmonized && padLPScaled && phoneLPUnchanged && padLPRestored,
+            [NSString stringWithFormat:@"iPad long-press popup harmonizes titles/options/info/share typography to unified iOS proportions alongside dark-glass ink and custom scale while preserving iPhone native sizes and lossless restore (harm=%d scale=%d phone=%d rest=%d)",
+             padLPHarmonized,padLPScaled,phoneLPUnchanged,padLPRestored]);
     }@finally {
         [panel.view removeFromSuperview];[panel removeFromParentViewController];
         [transition removeFromSuperview];

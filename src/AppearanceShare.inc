@@ -1851,7 +1851,7 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
         if(![[state.plates objectForKey:layer].view isDescendantOfView:surface])HGARestoreSheetPlate(state,layer);
     }
     BOOL compose=NO;
-    NSArray<UIView *> *views=HGAPanelDescendants(surface,(comment || episodes) ? 960 : 240);
+    NSArray<UIView *> *views=HGAPanelDescendants(surface,(comment || episodes) ? 960 : (share ? 640 : 240));
     for(UIView *view in views) {
         if(view==surface || HGAOwnView(view) || view.hidden)continue;
         if(share && [NSStringFromClass(view.class) hasPrefix:@"RKMPandroidx.compose.ui.window.ComposeView"])compose=YES;
@@ -1974,7 +1974,7 @@ static void HGAUpdateActionPanelSurface(UIView *view) {
     BOOL speedPart=inActionSheet && [kind isEqual:@"speed"] && HGAApplySpeedPanelPart(state,view);
     if(settingsPart && ([view isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsSwitchOptionCell")] ||
        [view isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsOptionCell")])) {
-        for(UIView *child in HGADescendants(view,40)) {
+        for(UIView *child in HGADescendants(view,64)) {
             if(child==view || child.hidden)continue;
             if([child isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsOptionView")] ||
                [child isKindOfClass:objc_lookUpClass("FQVShortVideoSettingsSwitchOptionView")] ||
@@ -1983,7 +1983,7 @@ static void HGAUpdateActionPanelSurface(UIView *view) {
         }
     }
     if(inActionSheet && HGASheetUsesConvertedInk(state) && (settingsPart || speedPart || HGAIsShareCell(view)))
-        for(UIView *child in HGADescendants(view,32))
+        for(UIView *child in HGADescendants(view,64))
             if([child isKindOfClass:UILabel.class] && HGAVisible(child))HGAApplySheetLabel(state,(UILabel *)child);
     if(HGAIsShareCell(view)) {
         if(inActionSheet) {

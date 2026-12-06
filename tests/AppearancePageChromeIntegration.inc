@@ -377,6 +377,7 @@ static char HGAFixtureHeaderAnimationKey;
 
 @interface HGAPadRotationPlayerFixture : NSObject
 @property(nonatomic,strong) FQVShortVideoListVCViewControllerComponent *vcComponent;
+@property(nonatomic,strong) FQVShortVideoListVCPlayerComponent *playerComponent;
 @end
 @implementation HGAPadRotationPlayerFixture @end
 
@@ -3370,6 +3371,95 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Check(innerRotCenteredImmediately && rotationKeptZoomFill && outerPortraitClampedMidRotation,
         [NSString stringWithFormat:@"outer and inner rotation reconciles landscape centering, fullscreen zoom, and Home 1126pt player height during rotation without post-settlement jumps (innerOff=%d rotZoom=%d outerPort=%d)",
          innerRotCenteredImmediately,rotationKeptZoomFill,outerPortraitClampedMidRotation]);
+
+    // === 1.6.1beta5 regression: outer Home feed landscape -> portrait avoidance jump ===
+    // Reproduces 6.mp4: in outer Home feed (820x1126 cell inside 820x1180 window), a 16:9
+    // horizontal video settles at y=314.67 (17.7pt above defaultFrame y=332.375) due to bottom
+    // metadata avoidance. Rotating landscape -> portrait must animate directly to y=314.67
+    // during isTransitioning=YES instead of landing at 332.375 and snapping up 1 frame later.
+    FQVShortVideoListVCPlayerComponent *homeAvoidComp=[FQVShortVideoListVCPlayerComponent new];
+    homeAvoidComp.viewController=jumpHomeList;
+    jumpHomeList.listPlayer.playerComponent=homeAvoidComp;
+    NSObject *homeModelA=[NSObject new];
+    jumpHomeCanvas.model=homeModelA;
+    // Settle portrait avoidance (y=314.67 vs centered defaultFrame y=332.375):
+    jumpHomeRot.isTransitioning=NO;
+    jumpRender.frame=CGRectMake(0,314.67,820,461.25);
+    homeAvoidComp.avoidanceResult=CGRectMake(0,314.67,820,461.25);
+    CGRect settledPortraitAvoid=[homeAvoidComp horizontalVideoAvoidanceFrameFromDefaultFrame:CGRectMake(0,332.375,820,461.25) model:homeModelA];
+    BOOL portraitSettledCaptured=fabs(settledPortraitAvoid.origin.y-314.67)<0.2;
+    // Rotate Portrait (820x1180) -> Landscape (1180x820):
+    jumpHomeRot.isTransitioning=YES;
+    jumpWin.mockSceneBounds=CGRectMake(0,0,1180,820);
+    jumpWin.frame=CGRectMake(0,0,1180,820);
+    jumpTab.view.frame=jumpWin.bounds;
+    jumpBar.frame=CGRectMake(0,766,1180,54);
+    jumpHomeList.view.frame=jumpWin.bounds;
+    jumpHomeFeed.frame=CGRectMake(0,0,1180,766);
+    jumpHomeCell.frame=CGRectMake(0,0,1180,766);
+    jumpHomeCell.contentView.frame=jumpHomeCell.bounds;
+    jumpHomeCanvas.frame=jumpHomeCell.bounds;
+    jumpHomeWrap.frame=jumpHomeCanvas.bounds;
+    jumpMedia.frame=jumpHomeWrap.bounds;
+    jumpRender.frame=CGRectMake(0,78.125,1180,663.75);
+    [jumpHomeCanvas refreshCellViewLayoutForResizing];
+    jumpHomeRot.isTransitioning=NO;
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,false);
+    HGAppearanceProcessController(jumpHomeList);
+    // Rotate Landscape (1180x820) -> Portrait (820x1180) while isTransitioning=YES:
+    homeAvoidComp.avoidanceResets=0;
+    jumpHomeCanvas.avoidanceResets=0;
+    jumpHomeRot.isTransitioning=YES;
+    jumpWin.mockSceneBounds=CGRectMake(0,0,820,1180);
+    jumpWin.frame=CGRectMake(0,0,820,1180);
+    jumpTab.view.frame=jumpWin.bounds;
+    jumpBar.frame=CGRectMake(0,1126,820,54);
+    jumpHomeList.view.frame=jumpWin.bounds;
+    jumpHomeFeed.frame=CGRectMake(0,0,820,1126);
+    jumpHomeCell.frame=CGRectMake(0,0,820,1126);
+    jumpHomeCell.contentView.frame=jumpHomeCell.bounds;
+    jumpHomeCanvas.frame=jumpHomeCell.bounds;
+    jumpHomeWrap.frame=jumpHomeCanvas.bounds;
+    jumpMedia.frame=jumpHomeWrap.bounds;
+    // Host returns broken y=0 avoidance during rotation: must return cached y=314.67 (not 0 or 332.375):
+    homeAvoidComp.avoidanceResult=CGRectMake(0,0,820,461.25);
+    CGRect rotBrokenAvoid=[homeAvoidComp horizontalVideoAvoidanceFrameFromDefaultFrame:CGRectMake(0,332.375,820,461.25) model:homeModelA];
+    // Host returns un-avoided defaultFrame during rotation: must return cached y=314.67:
+    homeAvoidComp.avoidanceResult=CGRectMake(0,332.375,820,461.25);
+    CGRect rotDefaultAvoid=[homeAvoidComp horizontalVideoAvoidanceFrameFromDefaultFrame:CGRectMake(0,332.375,820,461.25) model:homeModelA];
+    // Host queries videoPlayerViewFrameWithModel: returning defaultFrame during rotation: must return y=314.67:
+    homeAvoidComp.startupFrame=CGRectMake(0,332.375,820,461.25);
+    CGRect rotInitFrame=[homeAvoidComp videoPlayerViewFrameWithModel:homeModelA];
+    // Host writes un-avoided defaultFrame to TTPlayerView mid-rotation: must land at y=314.67 immediately:
+    jumpRender.frame=CGRectMake(0,332.375,820,461.25);
+    BOOL midRotRendererAvoided=fabs(jumpRender.frame.origin.y-314.67)<0.2;
+    [jumpHomeCanvas refreshCellViewLayoutForResizing];
+    BOOL midRotResetCalled=(homeAvoidComp.avoidanceResets==1 && jumpHomeCanvas.avoidanceResets==1);
+    // Rotation settles: post-settlement reconciliation must NOT re-reset or snap TTPlayerView:
+    jumpHomeRot.isTransitioning=NO;
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,false);
+    HGAppearanceProcessController(jumpHomeList);
+    BOOL postSettleNoJump=fabs(jumpRender.frame.origin.y-314.67)<0.2 &&
+        homeAvoidComp.avoidanceResets==1 && jumpHomeCanvas.avoidanceResets==1;
+    // A separate non-avoided model (settled at centered y=332.375) must NOT inherit modelA's shift:
+    NSObject *homeModelB=[NSObject new];
+    jumpHomeCanvas.model=homeModelB;
+    jumpRender.frame=CGRectMake(0,332.375,820,461.25);
+    homeAvoidComp.avoidanceResult=CGRectMake(0,332.375,820,461.25);
+    [homeAvoidComp horizontalVideoAvoidanceFrameFromDefaultFrame:CGRectMake(0,332.375,820,461.25) model:homeModelB];
+    jumpHomeRot.isTransitioning=YES;
+    jumpRender.frame=CGRectMake(0,332.375,820,461.25);
+    BOOL nonAvoidedUntouched=fabs(jumpRender.frame.origin.y-332.375)<0.2;
+    jumpHomeRot.isTransitioning=NO;
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,false);
+    Check(portraitSettledCaptured &&
+          fabs(rotBrokenAvoid.origin.y-314.67)<0.2 &&
+          fabs(rotDefaultAvoid.origin.y-314.67)<0.2 &&
+          fabs(rotInitFrame.origin.y-314.67)<0.2 &&
+          midRotRendererAvoided && midRotResetCalled && postSettleNoJump && nonAvoidedUntouched,
+        [NSString stringWithFormat:@"outer Home feed landscape->portrait rotation preserves settled horizontal avoidance during rotation with zero post-settlement snap while leaving non-avoided videos centered (cap=%d brk=%.2f def=%.2f init=%.2f rend=%d rst=%d post=%d nonAv=%d)",
+         portraitSettledCaptured,rotBrokenAvoid.origin.y,rotDefaultAvoid.origin.y,rotInitFrame.origin.y,
+         midRotRendererAvoided,midRotResetCalled,postSettleNoJump,nonAvoidedUntouched]);
 
     jumpInnerWin.hidden=YES;jumpInnerWin.rootViewController=nil;jumpInnerWin.windowScene=nil;
     jumpWin.hidden=YES;jumpWin.rootViewController=nil;jumpWin.windowScene=nil;

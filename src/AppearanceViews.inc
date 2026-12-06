@@ -1059,6 +1059,7 @@ static char HGATextKey, HGAPlayerNavTitleTagKey;
 static NSHashTable<UIView *> *HGATexts;
 static BOOL HGAIsCommentRow(UIView *view);
 static BOOL HGAIsCommentSurface(UIView *view);
+static BOOL HGAIsActionPanelSurface(UIView *view);
 static BOOL HGAIsYYLabel(UIView *view) {
     Class yy=objc_lookUpClass("YYLabel");
     return yy && [view isKindOfClass:yy];
@@ -1297,12 +1298,52 @@ static BOOL HGAIsSpeedPopupController(UIViewController *vc) {
         if([names containsObject:NSStringFromClass(cls)])return YES;
     return NO;
 }
+static BOOL HGAIsLongPressTypographyController(UIViewController *vc) {
+    for(Class cls=object_getClass(vc);cls && cls!=UIViewController.class;cls=class_getSuperclass(cls))
+        if([NSStringFromClass(cls) isEqual:@"FQVShortVideoSettingsViewController"])return YES;
+    return NO;
+}
+static BOOL HGAIsPadTypographyContext(UIView *view) {
+    if(UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPad)return YES;
+    UIWindow *win=view.window ?: HGAOwner(view).viewIfLoaded.window;
+    if(!win)return NO;
+    CGSize ws=win.bounds.size;
+    return MIN(ws.width,ws.height)>=600.0;
+}
+static Class HGALookUpLiveClass(Class *slot,const char *name) {
+    if(!*slot)*slot=objc_lookUpClass(name);
+    return *slot;
+}
 static BOOL HGAMatchesAnyIvar(UIView *owner,UIView *target,const char *const *names,NSUInteger count) {
     for(NSUInteger i=0;i<count;i++) {
         UIView *slot=HGAHierarchyIvarView(owner,names[i]);
         if(slot && (target==slot || [target isDescendantOfView:slot]))return YES;
     }
     return NO;
+}
+static CGFloat HGALongPressTargetSize(UIView *view,UIView *settingsCell,BOOL inShare,BOOL inOption,
+                                      BOOL inControl,CGFloat sourceSize) {
+    if(!HGAIsPadTypographyContext(view))return 0;
+    if(inShare)return (sourceSize>12.5) ? 12.0 : 0;
+    if(inOption)return (sourceSize>0 && sourceSize<=12.0) ? 0 : 13.5;
+    if(settingsCell) {
+        static const char *const secondaryIvars[]={
+            "_settingsLabel","_settingsControl","_infoLabel","_detailLabel",
+            "_rightLabel","_subTitleLabel","_subtitleLabel","_descLabel","_valueLabel","_tipLabel"
+        };
+        BOOL isSecondary=inControl ||
+            HGAMatchesAnyIvar(settingsCell,view,secondaryIvars,sizeof(secondaryIvars)/sizeof(secondaryIvars[0]));
+        if(!isSecondary && CGRectGetWidth(settingsCell.bounds)>=200.0 && !CGRectIsEmpty(view.bounds)) {
+            CGRect inCell=[view convertRect:view.bounds toView:settingsCell];
+            if(CGRectGetMinX(inCell)>=CGRectGetWidth(settingsCell.bounds)*0.45)isSecondary=YES;
+        }
+        if(isSecondary)return (sourceSize>0 && sourceSize<=12.0) ? 0 : 13.0;
+        return (sourceSize>0 && sourceSize<=11.5) ? 0 : 15.0;
+    }
+    if(inControl)return (sourceSize>0 && sourceSize<=12.0) ? 0 : 13.0;
+    if(sourceSize>15.0)return 15.0;
+    if(sourceSize>13.5)return 13.5;
+    return 0;
 }
 static CGFloat HGACommentCellTargetSize(UIView *cell,UIView *view,BOOL inButton,CGFloat sourceSize) {
     NSString *clsName=NSStringFromClass(view.class);
@@ -1384,11 +1425,29 @@ static CGFloat HGAPlayerHarmonizedTargetSizeWithCommentFlag(UIView *view,BOOL *o
         if(cachedSourceSize<0.0)cachedSourceSize=HGAOriginalSourceFontSize(view);
         return cachedSourceSize;
     };
-    BOOL inButton=NO;
-    UIView *genericCell=nil;
+    static Class settingsCellCls,settingsFunCellCls,settingsOptViewCls,settingsSwOptViewCls;
+    static Class settingsSwOptContCls,moreShareHdrCls,moreShareCellCls;
+    Class lpCellCls=HGALookUpLiveClass(&settingsCellCls,"FQVShortVideoSettingsCell");
+    Class lpFunCls=HGALookUpLiveClass(&settingsFunCellCls,"FQVShortVideoSettingsFunCell");
+    Class lpOptViewCls=HGALookUpLiveClass(&settingsOptViewCls,"FQVShortVideoSettingsOptionView");
+    Class lpSwOptViewCls=HGALookUpLiveClass(&settingsSwOptViewCls,"FQVShortVideoSettingsSwitchOptionView");
+    Class lpSwOptContCls=HGALookUpLiveClass(&settingsSwOptContCls,"FQVShortVideoSettingsSwitchOptionContainerView");
+    Class lpShareHdrCls=HGALookUpLiveClass(&moreShareHdrCls,"SSShortVideoMorePanelShareHeaderView");
+    Class lpShareCellCls=HGALookUpLiveClass(&moreShareCellCls,"SSShortVideoMorePanelShareHeaderCell");
+    BOOL inButton=NO,inControl=NO,inShare=NO,inOption=NO;
+    UIView *genericCell=nil,*settingsCell=nil;
     for(UIView *anc=view.superview;anc;anc=anc.superview) {
-        if([anc isKindOfClass:UIButton.class])inButton=YES;
+        if([anc isKindOfClass:UIButton.class]){inButton=YES;inControl=YES;}
+        else if(!settingsCell && [anc isKindOfClass:UIControl.class])inControl=YES;
         if(!genericCell && [anc isKindOfClass:UICollectionViewCell.class])genericCell=anc;
+        if((lpShareCellCls && [anc isKindOfClass:lpShareCellCls]) ||
+           (lpShareHdrCls && [anc isKindOfClass:lpShareHdrCls]))inShare=YES;
+        if((lpOptViewCls && [anc isKindOfClass:lpOptViewCls]) ||
+           (lpSwOptViewCls && [anc isKindOfClass:lpSwOptViewCls]) ||
+           (lpSwOptContCls && [anc isKindOfClass:lpSwOptContCls]))inOption=YES;
+        if(!settingsCell &&
+           ((lpCellCls && [anc isKindOfClass:lpCellCls]) ||
+            (lpFunCls && [anc isKindOfClass:lpFunCls])))settingsCell=anc;
         if(defaultRateCls && [anc isKindOfClass:defaultRateCls]) {
             CGFloat sourceSize=getSourceSize();
             return (sourceSize>0 && sourceSize<=12.0) ? 0 : 13.0;
@@ -1501,6 +1560,9 @@ static CGFloat HGAPlayerHarmonizedTargetSizeWithCommentFlag(UIView *view,BOOL *o
         if(sourceSize>=15.0)return 14.0;
         if(sourceSize>13.0)return 13.0;
     }
+    if(HGAIsLongPressTypographyController(owner) || inOption || settingsCell) {
+        return HGALongPressTargetSize(view,settingsCell,inShare,inOption,inControl,getSourceSize());
+    }
     return 0;
 }
 static CGFloat HGAPlayerHarmonizedTargetSize(UIView *view) {
@@ -1562,6 +1624,7 @@ static void HGAApplyTypography(UIView *root) {
     NSUInteger limit=180;
     if([root isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerCellView")])limit=420;
     else if(HGAIsCommentTypographyController(HGAOwner(root)) || HGAIsCommentRow(root) || HGAIsCommentSurface(root))limit=960;
+    else if(HGAIsLongPressTypographyController(HGAOwner(root)) || HGAIsActionPanelSurface(root))limit=640;
     for(UIView *view in HGAPanelDescendants(root,limit)) {
         BOOL inComment=NO;
         CGFloat targetSize=HGAPlayerHarmonizedTargetSizeWithCommentFlag(view,&inComment);
@@ -1783,6 +1846,157 @@ static BOOL HGAPadOwnerInTabController(UIViewController *owner) {
             return YES;
     }
     return NO;
+}
+
+@interface HGAPadPortraitAvoidanceRecord : NSObject
+@property(nonatomic) CGSize windowSize;
+@property(nonatomic) CGRect defaultFrame;
+@property(nonatomic) CGRect avoidedFrame;
+@property(nonatomic,weak) id model;
+@property(nonatomic) BOOL hasModel;
+@end
+@implementation HGAPadPortraitAvoidanceRecord @end
+static char HGAPadPortraitAvoidanceKey, HGAPadCellViewportSizeKey, HGAPadPortraitAvoidanceResetKey;
+
+static BOOL HGAPadPreviousRotationWasLandscape(UIViewController *controller) {
+    if(![controller isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")])return NO;
+    id component=HGReadObjectGetter(HGReadObjectGetter(controller,"listPlayer"),"vcComponent");
+    NSValue *prevVal=objc_getAssociatedObject(component,&HGAPadPreRotationWindowSizeKey);
+    if(!prevVal)return NO;
+    CGSize prev=prevVal.CGSizeValue;
+    return MIN(prev.width,prev.height)>=600.0 && prev.width>prev.height+2.0;
+}
+
+static UIView *HGAPadFindMountedRendererInCanvas(UIView *canvas) {
+    if(!canvas)return nil;
+    Class rendererCls=objc_lookUpClass("TTPlayerView");
+    Class playerCls=objc_lookUpClass("FQVPlayer");
+    if(!rendererCls)return nil;
+    UIView *media=HGAViewGetter(canvas,"vPlayer",canvas);
+    if(media) {
+        for(UIView *sub in media.subviews)
+            if([sub isKindOfClass:rendererCls])return sub;
+    }
+    for(UIView *child in canvas.subviews) {
+        if([child isKindOfClass:rendererCls])return child;
+        if(playerCls && [child isKindOfClass:playerCls]) {
+            for(UIView *sub in child.subviews)
+                if([sub isKindOfClass:rendererCls])return sub;
+        } else if(child.class==UIView.class) {
+            for(UIView *grand in child.subviews) {
+                if([grand isKindOfClass:rendererCls])return grand;
+                if(playerCls && [grand isKindOfClass:playerCls]) {
+                    for(UIView *sub in grand.subviews)
+                        if([sub isKindOfClass:rendererCls])return sub;
+                }
+            }
+        }
+    }
+    return nil;
+}
+
+static void HGAPadStorePortraitAvoidance(id target,CGSize winSize,CGRect defaultFrame,CGRect avoidedFrame,id model) {
+    if(!target || winSize.height<900.0 || winSize.width>=winSize.height)return;
+    if(defaultFrame.size.width<=defaultFrame.size.height+1.0 || defaultFrame.size.height<120.0)return;
+    if(avoidedFrame.origin.y<88.0 ||
+       fabs(avoidedFrame.size.width-defaultFrame.size.width)>2.0 ||
+       fabs(avoidedFrame.size.height-defaultFrame.size.height)>2.0)return;
+    if(avoidedFrame.origin.y>defaultFrame.origin.y+2.0 ||
+       defaultFrame.origin.y-avoidedFrame.origin.y>64.0)return;
+    HGAPadPortraitAvoidanceRecord *rec=[HGAPadPortraitAvoidanceRecord new];
+    rec.windowSize=winSize;
+    rec.defaultFrame=defaultFrame;
+    rec.avoidedFrame=avoidedFrame;
+    rec.model=model;
+    rec.hasModel=(model!=nil);
+    objc_setAssociatedObject(target,&HGAPadPortraitAvoidanceKey,rec,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static BOOL HGAPadLookupPortraitAvoidance(id target,CGSize winSize,CGRect candidate,id currentModel,
+                                          BOOL requireModelMatch,CGRect *outFrame) {
+    if(!target || winSize.height<900.0 || winSize.width>=winSize.height)return NO;
+    HGAPadPortraitAvoidanceRecord *rec=objc_getAssociatedObject(target,&HGAPadPortraitAvoidanceKey);
+    if(!rec)return NO;
+    if(fabs(rec.windowSize.width-winSize.width)>2.0 || fabs(rec.windowSize.height-winSize.height)>2.0)return NO;
+    if(requireModelMatch && currentModel && rec.hasModel && rec.model!=currentModel)return NO;
+    if(fabs(rec.defaultFrame.origin.x-candidate.origin.x)>2.0 ||
+       fabs(rec.defaultFrame.origin.y-candidate.origin.y)>2.0 ||
+       fabs(rec.defaultFrame.size.width-candidate.size.width)>2.0 ||
+       fabs(rec.defaultFrame.size.height-candidate.size.height)>2.0)return NO;
+    if(rec.avoidedFrame.origin.y<88.0)return NO;
+    CGFloat delta=rec.defaultFrame.origin.y-rec.avoidedFrame.origin.y;
+    if(delta<=1.0 || delta>64.0)return NO;
+    if(outFrame)*outFrame=rec.avoidedFrame;
+    return YES;
+}
+
+static void HGAPadObserveSettledPortraitPlayerFrame(UIView *renderer,CGRect frame) {
+    if(!renderer || !NSThread.isMainThread || !renderer.window)return;
+    CGSize win=renderer.window.bounds.size;
+    if(win.height<900.0 || win.width>=win.height)return;
+    if(frame.size.width<=frame.size.height+1.0 || frame.size.height<120.0 ||
+       fabs(frame.origin.x)>2.0 || frame.origin.y<88.0)return;
+    UIView *canvas=HGAPlayerCanvas(renderer);
+    if(!canvas || !CGAffineTransformIsIdentity(renderer.transform) ||
+       !CGAffineTransformIsIdentity(canvas.transform))return;
+    UIViewController *owner=HGAOwner(canvas);
+    if(!HGAPadOwnerSupportsVideoLayout(owner) || !HGAPadOwnerInTabController(owner))return;
+    CGSize page=canvas.bounds.size;
+    if(page.width<600.0 || page.height<500.0 || fabs(page.width-win.width)>2.0 ||
+       fabs(frame.size.width-page.width)>2.0)return;
+    CGFloat centeredY=(page.height-frame.size.height)*0.5;
+    if(centeredY<120.0 || frame.origin.y>centeredY+2.0 || centeredY-frame.origin.y>64.0)return;
+    CGRect defaultFrame=CGRectMake(frame.origin.x,centeredY,frame.size.width,frame.size.height);
+    id model=HGReadObjectGetter(canvas,"model");
+    id playerComp=HGReadObjectGetter(HGReadObjectGetter(owner,"listPlayer"),"playerComponent");
+    HGAPadStorePortraitAvoidance(canvas,win,defaultFrame,frame,model);
+    if(model)HGAPadStorePortraitAvoidance(model,win,defaultFrame,frame,model);
+    if(playerComp)HGAPadStorePortraitAvoidance(playerComp,win,defaultFrame,frame,model);
+    HGAPadStorePortraitAvoidance(owner,win,defaultFrame,frame,model);
+}
+
+static void HGAPadSnapshotPortraitAvoidanceForController(UIViewController *controller) {
+    if(!controller || !HGAPadOwnerInTabController(controller))return;
+    UIView *root=controller.viewIfLoaded;
+    UIWindow *win=root.window;
+    if(!win)return;
+    CGSize ws=win.bounds.size;
+    if(ws.height<900.0 || ws.width>=ws.height)return;
+    Class colCls=objc_lookUpClass("FQVCollectionView");
+    Class cellViewCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
+    if(!cellViewCls)return;
+    for(UIView *node in HGADescendants(root,24)) {
+        if(!colCls || ![node isKindOfClass:colCls] || ![node isKindOfClass:UICollectionView.class])continue;
+        if(HGAOwner(node)!=controller)continue;
+        for(UIView *sub in node.subviews) {
+            if(![sub isKindOfClass:UICollectionViewCell.class] || sub.hidden)continue;
+            for(UIView *desc in HGADescendants(sub,12)) {
+                if(![desc isKindOfClass:cellViewCls] || desc.hidden)continue;
+                UIView *renderer=HGAPadFindMountedRendererInCanvas(desc);
+                if(renderer && !renderer.hidden && renderer.alpha>0.01)
+                    HGAPadObserveSettledPortraitPlayerFrame(renderer,renderer.frame);
+                break;
+            }
+        }
+    }
+}
+
+static BOOL HGAPadCanvasAlreadyReconciledForPortrait(UIView *canvas,CGSize targetSize,BOOL inTabController) {
+    if(!canvas)return NO;
+    NSValue *resetVal=objc_getAssociatedObject(canvas,&HGAPadPortraitAvoidanceResetKey);
+    if(!resetVal || fabs(resetVal.CGSizeValue.width-targetSize.width)>2.0 ||
+       fabs(resetVal.CGSizeValue.height-targetSize.height)>2.0)return NO;
+    UIView *renderer=HGAPadFindMountedRendererInCanvas(canvas);
+    if(!renderer)return NO;
+    CGRect rf=renderer.frame;
+    if(rf.size.width>rf.size.height+1.0 && rf.size.height>=120.0) {
+        if(rf.origin.y<88.0)return NO;
+        if(inTabController) {
+            CGFloat centeredY=(CGRectGetHeight(canvas.bounds)-rf.size.height)*0.5;
+            if(fabs(rf.origin.y-centeredY)<=1.0)return NO;
+        }
+    }
+    return YES;
 }
 
 static char HGAPadSplitAppearingKey, HGAPadSplitDismissedUntilKey, HGAPadSplitClipStateKey, HGAPadSplitSavedFrameKey;
@@ -2379,6 +2593,29 @@ static UIView *HGAPadEffectivePlayerPage(UIView *view,BOOL *outIsPlaceholder) {
 static CGRect HGAPadFeedPlayerRectWithSplitOption(UIView *view,CGRect native,BOOL allowSplitExpand) {
     if(native.size.width<120 || !NSThread.isMainThread) return native;
     CGSize window=view.window.bounds.size;
+    if(window.height>=900.0 && window.width<window.height) {
+        if(native.size.width>native.size.height+1.0 && native.size.height>=120.0 && fabs(native.origin.x)<=2.0) {
+            BOOL isPlaceholder=NO;
+            UIView *canvas=HGAPadEffectivePlayerPage(view,&isPlaceholder);
+            UIViewController *owner=canvas ? HGAOwner(canvas) : nil;
+            BOOL inRotation=(!isPlaceholder && HGAPadNativeListRotation(owner)) ||
+                HGAPadWindowHasNativeRotation(view.window);
+            if(canvas && !isPlaceholder && inRotation && HGAPadOwnerSupportsVideoLayout(owner) &&
+               HGAPadOwnerInTabController(owner) && !HGAppearancePlayerIsTransferring(view) &&
+               fabs(native.size.width-CGRectGetWidth(canvas.bounds))<=2.0) {
+                id model=HGReadObjectGetter(canvas,"model");
+                id playerComp=HGReadObjectGetter(HGReadObjectGetter(owner,"listPlayer"),"playerComponent");
+                CGRect cached=CGRectZero;
+                if((model && HGAPadLookupPortraitAvoidance(model,window,native,model,YES,&cached)) ||
+                   HGAPadLookupPortraitAvoidance(canvas,window,native,model,YES,&cached) ||
+                   (playerComp && HGAPadLookupPortraitAvoidance(playerComp,window,native,model,YES,&cached)) ||
+                   HGAPadLookupPortraitAvoidance(owner,window,native,model,YES,&cached)) {
+                    return cached;
+                }
+            }
+        }
+        return native;
+    }
     if(window.height<600 || window.width<=window.height) return native;
     BOOL isPlaceholder=NO;
     UIView *canvas=HGAPadEffectivePlayerPage(view,&isPlaceholder);
@@ -2648,7 +2885,8 @@ static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
 }
 
 static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
-    if(!cellOrCanvas)return NO;
+    static BOOL reconcilingCellSubtree=NO;
+    if(!cellOrCanvas || reconcilingCellSubtree)return NO;
     UIViewController *owner=HGAOwner(cellOrCanvas);
     BOOL inRotation=HGAPadNativeListRotation(owner);
     Class cellViewCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
@@ -2689,8 +2927,24 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
             }
             CGRect cvBounds=sub.bounds;
             if(CGRectGetWidth(cvBounds)<600.0 || CGRectGetHeight(cvBounds)<500.0)continue;
+            NSValue *prevCellSizeVal=objc_getAssociatedObject(sub,&HGAPadCellViewportSizeKey);
+            CGSize prevCellSize=prevCellSizeVal ? prevCellSizeVal.CGSizeValue : CGSizeZero;
+            BOOL portraitBounds=CGRectGetWidth(cvBounds)<CGRectGetHeight(cvBounds)-2.0;
+            if(!portraitBounds) {
+                objc_setAssociatedObject(sub,&HGAPadPortraitAvoidanceResetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            objc_setAssociatedObject(sub,&HGAPadCellViewportSizeKey,[NSValue valueWithCGSize:cvBounds.size],
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            NSValue *resetSizeVal=objc_getAssociatedObject(sub,&HGAPadPortraitAvoidanceResetKey);
+            BOOL alreadyResetForSize=resetSizeVal &&
+                fabs(resetSizeVal.CGSizeValue.width-cvBounds.size.width)<=2.0 &&
+                fabs(resetSizeVal.CGSizeValue.height-cvBounds.size.height)<=2.0;
+            UIViewController *subOwner=HGAOwner(sub);
+            BOOL fromLandscape=(prevCellSize.width>prevCellSize.height+2.0) ||
+                (inRotation && HGAPadPreviousRotationWasLandscape(subOwner));
+            BOOL enteredPortraitFromLandscape=portraitBounds && fromLandscape && !alreadyResetForSize;
             CGFloat splitW=0;
-            BOOL splitVisible=!inRotation && HGAPadSplitSecondaryInController(HGAOwner(sub),&splitW)!=nil;
+            BOOL splitVisible=!inRotation && HGAPadSplitSecondaryInController(subOwner,&splitW)!=nil;
             BOOL keepSplitFull=!inRotation && HGAPadKeepFullscreenOnLandscapeSplit(sub,&splitW);
             if(!inRotation)HGAPadSyncSplitPlayerFrames(sub,cell,keepSplitFull,splitW);
             BOOL cellChildrenChanged=NO;
@@ -2708,6 +2962,9 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                     [child setNeedsLayout];
                     if(isControl)[child layoutIfNeeded];
                     cellChildrenChanged=YES;
+                } else if(isControl && enteredPortraitFromLandscape && !splitVisible) {
+                    [child setNeedsLayout];
+                    [child layoutIfNeeded];
                 }
                 if(isPlayer) {
                     if(cellChildrenChanged) {
@@ -2736,6 +2993,31 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                     }
                 }
             }
+            if(enteredPortraitFromLandscape) {
+                objc_setAssociatedObject(sub,&HGAPadPortraitAvoidanceResetKey,[NSValue valueWithCGSize:cvBounds.size],
+                                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                id playerComp=HGReadObjectGetter(HGReadObjectGetter(subOwner,"listPlayer"),"playerComponent");
+                HGAPadInvokeVoidIfPresent(playerComp,"resetHorizontalVideoAvoidance");
+                HGAPadInvokeVoidIfPresent(sub,"resetHorizontalVideoAvoidance");
+                cellChildrenChanged=YES;
+            }
+            if(inRotation && portraitBounds && HGAPadOwnerInTabController(subOwner)) {
+                UIView *renderer=HGAPadFindMountedRendererInCanvas(sub);
+                if(renderer && !HGAppearancePlayerIsTransferring(renderer) &&
+                   CGAffineTransformIsIdentity(renderer.transform)) {
+                    CGRect cur=renderer.frame;
+                    CGRect target=HGAPadFeedPlayerRect(renderer,cur);
+                    if(!CGRectEqualToRect(cur,target)) {
+                        renderer.frame=target;
+                        [renderer setNeedsLayout];
+                        UIView *hud=HGAViewGetter(sub,"vPlayerControlView",sub);
+                        SEL setFrameSel=sel_registerName("setPlayerViewFrame:");
+                        if(hud && HGAMethodHasEncoding(object_getClass(hud),setFrameSel,"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"))
+                            ((void(*)(id,SEL,CGRect))objc_msgSend)(hud,setFrameSel,target);
+                        cellChildrenChanged=YES;
+                    }
+                }
+            }
             if(changed || cellChildrenChanged) {
                 HGAPadInvokeVoidIfPresent(sub,"updatePlayerSuperViewLayout");
                 HGAPadInvokeVoidIfPresent(sub,"layoutVideoView");
@@ -2751,15 +3033,20 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
             }
         }
     };
-    if(inRotation) {
-        reconcileBlock();
-    } else {
-        [UIView performWithoutAnimation:^{
-            [CATransaction begin];
-            [CATransaction setDisableActions:YES];
+    reconcilingCellSubtree=YES;
+    @try {
+        if(inRotation) {
             reconcileBlock();
-            [CATransaction commit];
-        }];
+        } else {
+            [UIView performWithoutAnimation:^{
+                [CATransaction begin];
+                [CATransaction setDisableActions:YES];
+                reconcileBlock();
+                [CATransaction commit];
+            }];
+        }
+    } @finally {
+        reconcilingCellSubtree=NO;
     }
     return changed;
 }
@@ -2768,7 +3055,7 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
 
 // The first cell may be detached when the host caches a video frame. The
 // owning list already knows its scene and the page height reserved for tabs.
-static CGRect HGAPadInitialVideoRect(id component,CGRect native) {
+static CGRect HGAPadInitialVideoRect(id component,id model,CGRect native) {
     if(native.size.width<120 || !NSThread.isMainThread)return native;
     UIViewController *owner=HGReadObjectGetter(component,"viewController");
     if(!HGAPadOwnerSupportsVideoLayout(owner))return native;
@@ -2777,6 +3064,17 @@ static CGRect HGAPadInitialVideoRect(id component,CGRect native) {
         window=parent.viewIfLoaded.window;
     CGRect sceneRect=HGAPadEffectiveSceneBounds(window);
     CGSize scene=CGRectIsNull(sceneRect) ? window.bounds.size : sceneRect.size;
+    if(scene.height>=900.0 && scene.width<scene.height) {
+        if(native.size.width>native.size.height+1.0 && native.size.height>=120.0 && fabs(native.origin.x)<=2.0 &&
+           HGAPadNativeListRotation(owner) && HGAPadOwnerInTabController(owner)) {
+            CGRect cached=CGRectZero;
+            if((model && HGAPadLookupPortraitAvoidance(model,scene,native,model,YES,&cached)) ||
+               HGAPadLookupPortraitAvoidance(component,scene,native,model,YES,&cached) ||
+               HGAPadLookupPortraitAvoidance(owner,scene,native,model,YES,&cached))
+                return cached;
+        }
+        return native;
+    }
     if(scene.height<600 || scene.width<=scene.height)return native;
     BOOL inRotation=HGAPadNativeListRotation(owner);
     CGFloat splitW=0;
@@ -2829,7 +3127,7 @@ static CGRect HGAPadInitialVideoRect(id component,CGRect native) {
 // horizontal video to y=0 (overlapping the status bar and top channel pills)
 // after rotating from landscape back to portrait on iPad, and in landscape
 // shifts wide videos upward from vertical center when landscape fill is OFF.
-static CGRect HGAPadAvoidanceFrame(id component,CGRect defaultFrame,CGRect result) {
+static CGRect HGAPadAvoidanceFrame(id component,id model,CGRect defaultFrame,CGRect result) {
     if(!NSThread.isMainThread || CGRectIsEmpty(defaultFrame) || CGRectIsEmpty(result))return result;
     UIViewController *owner=HGReadObjectGetter(component,"viewController");
     if(!HGAPadOwnerSupportsVideoLayout(owner))return result;
@@ -2863,10 +3161,29 @@ static CGRect HGAPadAvoidanceFrame(id component,CGRect defaultFrame,CGRect resul
         return HGAPadCenterLandscapeWideRect(adjusted,page,win,targetH);
     }
     if(win.height<900.0 || win.width>=win.height)return result;
-    if(defaultFrame.size.width>defaultFrame.size.height &&
-       defaultFrame.origin.y>=120.0 &&
-       result.origin.y<88.0) {
-        return defaultFrame;
+    BOOL inRotation=HGAPadNativeListRotation(owner) || HGAPadWindowHasNativeRotation(window);
+    if(defaultFrame.size.width>defaultFrame.size.height+1.0 && defaultFrame.size.height>=120.0) {
+        if(!inRotation && result.origin.y>=88.0) {
+            if(model)HGAPadStorePortraitAvoidance(model,win,defaultFrame,result,model);
+            HGAPadStorePortraitAvoidance(component,win,defaultFrame,result,model);
+            HGAPadStorePortraitAvoidance(owner,win,defaultFrame,result,model);
+        }
+        if(defaultFrame.origin.y>=120.0 && result.origin.y<88.0) {
+            CGRect cached=CGRectZero;
+            if((model && HGAPadLookupPortraitAvoidance(model,win,defaultFrame,model,YES,&cached)) ||
+               HGAPadLookupPortraitAvoidance(component,win,defaultFrame,model,YES,&cached) ||
+               HGAPadLookupPortraitAvoidance(owner,win,defaultFrame,model,NO,&cached))
+                return cached;
+            return defaultFrame;
+        }
+        if(inRotation && HGAPadOwnerInTabController(owner) &&
+           fabs(result.origin.y-defaultFrame.origin.y)<=0.5) {
+            CGRect cached=CGRectZero;
+            if((model && HGAPadLookupPortraitAvoidance(model,win,defaultFrame,model,YES,&cached)) ||
+               HGAPadLookupPortraitAvoidance(component,win,defaultFrame,model,YES,&cached) ||
+               HGAPadLookupPortraitAvoidance(owner,win,defaultFrame,model,YES,&cached))
+                return cached;
+        }
     }
     return result;
 }
@@ -3046,9 +3363,27 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                     }
                 }
             }
+            BOOL needsPortraitAvoidanceReset=NO;
             if(newViewport && targetW<targetRootH) {
-                id playerComp=HGReadObjectGetter(HGReadObjectGetter(controller,"listPlayer"),"playerComponent");
-                HGAPadInvokeVoidIfPresent(playerComp,"resetHorizontalVideoAvoidance");
+                Class cellViewCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
+                BOOL sawCell=NO;
+                for(UIView *sub in col.subviews) {
+                    if(![sub isKindOfClass:UICollectionViewCell.class])continue;
+                    for(UIView *desc in HGADescendants(sub,8)) {
+                        if(cellViewCls && [desc isKindOfClass:cellViewCls]) {
+                            sawCell=YES;
+                            if(!HGAPadCanvasAlreadyReconciledForPortrait(desc,targetSize,inTabController))
+                                needsPortraitAvoidanceReset=YES;
+                            break;
+                        }
+                    }
+                    if(needsPortraitAvoidanceReset)break;
+                }
+                if(!sawCell)needsPortraitAvoidanceReset=YES;
+                if(needsPortraitAvoidanceReset) {
+                    id playerComp=HGReadObjectGetter(HGReadObjectGetter(controller,"listPlayer"),"playerComponent");
+                    HGAPadInvokeVoidIfPresent(playerComp,"resetHorizontalVideoAvoidance");
+                }
             }
             for(UIView *sub in col.subviews) {
                 if(![sub isKindOfClass:UICollectionViewCell.class])continue;
@@ -3073,7 +3408,11 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                     Class cellViewCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
                     for(UIView *desc in HGADescendants(cell,8)) {
                         if(cellViewCls && [desc isKindOfClass:cellViewCls]) {
-                            HGAPadInvokeVoidIfPresent(desc,"resetHorizontalVideoAvoidance");
+                            if(!HGAPadCanvasAlreadyReconciledForPortrait(desc,targetSize,inTabController)) {
+                                objc_setAssociatedObject(desc,&HGAPadPortraitAvoidanceResetKey,[NSValue valueWithCGSize:targetSize],
+                                                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                                HGAPadInvokeVoidIfPresent(desc,"resetHorizontalVideoAvoidance");
+                            }
                             break;
                         }
                     }
