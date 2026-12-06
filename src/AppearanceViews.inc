@@ -1097,8 +1097,9 @@ static NSAttributedString *HGARichTextMergeAttributes(NSAttributedString *curren
 }
 static NSString *HGAViewPlainText(UIView *view) {
     if([view isKindOfClass:UILabel.class]) {
-        UILabel *l=(UILabel *)view;
-        return l.attributedText.string ?: l.text;
+        // Read -text rather than -attributedText so UIKit never inspects -font
+        // on ordinary player labels when custom typography is off.
+        return [(UILabel *)view text];
     }
     if(HGAIsYYLabel(view)) {
         NSAttributedString *rich=HGAGetRichText(view);
@@ -1233,52 +1234,64 @@ static CGFloat HGAPlayerHarmonizedTargetSizeWithCommentFlag(UIView *view,BOOL *o
        (distCls && [view isKindOfClass:distCls])) {
         return HGAppearanceNumber(@"fonts.episodeSize");
     }
-    CGFloat sourceSize=HGAOriginalSourceFontSize(view);
+    __block CGFloat cachedSourceSize=-1.0;
+    CGFloat (^getSourceSize)(void) = ^CGFloat {
+        if(cachedSourceSize<0.0)cachedSourceSize=HGAOriginalSourceFontSize(view);
+        return cachedSourceSize;
+    };
     BOOL inButton=NO;
     UIView *genericCell=nil;
     for(UIView *anc=view.superview;anc;anc=anc.superview) {
         if([anc isKindOfClass:UIButton.class])inButton=YES;
         if(!genericCell && [anc isKindOfClass:UICollectionViewCell.class])genericCell=anc;
         if(defaultRateCls && [anc isKindOfClass:defaultRateCls]) {
+            CGFloat sourceSize=getSourceSize();
             return (sourceSize>0 && sourceSize<=12.0) ? 0 : 13.0;
         }
         if((selectCellCls && [anc isKindOfClass:selectCellCls]) ||
            (speedCellCls && [anc isKindOfClass:speedCellCls])) {
+            CGFloat sourceSize=getSourceSize();
             return (sourceSize>0 && sourceSize<=12.5) ? 0 : 14.0;
         }
         if(commentPanelTitleCls && [anc isKindOfClass:commentPanelTitleCls]) {
             if(outInComment)*outInComment=YES;
+            CGFloat sourceSize=getSourceSize();
             if(sourceSize>0 && sourceSize<14.5)return sourceSize>13.0 ? 13.0 : 0;
             return 15.0;
         }
         if((commentSearchCls && [anc isKindOfClass:commentSearchCls]) ||
            (commentTitleCls && [anc isKindOfClass:commentTitleCls])) {
             if(outInComment)*outInComment=YES;
+            CGFloat sourceSize=getSourceSize();
             return (sourceSize>0 && sourceSize<=12.5) ? 0 : 13.0;
         }
         if(commentIntroCls && [anc isKindOfClass:commentIntroCls]) {
             if(outInComment)*outInComment=YES;
+            CGFloat sourceSize=getSourceSize();
             if(sourceSize==0 || sourceSize>=14.0)return 13.5;
             return sourceSize>12.0 ? 12.0 : 0;
         }
         if(commentFooterCls && [anc isKindOfClass:commentFooterCls]) {
             if(outInComment)*outInComment=YES;
+            CGFloat sourceSize=getSourceSize();
             return (sourceSize>0 && sourceSize<=11.5) ? 0 : 12.0;
         }
         if((commentBottomBarCls && [anc isKindOfClass:commentBottomBarCls]) ||
            (commentEditorCls && [anc isKindOfClass:commentEditorCls])) {
             if(outInComment)*outInComment=YES;
+            CGFloat sourceSize=getSourceSize();
             return (sourceSize>0 && sourceSize<=12.5) ? 0 : 13.5;
         }
         if((commentCommonCls && [anc isKindOfClass:commentCommonCls]) ||
            (commentCellCls && [anc isKindOfClass:commentCellCls]) ||
            (commentReplyCls && [anc isKindOfClass:commentReplyCls])) {
             if(outInComment)*outInComment=YES;
-            return HGACommentCellTargetSize(anc,view,inButton,sourceSize);
+            return HGACommentCellTargetSize(anc,view,inButton,getSourceSize());
         }
         if(readingNavCls && [anc isKindOfClass:readingNavCls]) {
             if(HGAIsCommentTypographyController(HGAOwner(anc))) {
                 if(outInComment)*outInComment=YES;
+                CGFloat sourceSize=getSourceSize();
                 if(inButton)return (sourceSize>0 && sourceSize<=13.0) ? 0 : 13.5;
                 if(sourceSize>0 && sourceSize<14.5)return sourceSize>13.0 ? 13.0 : 0;
                 return 15.0;
@@ -1332,10 +1345,12 @@ static CGFloat HGAPlayerHarmonizedTargetSizeWithCommentFlag(UIView *view,BOOL *o
     }
     UIViewController *owner=HGAOwner(view);
     if(HGAIsSpeedPopupController(owner)) {
+        CGFloat sourceSize=getSourceSize();
         return (sourceSize>0 && sourceSize<=12.5) ? 0 : 14.0;
     }
     if(HGAIsCommentTypographyController(owner)) {
         if(outInComment)*outInComment=YES;
+        CGFloat sourceSize=getSourceSize();
         if(genericCell)return HGACommentCellTargetSize(genericCell,view,inButton,sourceSize);
         if(inButton)return (sourceSize>0 && sourceSize<=12.5) ? 0 : 12.5;
         if(sourceSize>=15.0)return 14.0;
@@ -1369,10 +1384,12 @@ static void HGARestoreText(UIView *view) {
     @try {
         if(s.richApplied) {
             NSAttributedString *cur=HGAGetRichText(view);
-            if([cur isEqual:s.richApplied]) {
+            BOOL exactRich=[cur isEqual:s.richApplied];
+            BOOL sameColors=HGARichTextMatchesIgnoringAttributes(cur,s.richSource,HGAFontIgnoredKeys());
+            if(exactRich && sameColors) {
                 HGAWriteRichText(view,s.richSource);
                 if(s.source && HGAIsYYLabel(view))HGAWriteFont(view,s.source);
-            } else if(HGARichTextMatchesIgnoringAttributes(cur,s.richApplied,HGAColorIgnoredKeys())) {
+            } else if(exactRich || HGARichTextMatchesIgnoringAttributes(cur,s.richApplied,HGAColorIgnoredKeys())) {
                 HGAWriteRichText(view,HGARichTextMergeAttributes(cur,s.richSource,HGAFontIgnoredKeys()));
                 if(s.source && HGAIsYYLabel(view))HGAWriteFont(view,s.source);
             }
@@ -1402,7 +1419,10 @@ static void HGAApplyTypography(UIView *root) {
             continue;
         }
         UIFont *font=HGAGetFont(view);
-        NSAttributedString *rich=HGAGetRichText(view);
+        BOOL isPlainButtonLabel=[view.superview isKindOfClass:UIButton.class] &&
+            [(UIButton *)view.superview titleLabel]==view &&
+            ![(UIButton *)view.superview attributedTitleForState:UIControlStateNormal];
+        NSAttributedString *rich=isPlainButtonLabel ? nil : HGAGetRichText(view);
         BOOL richHasFont=HGARichTextHasExplicitFont(rich);
         if(HGAIsYYLabel(view) && !font && !richHasFont)continue;
         if(!font && HGAIsYYLabel(view) && rich.length) {
@@ -2278,6 +2298,9 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
         }
         if([name isEqual:@"TTPlayerView"]){
             HGAApplyFullScreen(view);
+            if(view.window && HGAPadLandscapeCenteringActive() &&
+               [view.superview isKindOfClass:objc_lookUpClass("FQVPlayer")])
+                HGAPadRepairMountedMedia(view.superview,NO);
             refreshPlayerBackdrop(view);
             return;
         }

@@ -471,7 +471,11 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
     rotation.isTransitioning=NO;
     [page viewDidLayoutSubviews];
     BOOL waitedForCollectionLayout=fabs(feed.contentOffset.y-pageIndex*oldHeight)<0.5;
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,false);
+    __block BOOL drainedSettlement=NO;
+    dispatch_async(dispatch_get_main_queue(),^{ drainedSettlement=YES; });
+    NSDate *drainLimit=[NSDate dateWithTimeIntervalSinceNow:0.5];
+    while(!drainedSettlement && drainLimit.timeIntervalSinceNow>0)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
     [window layoutSubviews];
     BOOL keptNativeWindowWhileSceneCatchesUp=CGRectEqualToRect(window.frame,portrait) &&
         CGSizeEqualToSize(window.bounds.size,portrait.size);
@@ -2982,20 +2986,28 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [cenCell.contentView setFrame:cenCell.bounds];[cenFeed addSubview:cenCell];
     FQVShortVideoPlayerCellView *cenHomeCanvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:CGRectMake(0,0,1180,735)];
     cenHomeCanvas.clipsToBounds=YES;[cenCell.contentView addSubview:cenHomeCanvas];
-    FQVPlayer *cenHomePlayer=[[FQVPlayer alloc] initWithFrame:cenHomeCanvas.bounds];cenHomePlayer.clipsToBounds=YES;
-    [cenHomeCanvas addSubview:cenHomePlayer];
+    UIView *cenHomeWrap=[[UIView alloc] initWithFrame:cenHomeCanvas.bounds];cenHomeWrap.clipsToBounds=YES;
+    FQVPlayer *cenHomePlayer=[[FQVPlayer alloc] initWithFrame:cenHomeWrap.bounds];cenHomePlayer.clipsToBounds=YES;
+    [cenHomeWrap addSubview:cenHomePlayer];[cenHomeCanvas addSubview:cenHomeWrap];
     TTPlayerView *cenHomeRender=[[TTPlayerView alloc] initWithFrame:CGRectMake(0,35.625,1180,663.75)];
     cenHomeRender.clipsToBounds=YES;[cenHomePlayer addSubview:cenHomeRender];
     cenHomeRender.frame=CGRectMake(0,35.625,1180,663.75);
     HGVideoBackdrop *cenBackdrop=[HGVideoBackdrop new];
     [cenBackdrop refreshWithBranches:@[cenHomeList.view] root:cenTab.view bar:cenBar active:YES];
     BOOL homeFeedCenteredOK=fabs(cenHomeRender.frame.origin.y-78.125)<0.05 &&
-        !cenFeed.clipsToBounds && !cenHomeCanvas.clipsToBounds && !cenHomePlayer.clipsToBounds;
+        !cenFeed.clipsToBounds && !cenHomeCanvas.clipsToBounds && !cenHomeWrap.clipsToBounds && !cenHomePlayer.clipsToBounds;
     [cenBackdrop restore];
-    BOOL homeFeedRestoredOK=cenFeed.clipsToBounds && cenHomeCanvas.clipsToBounds && cenHomePlayer.clipsToBounds;
+    BOOL homeFeedRestoredOK=cenFeed.clipsToBounds && cenHomeCanvas.clipsToBounds && cenHomeWrap.clipsToBounds && cenHomePlayer.clipsToBounds;
     [cenHomeList willMoveToParentViewController:nil];[cenHomeList.view removeFromSuperview];[cenHomeList removeFromParentViewController];
     cenFeedWin.hidden=YES;cenFeedWin.rootViewController=nil;cenFeedWin.windowScene=nil;
     HGAppearanceApply(savedBeta9,nil);
+    if(!(detailCenteredOK && fullRenderMetalCentered && portraitColumnUntouched && splitCenteredOK &&
+         liveToggleCentered && homeFeedCenteredOK && homeFeedRestoredOK)) {
+        NSLog(@"BETA9_CENTER detail=%d metal=%d col=%d split=%d toggle=%d home=%d restore=%d initY=%.3f avoidY=%.3f renderY=%.3f hudY=%.3f homeY=%.3f",
+            detailCenteredOK,fullRenderMetalCentered,portraitColumnUntouched,splitCenteredOK,
+            liveToggleCentered,homeFeedCenteredOK,homeFeedRestoredOK,
+            cenInit.origin.y,cenAvoid.origin.y,cenRender.frame.origin.y,cenHud.playerViewFrame.origin.y,cenHomeRender.frame.origin.y);
+    }
     Check(detailCenteredOK && fullRenderMetalCentered && portraitColumnUntouched && splitCenteredOK &&
         liveToggleCentered && homeFeedCenteredOK && homeFeedRestoredOK,
         @"iPad landscape with player.fullscreen OFF centers 16:9 video symmetrically across detail, split-view, Metal subview, live toggle, and Home feed under Dock");

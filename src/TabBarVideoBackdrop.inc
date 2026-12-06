@@ -415,6 +415,10 @@ static UIView *HGVideoBackdropPlayer(UIView *canvas) {
     static Class playerCache;
     Class playerClass = HGBackdropResolveClass("FQVPlayer", &playerCache);
     for (UIView *wrapper in canvas.subviews) {
+        if ([wrapper isKindOfClass:playerClass] &&
+            HGVideoBackdropSameRect(wrapper.frame,canvas.bounds,0.75) &&
+            !HGVideoBackdropHasHostMask(wrapper) && CATransform3DIsIdentity(wrapper.layer.transform) &&
+            CATransform3DIsIdentity(wrapper.layer.sublayerTransform)) return wrapper;
         UIView *player=wrapper.subviews.firstObject;
         if (wrapper.class==UIView.class && wrapper.subviews.count==1 &&
             [player isKindOfClass:playerClass] &&

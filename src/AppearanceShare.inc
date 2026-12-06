@@ -226,7 +226,8 @@ static void HGARestoreSheetLabel(HGAActionSheetState *state,UILabel *label) {
         if(ownedRich) {
             label.textColor=ink.source;
             if(ink.sourceText) {
-                if(exactRich)label.attributedText=ink.sourceText;
+                BOOL sameFonts=HGARichTextMatchesIgnoringAttributes(curText,ink.sourceText,HGAColorIgnoredKeys());
+                if(exactRich && sameFonts)label.attributedText=ink.sourceText;
                 else label.attributedText=HGARichTextMergeAttributes(curText,ink.sourceText,HGAColorIgnoredKeys());
             }
         } else if(ownedColor && (!ink.appliedText || !curText)) {

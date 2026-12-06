@@ -1396,6 +1396,14 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
             fabs(typoMeta.font.pointSize-13.0)<0.01 &&
             fabs(typoExpand.font.pointSize-14.0)<0.01 &&
             fabs(typoPlaceholder.font.pointSize-16.0)<0.01;
+        if(!(commentTypoOK && commentGlassOffPreservesTypo && commentTypoRestored)) {
+            NSLog(@"BETA9_COMMENT_TYPO ok=%d glassOff=%d restored=%d count=%.2f search=%.2f author=%.2f body=%.2f/%.2f lh=%.2f meta=%.2f reply=%.2f expand=%.2f ph=%.2f rbW=%.2f rBody=%.2f rLH=%.2f",
+                commentTypoOK,commentGlassOffPreservesTypo,commentTypoRestored,
+                typoCount.font.pointSize,typoSearchLbl.font.pointSize,typoAuthor.font.pointSize,
+                harmonizedBodyFont.pointSize,typoBody.font.pointSize,harmonizedPS.minimumLineHeight,
+                typoMeta.font.pointSize,typoReplyBtn.titleLabel.font.pointSize,typoExpand.font.pointSize,
+                typoPlaceholder.font.pointSize,rbW,restoredBodyFont.pointSize,restoredPS.minimumLineHeight);
+        }
         [typoPanel.view removeFromSuperview];[typoPanel removeFromParentViewController];
         Check(commentTypoOK && commentGlassOffPreservesTypo && commentTypoRestored,
             @"comment panel harmonizes header/search/author/body/metadata/footer/composer typography cleanly alongside dark-glass ink and restores colors and fonts orthogonally");
