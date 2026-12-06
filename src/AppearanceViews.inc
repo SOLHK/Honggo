@@ -1108,6 +1108,12 @@ static NSAttributedString *HGAGetRichText(UIView *view) {
     if([view isKindOfClass:UITextView.class])return [(UITextView *)view attributedText];
     if([view isKindOfClass:UITextField.class])return [(UITextField *)view attributedText];
     if(HGAIsYYLabel(view)) {
+        if(HGAYYGetIgnoreCommonProperties(view)) {
+            id layout=HGReadObjectGetter(view,"textLayout");
+            id lt=layout ? HGReadObjectGetter(layout,"text") : nil;
+            if([lt isKindOfClass:NSAttributedString.class] && [(NSAttributedString *)lt length]>0)
+                return (NSAttributedString *)lt;
+        }
         if(HGAMethodHasEncoding(object_getClass(view),@selector(attributedText),"@16@0:8")) {
             id t=((id(*)(id,SEL))objc_msgSend)(view,@selector(attributedText));
             if([t isKindOfClass:NSAttributedString.class] && [(NSAttributedString *)t length]>0)
@@ -1584,6 +1590,7 @@ static void HGAApplyTypography(UIView *root) {
             [rich attributesAtIndex:0 effectiveRange:&firstRange];
             multiRunRich=(firstRange.length<rich.length);
         }
+        if(inComment && !HGAIsYYLabel(view) && rich.length && !richHasFont && multiRunRich && !customEnabled)continue;
         if([view isKindOfClass:UITextField.class] && ([(UITextField *)view isSecureTextEntry] || view.isFirstResponder))continue;
         if([view isKindOfClass:UITextView.class] && ([(UITextView *)view isEditable] || view.isFirstResponder))continue;
         HGATextState *s=objc_getAssociatedObject(view,&HGATextKey);

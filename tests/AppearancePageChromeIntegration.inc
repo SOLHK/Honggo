@@ -3207,9 +3207,8 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAPadSceneWindowFixture *jumpWin=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
     jumpWin.mockSceneBounds=CGRectMake(0,0,1180,820);
     SSTabBarController *jumpTab=[SSTabBarController new];
-    UINavigationController *jumpNav=[[UINavigationController alloc] initWithRootViewController:jumpTab];
-    jumpWin.rootViewController=jumpNav;jumpWin.hidden=NO;[jumpNav loadViewIfNeeded];[jumpTab loadViewIfNeeded];
-    jumpWin.frame=CGRectMake(0,0,1180,820);jumpNav.view.frame=jumpWin.bounds;jumpTab.view.frame=jumpWin.bounds;
+    jumpWin.rootViewController=jumpTab;jumpWin.hidden=NO;[jumpTab loadViewIfNeeded];
+    jumpWin.frame=CGRectMake(0,0,1180,820);jumpTab.view.frame=jumpWin.bounds;
     [jumpTab.customTabBar removeFromSuperview];jumpTab.customTabBar=nil;
     UIView *jumpBar=[[UIView alloc] initWithFrame:CGRectMake(0,766,1180,54)];jumpBar.userInteractionEnabled=NO;
     [jumpTab.view addSubview:jumpBar];
@@ -3239,13 +3238,20 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     jumpMetal.frame=jumpRender.bounds;
     [jumpMedia addSubview:jumpRender];[jumpHomeWrap addSubview:jumpMedia];[jumpHomeCanvas addSubview:jumpHomeWrap];
 
+    // Separate mounted inner-drama window (matching pushed full-series VC without SSTabBarController ancestor):
+    HGAPadSceneWindowFixture *jumpInnerWin=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
+    jumpInnerWin.mockSceneBounds=CGRectMake(0,0,1180,820);
+    SSRootViewController *jumpInnerRoot=[SSRootViewController new];
+    jumpInnerWin.rootViewController=jumpInnerRoot;jumpInnerWin.hidden=NO;[jumpInnerRoot loadViewIfNeeded];
+    jumpInnerWin.frame=CGRectMake(0,0,1180,820);jumpInnerRoot.view.frame=jumpInnerWin.bounds;
     HGAPadRotationListFixture *jumpInnerDrama=[HGAPadRotationListFixture new];
     jumpInnerDrama.listPlayer=[HGAPadRotationPlayerFixture new];
     FQVShortVideoListVCViewControllerComponent *jumpInnerRot=[FQVShortVideoListVCViewControllerComponent new];
     jumpInnerRot.viewController=jumpInnerDrama;
     jumpInnerDrama.listPlayer.vcComponent=jumpInnerRot;
-    [jumpNav pushViewController:jumpInnerDrama animated:NO];
-    [jumpInnerDrama loadViewIfNeeded];jumpInnerDrama.view.frame=jumpWin.bounds;
+    [jumpInnerRoot addChildViewController:jumpInnerDrama];[jumpInnerDrama loadViewIfNeeded];
+    jumpInnerDrama.view.frame=jumpInnerWin.bounds;
+    [jumpInnerRoot.view addSubview:jumpInnerDrama.view];[jumpInnerDrama didMoveToParentViewController:jumpInnerRoot];
     FQVShortVideoCell *jumpInnerCell=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,0,1180,820)];
     jumpInnerCell.contentView.frame=jumpInnerCell.bounds;[jumpInnerDrama.view addSubview:jumpInnerCell];
     FQVShortVideoPlayerCellView *jumpInnerCanvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:jumpInnerCell.bounds];
@@ -3253,9 +3259,9 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [jumpInnerCanvas addSubview:jumpInnerWrap];[jumpInnerCell.contentView addSubview:jumpInnerCanvas];
 
     FQVShortVideoPlayerPlaceholderViewController *jumpPlaceholder=[FQVShortVideoPlayerPlaceholderViewController new];
-    [jumpInnerDrama addChildViewController:jumpPlaceholder];[jumpPlaceholder loadViewIfNeeded];
+    [jumpTab addChildViewController:jumpPlaceholder];[jumpPlaceholder loadViewIfNeeded];
     jumpPlaceholder.view.frame=CGRectMake(0,0,1180,820);
-    [jumpInnerDrama.view addSubview:jumpPlaceholder.view];[jumpPlaceholder didMoveToParentViewController:jumpInnerDrama];
+    [jumpTab.view addSubview:jumpPlaceholder.view];[jumpPlaceholder didMoveToParentViewController:jumpTab];
 
     // (1) Enter/Exit full series with player.fullscreen = OFF keeps y = 78.125pt across placeholder & cells:
     HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@NO},nil);
@@ -3342,12 +3348,11 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     // Host sets wrapper & FQVPlayer to 820x1180 inside 820x1126 cell; both must reconcile immediately
     // before CFRunLoopRunInMode so TTPlayerView never lands 27pt low and jumps up 2 frames later!
     HGAppearanceSet(@"player.fullscreen",@NO,nil);
-    [jumpNav popToRootViewControllerAnimated:NO];
     [jumpHomeWrap addSubview:jumpMedia];
     jumpHomeRot.isTransitioning=YES;
     jumpWin.mockSceneBounds=CGRectMake(0,0,820,1180);
     jumpWin.frame=CGRectMake(0,0,820,1180);
-    jumpNav.view.frame=jumpWin.bounds;jumpTab.view.frame=jumpWin.bounds;
+    jumpTab.view.frame=jumpWin.bounds;
     jumpBar.frame=CGRectMake(0,1126,820,54);
     jumpHomeList.view.frame=jumpWin.bounds;
     jumpHomeFeed.frame=CGRectMake(0,0,820,1126);
@@ -3366,6 +3371,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         [NSString stringWithFormat:@"outer and inner rotation reconciles landscape centering, fullscreen zoom, and Home 1126pt player height during rotation without post-settlement jumps (innerOff=%d rotZoom=%d outerPort=%d)",
          innerRotCenteredImmediately,rotationKeptZoomFill,outerPortraitClampedMidRotation]);
 
+    jumpInnerWin.hidden=YES;jumpInnerWin.rootViewController=nil;jumpInnerWin.windowScene=nil;
     jumpWin.hidden=YES;jumpWin.rootViewController=nil;jumpWin.windowScene=nil;
     HGAppearanceApply(saved161b2,nil);
 }
