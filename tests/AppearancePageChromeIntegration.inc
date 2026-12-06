@@ -3013,7 +3013,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         @"iPad landscape with player.fullscreen OFF centers 16:9 video symmetrically across detail, split-view, Metal subview, live toggle, and Home feed under Dock");
 
     // === 1.5.6beta11 regressions ===
-    NSDictionary *savedBeta11=HGAppearanceSnapshot();
+    NSDictionary *savedBeta11=[HGAppearanceValues() copy];
     // (A) Mine shared Compose title buttons isolate press feedback (zero adjacent crosstalk):
     HGAppearanceApply(@{@"enabled":@YES,@"player.mineGlass":@YES,@"player.material":@"clear"},nil);
     SSMine737KMPViewController *isoMine=[SSMine737KMPViewController new];

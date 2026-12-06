@@ -1919,6 +1919,7 @@ static void HGAPadSetSplitClipOverride(UIView *view,BOOL desiredClips,BOOL activ
     objc_setAssociatedObject(view,&HGAPadSplitClipStateKey,@[@(orig),@(desiredClips)],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+static BOOL HGAPadRendererHasOnlyMetalSubviews(UIView *renderer);
 static void HGAPadSyncSplitPlayerFrames(UIView *canvas,UICollectionViewCell *cell,BOOL keepSplitFull,CGFloat splitW) {
     if(!canvas || !canvas.window)return;
     CGSize ws=canvas.window.bounds.size;
