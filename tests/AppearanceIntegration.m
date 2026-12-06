@@ -1,5 +1,6 @@
 #import "Honggo.h"
 #import "Appearance.h"
+#import <CoreText/CoreText.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <dispatch/dispatch.h>
@@ -110,10 +111,12 @@
 @property(nonatomic) CGRect nativeMediaRect, refreshedMediaRect;
 - (CGRect)getPlayerViewFrame;
 - (void)refreshUIWithPlayViewFrame:(CGRect)frame;
+- (void)refreshCellViewLayoutForResizing;
 @end
 @implementation FQVShortVideoPlayerCellView
 - (CGRect)getPlayerViewFrame { return self.nativeMediaRect; }
 - (void)refreshUIWithPlayViewFrame:(CGRect)frame { self.refreshedMediaRect=frame; }
+- (void)refreshCellViewLayoutForResizing {}
 @end
 @interface TTMetalView : UIView @end
 @implementation TTMetalView @end

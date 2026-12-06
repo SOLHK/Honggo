@@ -199,6 +199,8 @@
 @implementation FQCShortVideoCommentCommonCell
 - (void)configTheme:(BOOL)dark {self.backgroundColor=dark ? UIColor.blackColor : UIColor.whiteColor;}
 @end
+@interface FQCShortVideoCommentCell : FQCShortVideoCommentCommonCell @end
+@implementation FQCShortVideoCommentCell @end
 @interface FQCShortVideoCommentReplyCell : FQCShortVideoCommentCommonCell
 - (void)setModel:(id)model;
 @end
