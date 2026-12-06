@@ -2051,10 +2051,10 @@ static UIViewController *HGAPadSplitHostedCommentController(UIViewController *se
     return nil;
 }
 
-static BOOL HGAPadCloseSplitCommentOnSecondary(UIViewController *secondary) {
+static BOOL HGAPadCloseSplitCommentOnSecondary(UIViewController *secondary,UIWindow *fallbackWindow) {
     if(!secondary || !secondary.isViewLoaded)return NO;
     UIView *secView=secondary.view;
-    UIWindow *win=secView.window;
+    UIWindow *win=secView.window ?: fallbackWindow;
     if(!win || secView.hidden || secView.alpha<=0.01)return NO;
     CGSize ws=win.bounds.size;
     if(ws.height<600.0 || ws.width<=ws.height)return NO;
@@ -2113,7 +2113,7 @@ static void HGAPadCloseHomeFeedSplitCommentsInWindow(UIWindow *window) {
         [queue removeObjectAtIndex:0];
         visited++;
         if([vc isKindOfClass:splitCls]) {
-            HGAPadCloseSplitCommentOnSecondary(vc);
+            HGAPadCloseSplitCommentOnSecondary(vc,window);
             continue;
         }
         if(vc.childViewControllers.count)[queue addObjectsFromArray:vc.childViewControllers];
@@ -2153,7 +2153,7 @@ static void HGAPadHandleSplitSecondaryLifecycle(UIViewController *secondary,SEL 
             if(!HGAPadOwnerInTabController(secondary)) {
                 HGAPadCloseHomeFeedSplitCommentsInWindow(win);
             } else if(HGAPadTopControllerIsPushedDrama(win) || CACurrentMediaTime()<HGAPadDramaReturnGuardUntil) {
-                HGAPadCloseSplitCommentOnSecondary(secondary);
+                HGAPadCloseSplitCommentOnSecondary(secondary,win);
             }
         }
     } else if(selector==@selector(viewWillDisappear:) || selector==@selector(viewDidDisappear:)) {

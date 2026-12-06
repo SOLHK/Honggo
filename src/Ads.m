@@ -32,6 +32,7 @@ static HGForwardingAdHook HGDirectGameInitHook;
 static HGForwardingAdHook HGNaturalAdInsertHook;
 static HGForwardingAdHook HGSidebarLayoutHook;
 static HGForwardingAdHook HGNewManagerDisableHook;
+static HGForwardingAdHook HGNewManagerEnableHook;
 static Class HGNaturalAdDataClass;
 static Class HGDirectGameFeedHost, HGDirectGameSeriesHost;
 static char HGDirectGameRemovalPending;
@@ -156,6 +157,20 @@ static BOOL HGIsDisableNewAdRequest(id self, SEL cmd, NSInteger adType, NSString
     HGNewManagerDisableIMP original = (HGNewManagerDisableIMP)atomic_load_explicit(
         &HGNewManagerDisableHook.original, memory_order_acquire);
     return original ? original(self, cmd, adType, reason) : NO;
+}
+
+static BOOL HGIsEnableNewAd(id self, SEL cmd, NSInteger adType, NSString * __autoreleasing *reason) {
+    BOOL block = (adType == 0 && HGIsEnabled(HGFeed)) ||
+        (adType == 1 && HGIsEnabled(HGPause)) ||
+        (adType == 2 && HGIsEnabled(HGPatch));
+    if (block) {
+        if (reason) *reason = @"forbidPlayletAd";
+        HGAdDecision(self, cmd, NO);
+        return NO;
+    }
+    HGNewManagerDisableIMP original = (HGNewManagerDisableIMP)atomic_load_explicit(
+        &HGNewManagerEnableHook.original, memory_order_acquire);
+    return original ? original(self, cmd, adType, reason) : YES;
 }
 
 static void HGSetSidebarLayout(id self, SEL cmd, NSArray *layout) {
@@ -681,6 +696,7 @@ static void HGInstallKeywordFeedFilter(void) {
 // list through these two insertion components. Returning 2 matches the host's
 // native canInsertModel == NO skip path without touching drama episodes.
 static void HGInstallHomepageAdModelFilter(void) {
+    if (!HGNaturalAdDataClass) HGNaturalAdInsertSupported();
     Class adModel=objc_lookUpClass("SSBizVideoAdInsertMaterielData");
     SEL homepage=sel_registerName("isInShortVideoHomePage");
     if (!HGAdMethodMatches(adModel,homepage,"B16@0:8")) adModel=Nil;
@@ -700,8 +716,8 @@ static void HGInstallHomepageAdModelFilter(void) {
         BOOL (^blocked)(id)=^BOOL(id model) {
             if (!HGIsEnabled(HGFeed)) return NO;
             if (HGIsSkippableNaturalAd(model)) return YES;
-            if (adModel && object_getClass(model)==adModel) return YES;
-            if (!sdkModel || object_getClass(model)!=sdkModel) return NO;
+            if (adModel && [model isKindOfClass:adModel]) return YES;
+            if (!sdkModel || ![model isKindOfClass:sdkModel]) return NO;
             return HGReadObjectGetter(model,"materielData") != nil;
         };
         IMP hook=i ? imp_implementationWithBlock(^NSInteger(id target,id model,NSInteger index,BOOL after) {
@@ -719,10 +735,16 @@ static void HGInstallHomepageAdModelFilter(void) {
 
 static void HGInstallNewAdManagerRequestFilter(void) {
     Class manager = objc_lookUpClass("BDADShortVideoNewManager");
-    SEL sel = sel_registerName("isDisableRequestAd:reason:");
-    if (!HGAdMethodMatches(manager, sel, "B32@0:8q16^@24")) return;
-    HGInstallForwardingAdHook(manager, sel, "B32@0:8q16^@24",
-        (IMP)HGIsDisableNewAdRequest, &HGNewManagerDisableHook);
+    SEL disableSel = sel_registerName("isDisableRequestAd:reason:");
+    if (HGAdMethodMatches(manager, disableSel, "B32@0:8q16^@24")) {
+        HGInstallForwardingAdHook(manager, disableSel, "B32@0:8q16^@24",
+            (IMP)HGIsDisableNewAdRequest, &HGNewManagerDisableHook);
+    }
+    SEL enableSel = sel_registerName("isEnableAd:reason:");
+    if (HGAdMethodMatches(manager, enableSel, "B32@0:8q16^@24")) {
+        HGInstallForwardingAdHook(manager, enableSel, "B32@0:8q16^@24",
+            (IMP)HGIsEnableNewAd, &HGNewManagerEnableHook);
+    }
 }
 
 void HGInstallAds(void) {

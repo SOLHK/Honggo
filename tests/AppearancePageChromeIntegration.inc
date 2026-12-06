@@ -7,6 +7,12 @@ static BOOL HGTestPageGlassSurface(UIView *surface,UIView *touchHost) {
     UIVisualEffectView *effectView=(UIVisualEffectView *)surface;
     if(@available(iOS 26.0,*)) {
         if(HGTestOpenGlass(surface)) {
+            if(!touchHost) {
+                return HGTestButtonGlass(surface) && !((UIGlassEffect *)effectView.effect).interactive &&
+                    [[surface valueForKey:@"localTouchFeedback"] boolValue] &&
+                    [surface.cornerConfiguration isEqual:UICornerConfiguration.capsuleConfiguration] &&
+                    ![surface valueForKey:@"contourRimLayer"];
+            }
             UIView *gestureHost=((UIView *(*)(id,SEL))objc_msgSend)(surface,sel_registerName("_flexInteractionGestureView"));
             return HGTestButtonGlass(surface) && ((UIGlassEffect *)effectView.effect).interactive &&
                 gestureHost==touchHost &&
@@ -1935,7 +1941,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     BOOL moonGlass=NO,menuGlass=NO;
     for(UIView *backing in titleBar.subviews) {
         UIView *glass=Find(backing,material);
-        if(!HGTestPageGlassSurface(glass,titleBar) || backing.userInteractionEnabled)continue;
+        if(!HGTestPageGlassSurface(glass,nil) || backing.userInteractionEnabled)continue;
         CGRect frame=[glass convertRect:glass.bounds toView:titleBar];
         moonGlass|=CGRectEqualToRect(frame,CGRectMake(357,69,30,30));
         menuGlass|=CGRectEqualToRect(frame,CGRectMake(397,69,30,30));
@@ -2296,7 +2302,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceProcessController(profileMine);
     UIView *editBacking=Find(editProfile,@"honggo.appearance.mine.editProfile");
     UIView *editGlass=editBacking ? Find(editBacking,material) : nil;
-    Check(editBacking && HGTestPageGlassSurface(editGlass,profileHeader) && editFill.hidden && !editText.hidden && !editProfile.clipsToBounds &&
+    Check(editBacking && HGTestPageGlassSurface(editGlass,nil) && editFill.hidden && !editText.hidden && !editProfile.clipsToBounds &&
         CGRectEqualToRect(editBacking.frame,CGRectMake(0,0,72,28)) &&
         CGRectEqualToRect(editGlass.frame,editBacking.bounds) &&
         [profileHeader hitTest:editProfile.center withEvent:nil]!=editGlass,

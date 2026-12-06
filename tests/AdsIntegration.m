@@ -104,11 +104,16 @@ static NSUInteger nativeGameInitializations;
 
 @interface BDADShortVideoNewManager : NSObject
 - (BOOL)isDisableRequestAd:(NSInteger)adType reason:(id *)reason;
+- (BOOL)isEnableAd:(NSInteger)adType reason:(id *)reason;
 @end
 @implementation BDADShortVideoNewManager
 - (BOOL)isDisableRequestAd:(NSInteger)adType reason:(id *)reason {
     if(reason)*reason=@"nativeAllowed";
     return NO;
+}
+- (BOOL)isEnableAd:(NSInteger)adType reason:(id *)reason {
+    if(reason)*reason=@"nativeAllowed";
+    return YES;
 }
 @end
 
@@ -116,6 +121,8 @@ static NSUInteger nativeGameInitializations;
 @property(nonatomic) BOOL isInShortVideoHomePage;
 @end
 @implementation SSBizVideoAdInsertMaterielData @end
+@interface HGAdSubMaterielFixture : SSBizVideoAdInsertMaterielData @end
+@implementation HGAdSubMaterielFixture @end
 @interface HGAdContextFixture : NSObject
 @property(nonatomic) NSInteger sceneType;
 @end
@@ -1211,6 +1218,7 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
         [homepageAds shouldRequestShortVideoAd] && [homepageAds shouldRequestPauseAd] && [homepageAds shouldRequestPatchAd] &&
         [strategy shouldRequestShortVideoAd:0] && [strategy shouldRequestPauseAd:1] && [strategy shouldRequestPatchAd:2] &&
         ![newMgr isDisableRequestAd:0 reason:&disableReason] && [disableReason isEqual:@"nativeAllowed"] &&
+        [newMgr isEnableAd:0 reason:&disableReason] && [disableReason isEqual:@"nativeAllowed"] &&
         homepageAds.cacheLookups==2 && homepageAds.requests==1
         name:@"an explicit feed opt-out keeps the original homepage cache and 7.4.7 request paths"];
     SSShortVideoInsertModel *sdk=[SSShortVideoInsertModel new];
@@ -1275,6 +1283,10 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
         [newMgr isDisableRequestAd:1 reason:&pauseReason] && [pauseReason isEqual:@"forbidPlayletAd"] &&
         [newMgr isDisableRequestAd:2 reason:&patchReason] && [patchReason isEqual:@"forbidPlayletAd"] &&
         ![newMgr isDisableRequestAd:99 reason:&otherReason] && [otherReason isEqual:@"nativeAllowed"] &&
+        ![newMgr isEnableAd:0 reason:&feedReason] && [feedReason isEqual:@"forbidPlayletAd"] &&
+        ![newMgr isEnableAd:1 reason:&pauseReason] && [pauseReason isEqual:@"forbidPlayletAd"] &&
+        ![newMgr isEnableAd:2 reason:&patchReason] && [patchReason isEqual:@"forbidPlayletAd"] &&
+        [newMgr isEnableAd:99 reason:&otherReason] && [otherReason isEqual:@"nativeAllowed"] &&
         homepageAds.cacheLookups==2 && homepageAds.requests==1
         name:@"the recommendation gate and 7.4.7 strategy/new-manager gates decline feed, pause and patch ad requests before network traffic"];
     SSBizVideoAdInsertMaterielData *prepared=[SSBizVideoAdInsertMaterielData new];
@@ -1288,8 +1300,11 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
         preserved &= [queue insertModel:commercial videoIndex:7 isAfter:YES]==2 &&
             [queue insertModel:commercial videoDataModelUUID:8]==2 && !queue.accepted;
         prepared.isInShortVideoHomePage=NO;
+        HGAdSubMaterielFixture *subPrepared=[HGAdSubMaterielFixture new];
         preserved &= [queue insertModel:prepared videoIndex:7 isAfter:YES]==2 &&
             [queue insertModel:prepared videoDataModelUUID:8]==2 &&
+            [queue insertModel:subPrepared videoIndex:7 isAfter:YES]==2 &&
+            [queue insertModel:subPrepared videoDataModelUUID:8]==2 &&
             [queue insertModel:@"ordinary drama" videoDataModelUUID:8]==8 && queue.accepted==1;
         sdk.materielData.contentModel.context=context;
         for (NSNumber *scene in @[@0,@1,@2,@3,@4]) {
