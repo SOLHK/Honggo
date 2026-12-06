@@ -133,6 +133,16 @@
 }
 @end
 
+@interface SSShortVideoEpisodesViewHeaderView : UIView
+@property(nonatomic,strong) YYLabel *titleLabel;
+@end
+@implementation SSShortVideoEpisodesViewHeaderView @end
+
+@interface SSShortVideoEpisodesRelatedInfoView : UIView
+@property(nonatomic,strong) UIView *contentView;
+@end
+@implementation SSShortVideoEpisodesRelatedInfoView @end
+
 @interface SSShortVideoEpisodesViewItemCell : UICollectionViewCell
 @property(nonatomic,strong) UIView *bgView;
 @end
@@ -544,6 +554,32 @@ static void RunPlayerChromeChecks(SSTabBarController *host) {
         fabs(yyRestored.pointSize-18.0)<0.01 &&
         fabs(singleMeta.expandedLabel.font.pointSize-17.0)<0.01,
         @"disabling appearance restores original host fonts on series title, YYLabel synopsis, and expand label");
+    // Hot comment label inside single-series left container must harmonize to 13.5pt and stay stable
+    // across orientation-driven resizes and live next-episode YYLabel setAttributedText: updates.
+    YYLabel *yyHotComment=[[YYLabel alloc] initWithFrame:CGRectMake(0,46,280,22)];
+    yyHotComment.font=[UIFont systemFontOfSize:19];
+    yyHotComment.attributedText=[[NSAttributedString alloc] initWithString:@"热评：短剧里最最最好的大伯娘"
+        attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:19]}];
+    [singleMeta addSubview:yyHotComment];
+    HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@NO},nil);
+    HGAppearanceProcessView(singleMeta);
+    UIFont *hotInitial=[yyHotComment.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+    singleMeta.frame=CGRectMake(0,0,520,70);
+    Layout(singleMeta);
+    UIFont *hotLandscape=[yyHotComment.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+    // Simulate next episode overwriting YYLabel attributedText at oversized 19pt without a resize:
+    yyHotComment.attributedText=[[NSAttributedString alloc] initWithString:@"热评：下一集更好看"
+        attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:19]}];
+    UIFont *hotNextEpisode=[yyHotComment.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+    HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@YES,@"fonts.scale":@1.15},nil);
+    HGAppearanceProcessView(singleMeta);
+    UIFont *hotScaled=[yyHotComment.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+    HGAppearanceApply(@{@"enabled":@NO,@"fonts.enabled":@NO,@"fonts.scale":@1.0},nil);
+    UIFont *hotRestored=[yyHotComment.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+    Check(fabs(hotInitial.pointSize-13.5)<0.01 && fabs(hotLandscape.pointSize-13.5)<0.01 &&
+        fabs(hotNextEpisode.pointSize-13.5)<0.01 && fabs(yyHotComment.font.pointSize-19.0)<0.01 &&
+        fabs(hotScaled.pointSize-13.5*1.15)<0.05 && fabs(hotRestored.pointSize-19.0)<0.01,
+        @"hot comment YYLabel inside left container stays harmonized at 13.5pt across resize and live next-episode attributedText writes, scales cleanly, and restores on disable");
     [singleMeta removeFromSuperview];
     HGAppearanceSet(@"enabled",@YES,nil);
 

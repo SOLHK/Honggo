@@ -55,6 +55,7 @@ static BOOL HGAWindowHasActionSheet(UIWindow *window) {
 @property(nonatomic,strong) NSMapTable<UIView *,UIColor *> *ancestorCovers;
 @property(nonatomic,strong) NSMapTable<UIVisualEffectView *,UIVisualEffect *> *effects;
 @property(nonatomic,strong) NSHashTable<UIView *> *shareCells;
+@property(nonatomic,strong) NSHashTable<UIView *> *adaptiveInkViews;
 @property(nonatomic,strong) NSMapTable<CALayer *,HGAActionSheetPlate *> *plates;
 @property(nonatomic,strong) NSMapTable<UILabel *,HGAActionSheetPlate *> *labels;
 @property(nonatomic,weak) UIView *dimmer;
@@ -218,12 +219,17 @@ static BOOL HGASheetNeutralColor(UIColor *color,UITraitCollection *traits,CGFloa
 static void HGARestoreSheetLabel(HGAActionSheetState *state,UILabel *label) {
     HGAActionSheetPlate *ink=[state.labels objectForKey:label];
     if(ink) {
-        BOOL ownedRich=ink.appliedText && (label.attributedText==ink.appliedText || [label.attributedText isEqual:ink.appliedText]);
+        NSAttributedString *curText=label.attributedText;
+        BOOL exactRich=ink.appliedText && (curText==ink.appliedText || [curText isEqual:ink.appliedText]);
+        BOOL ownedRich=exactRich || (ink.appliedText && HGARichTextMatchesIgnoringAttributes(curText,ink.appliedText,HGAFontIgnoredKeys()));
         BOOL ownedColor=ink.applied && [label.textColor isEqual:ink.applied];
         if(ownedRich) {
             label.textColor=ink.source;
-            if(ink.sourceText)label.attributedText=ink.sourceText;
-        } else if(ownedColor && (!ink.appliedText || !label.attributedText)) {
+            if(ink.sourceText) {
+                if(exactRich)label.attributedText=ink.sourceText;
+                else label.attributedText=HGARichTextMergeAttributes(curText,ink.sourceText,HGAColorIgnoredKeys());
+            }
+        } else if(ownedColor && (!ink.appliedText || !curText)) {
             label.textColor=ink.source;
         }
     }
@@ -253,11 +259,16 @@ static void HGAApplySheetLabel(HGAActionSheetState *state,UILabel *label) {
     HGAActionSheetPlate *ink=[state.labels objectForKey:label];
     UIColor *current=label.textColor;
     NSAttributedString *text=label.attributedText;
-    BOOL ownedRich=ink.appliedText && (text==ink.appliedText || [text isEqual:ink.appliedText]);
+    BOOL exactRich=ink.appliedText && (text==ink.appliedText || [text isEqual:ink.appliedText]);
+    BOOL ownedRich=exactRich || (ink.appliedText && HGARichTextMatchesIgnoringAttributes(text,ink.appliedText,HGAFontIgnoredKeys()));
     BOOL ownedColor=ink.applied && [current isEqual:ink.applied];
     BOOL owned=ink && (ink.appliedText ? ownedRich : ownedColor);
     UIColor *original=owned ? ink.source : current;
-    if(owned)text=ink.sourceText;
+    NSAttributedString *savedSourceText=owned ? ink.sourceText : [text copy];
+    if(owned) {
+        if(exactRich || !text || !ink.sourceText)text=ink.sourceText;
+        else text=HGARichTextMergeAttributes(text,ink.sourceText,HGAColorIgnoredKeys());
+    }
     BOOL settingsRow=[label isDescendantOfView:state.settingsTable];
     // Playback settings and night-mode sheets may pin child rows to light traits.
     // Glass contrast follows the sheet surface whenever it overrides to dark.
@@ -307,7 +318,7 @@ static void HGAApplySheetLabel(HGAActionSheetState *state,UILabel *label) {
             }];
         if(changedRich) {
             if(!ink){ink=[HGAActionSheetPlate new];[state.labels setObject:ink forKey:label];}
-            ink.source=original;ink.sourceText=[text copy];
+            ink.source=original;ink.sourceText=savedSourceText;
             CGFloat bw=0,ba=0;
             if(HGASheetNeutralColor(original,label.traitCollection,&bw,&ba) && (dark ? bw<0.68 : bw>0.40)) {
                 CGFloat bLevel=dark ? (bw<0.24 ? 0.98 : 0.78) : (bw>0.80 ? 0.10 : 0.30);
@@ -330,9 +341,9 @@ static void HGAApplySheetLabel(HGAActionSheetState *state,UILabel *label) {
     // Preserve disabled/secondary emphasis and any semantic colored text.
     CGFloat level=dark ? (white<0.24 ? 0.98 : 0.78) : (white>0.80 ? 0.10 : 0.30);
     if(!ink){ink=[HGAActionSheetPlate new];[state.labels setObject:ink forKey:label];}
-    ink.source=original;ink.sourceText=text;ink.applied=[UIColor colorWithWhite:level alpha:alpha];
+    ink.source=original;ink.sourceText=savedSourceText;ink.applied=[UIColor colorWithWhite:level alpha:alpha];
     if(![label.textColor isEqual:ink.applied])label.textColor=ink.applied;
-    ink.appliedText=label.attributedText;
+    ink.appliedText=[label.attributedText copy];
 }
 
 static void HGAClearSheetBackground(HGAActionSheetState *state,UIView *view) {
@@ -624,6 +635,7 @@ static void HGARestoreActionSheet(UIView *root) {
     for(UIVisualEffectView *backing in state.effects.keyEnumerator)
         if(!backing.effect)backing.effect=[state.effects objectForKey:backing];
     for(UIView *cell in state.shareCells)HGARestoreShareInk(cell);
+    for(UIView *hostView in state.adaptiveInkViews)HGAApplyAdaptiveControlInk(hostView,UIUserInterfaceStyleLight,NO);
     for(CALayer *layer in state.plates.keyEnumerator.allObjects)HGARestoreSheetPlate(state,layer);
     HGARestoreSheetRounding(state);
     objc_setAssociatedObject(root,&HGAActionSheetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1598,6 +1610,14 @@ static BOOL HGAApplySpeedPanelPart(HGAActionSheetState *state, UIView *view) {
     return NO;
 }
 
+static NSString *HGAEpisodesPanelMaterial(void) {
+    NSString *material=HGAppearanceString(@"panels.material");
+    NSString *choice=HGAppearanceString(@"panels.episodesMaterial");
+    if(![choice isEqual:@"inherit"])
+        material=([choice isEqual:@"blur"] && HGNativeGlassConfigured()) ? @"frosted" : choice;
+    return material;
+}
+
 static void HGAApplyActionSheet(UIView *root,NSString *kind) {
     BOOL enabled=HGAPanelWantsGlass(kind) && root.window;
     UIView *surface=enabled?HGAActionSheetSurface(root):nil;
@@ -1628,6 +1648,7 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
         state.ancestorCovers=[NSMapTable weakToStrongObjectsMapTable];
         state.effects=[NSMapTable weakToStrongObjectsMapTable];
         state.shareCells=[NSHashTable weakObjectsHashTable];
+        state.adaptiveInkViews=[NSHashTable weakObjectsHashTable];
         state.plates=[NSMapTable weakToStrongObjectsMapTable];
         state.labels=[NSMapTable weakToStrongObjectsMapTable];
         objc_setAssociatedObject(root,&HGAActionSheetKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1640,6 +1661,9 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
         NSString *choice=HGAppearanceString(longPress ? @"panels.longpressMaterial" : @"panels.shareMaterial");
         if(![choice isEqual:@"inherit"])
             material=([choice isEqual:@"blur"] && HGNativeGlassConfigured()) ? @"frosted" : choice;
+    }
+    if(episodes) {
+        material=HGAEpisodesPanelMaterial();
     }
     NSString *commentMaterial=comment ? HGAppearanceString(@"panels.commentMaterial") : nil;
     BOOL frosted=[commentMaterial isEqual:@"frosted"];
@@ -1692,6 +1716,10 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
         for(UIView *entry in state.shareCells.allObjects) {
             if(![entry isKindOfClass:UIImageView.class])continue;
             HGARestoreShareInk(entry);[state.shareCells removeObject:entry];
+        }
+        for(UIView *hostView in state.adaptiveInkViews.allObjects) {
+            HGAApplyAdaptiveControlInk(hostView,UIUserInterfaceStyleLight,NO);
+            [state.adaptiveInkViews removeObject:hostView];
         }
     }
     BOOL frostedTranslucent=!reduceTransparency && HGNativeGlassConfigured() &&
@@ -1817,7 +1845,7 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
         if(![[state.plates objectForKey:layer].view isDescendantOfView:surface])HGARestoreSheetPlate(state,layer);
     }
     BOOL compose=NO;
-    NSArray<UIView *> *views=HGADescendants(surface,comment ? 360 : 240);
+    NSArray<UIView *> *views=HGADescendants(surface,(comment || episodes) ? 480 : 240);
     for(UIView *view in views) {
         if(view==surface || HGAOwnView(view) || view.hidden)continue;
         if(share && [NSStringFromClass(view.class) hasPrefix:@"RKMPandroidx.compose.ui.window.ComposeView"])compose=YES;
@@ -1829,7 +1857,7 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
         if(comment && HGAIsCommentRow(view))HGAApplyCommentRow(state,view);
         if(comment && [view isKindOfClass:NSClassFromString(@"FQCShortVideoBottomToolBar")])
             HGAUpdateCommentBottomBar(view);
-        if(comment && [view isKindOfClass:objc_lookUpClass("FQReadingNavigationBar")]) {
+        if((comment || episodes) && [view isKindOfClass:objc_lookUpClass("FQReadingNavigationBar")]) {
             UIView *navBg=HGAViewGetter(view,"backgroundView",view);
             if(navBg) {
                 if(convertsInk)HGAClearSheetBackground(state,navBg);
@@ -1858,9 +1886,12 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
             // Preserve editor controls hosted by the effect's content view.
         }
         BOOL episodeBacking=episodes && ([view isKindOfClass:UIScrollView.class] ||
+            [view isKindOfClass:UICollectionReusableView.class] ||
+            [view isKindOfClass:objc_lookUpClass("FQReadingNavigationBar")] ||
             [view isKindOfClass:objc_lookUpClass("FQRJXCategoryTitleView")] ||
             [view isKindOfClass:objc_lookUpClass("FQRJXCategoryListContainerView")] ||
             [view isKindOfClass:objc_lookUpClass("SSShortVideoEpisodesViewHeaderView")] ||
+            [view isKindOfClass:objc_lookUpClass("SSShortVideoEpisodesRelatedInfoView")] ||
             [view isKindOfClass:objc_lookUpClass("SSShortVideoEpisodePanelCollectView")]);
         BOOL commentContainer=comment && ([view isKindOfClass:UIScrollView.class] ||
             [NSStringFromClass(view.class) containsString:@"CategoryListContainerView"] ||
@@ -1873,7 +1904,8 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
                 [view isKindOfClass:NSClassFromString(@"FQReadingNavigationBar")] ||
                 [view isKindOfClass:NSClassFromString(@"FQCShortVideoCommentCell")]));
         if(backing) {
-            if((comment && convertsInk && HGAIsCommentSurface(view)) || (speed && convertsInk))
+            if((comment && convertsInk && HGAIsCommentSurface(view)) || (speed && convertsInk) ||
+               (episodes && convertsInk && episodeBacking))
                 HGAClearSheetBackground(state,view);
             else HGAClearSheetCover(state,view);
         }
@@ -1881,14 +1913,43 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
     if(convertsInk) {
         for(UILabel *label in state.labels.keyEnumerator.allObjects)
             if(![label isDescendantOfView:surface])HGARestoreSheetLabel(state,label);
+        BOOL sheetDark=surface.overrideUserInterfaceStyle==UIUserInterfaceStyleDark ||
+            surface.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
+        Class navBarCls=objc_lookUpClass("FQReadingNavigationBar");
+        Class epHeaderCls=objc_lookUpClass("SSShortVideoEpisodesViewHeaderView");
+        Class epRelatedCls=objc_lookUpClass("SSShortVideoEpisodesRelatedInfoView");
+        Class epCollectCls=objc_lookUpClass("SSShortVideoEpisodePanelCollectView");
         for(UIView *view in views) {
-            // The episode heading and comment content labels use YYLabel, with the
+            // The episode heading, synopsis and comment content labels use YYLabel, with the
             // same textColor and attributedText getter/setter ABIs as UILabel in this host.
-            BOOL episodeTitle=episodes && [view isKindOfClass:objc_lookUpClass("YYLabel")] &&
-                [view.superview isKindOfClass:objc_lookUpClass("SSShortVideoEpisodesViewHeaderView")] &&
-                HGAViewGetter(view.superview,"titleLabel",view.superview)==view;
-            if(([view isKindOfClass:UILabel.class] || episodeTitle || (comment && HGAIsCommentTextView(view))) && HGAVisible(view))
+            if(([view isKindOfClass:UILabel.class] || ((comment || episodes) && HGAIsCommentTextView(view))) && HGAVisible(view))
                 HGAApplySheetLabel(state,(UILabel *)view);
+            if(episodes && sheetDark && HGAVisible(view)) {
+                if((navBarCls && [view isKindOfClass:navBarCls]) ||
+                   (epHeaderCls && [view isKindOfClass:epHeaderCls])) {
+                    [state.adaptiveInkViews addObject:view];
+                    HGAApplyAdaptiveControlInk(view,UIUserInterfaceStyleDark,YES);
+                }
+                if([view isKindOfClass:UIImageView.class]) {
+                    UIImageView *img=(UIImageView *)view;
+                    CGFloat iw=CGRectGetWidth(img.bounds),ih=CGRectGetHeight(img.bounds);
+                    if(img.image && iw>4.0 && ih>4.0 && iw<=28.0 && ih<=28.0) {
+                        BOOL inNav=NO,inHeaderOrRelated=NO,inCollect=NO,inButton=NO;
+                        for(UIView *p=img.superview;p && p!=surface;p=p.superview) {
+                            if(epCollectCls && [p isKindOfClass:epCollectCls]){inCollect=YES;break;}
+                            if([p isKindOfClass:UIButton.class])inButton=YES;
+                            if(navBarCls && [p isKindOfClass:navBarCls]){inNav=YES;break;}
+                            if((epHeaderCls && [p isKindOfClass:epHeaderCls]) ||
+                               (epRelatedCls && [p isKindOfClass:epRelatedCls]))inHeaderOrRelated=YES;
+                        }
+                        BOOL isChevron=(iw<=18.0 && ih<=18.0);
+                        if(!inCollect && (inNav || (inHeaderOrRelated && (inButton || isChevron)))) {
+                            [state.shareCells addObject:img];
+                            HGAApplyShareGlyph(img,img,nil,[UIColor.whiteColor colorWithAlphaComponent:inNav ? 0.92 : 0.72]);
+                        }
+                    }
+                }
+            }
         }
     }
     HGRecordCapability([@"appearance.panel.surface." stringByAppendingString:kind],

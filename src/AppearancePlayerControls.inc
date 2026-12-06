@@ -33,13 +33,49 @@ static BOOL HGAEpisodeControl(UIView *root) {
         @"FQVShortVideoEpisodesNumberView",@"FQVShortVideoEpisodesNumberCell",
         @"SSShortVideoEpisodesViewItemCell",@"SSShortVideoEpisodesViewSwitchView"] containsObject:NSStringFromClass(root.class)];
 }
+static void HGAApplyEpisodeController(UIViewController *controller);
 static HGAActionSheetState *HGAEpisodeSheetForControl(UIView *control) {
     for(UIView *node=control.superview;node;node=node.superview) {
         HGAActionSheetState *state=objc_getAssociatedObject(node,&HGAActionSheetKey);
-        if(state && [control isDescendantOfView:state.surface] && [HGAPanelKind(HGAOwner(node)) isEqual:@"episodes"])
+        if(state && [control isDescendantOfView:state.surface] && HGAIsEpisodesSheetController(HGAOwner(node)))
             return state;
     }
     return nil;
+}
+static void HGAEnsureEpisodeSheetAttached(UIView *control) {
+    static BOOL attaching=NO;
+    if(attaching || !control.window || !HGAPanelWantsGlass(@"episodes"))return;
+    for(UIView *node=control.superview;node;node=node.superview) {
+        if(objc_getAssociatedObject(node,&HGAActionSheetKey))return;
+    }
+    UIViewController *splitCandidate=nil;
+    Class splitSecondary=objc_lookUpClass("FQVSplitSecondaryViewController");
+    CGSize winSize=control.window.bounds.size;
+    for(UIViewController *owner=HGAOwner(control);owner;owner=owner.parentViewController) {
+        if(HGAIsEpisodesSheetController(owner) && owner.isViewLoaded && owner.view.window) {
+            if(!HGAControllers)HGAControllers=[NSHashTable weakObjectsHashTable];
+            [HGAControllers addObject:owner];
+            attaching=YES;
+            @try { HGAApplyEpisodeController(owner); }
+            @finally { attaching=NO; }
+            return;
+        }
+        if(splitSecondary && [owner isKindOfClass:splitSecondary])break;
+        NSString *kind=HGAPanelKind(owner);
+        if(kind && ![kind isEqual:@"episode-page"])continue;
+        if(owner.isViewLoaded && owner.view.window && HGASplitSheetContainer(owner.view)) {
+            CGRect r=[owner.view convertRect:owner.view.bounds toView:control.window];
+            if(r.size.width>=240 && r.size.width<winSize.width*0.78)splitCandidate=owner;
+        }
+    }
+    if(splitCandidate) {
+        objc_setAssociatedObject(splitCandidate,&HGAEpisodeSheetControllerKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if(!HGAControllers)HGAControllers=[NSHashTable weakObjectsHashTable];
+        [HGAControllers addObject:splitCandidate];
+        attaching=YES;
+        @try { HGAApplyEpisodeController(splitCandidate); }
+        @finally { attaching=NO; }
+    }
 }
 @interface HGAEpisodeCollectInk : NSObject
 @property(nonatomic,weak) UILabel *label;
@@ -124,13 +160,30 @@ static void HGAPlayerControlGlass(UIView *target,BOOL sheet,BOOL episodeEntry) {
             objc_setAssociatedObject(target,&HGAEpisodeLayerPaintKey,[UIColor colorWithCGColor:paint],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if(sheet) {
-        NSString *panelStyle=HGAppearanceString(@"panels.material");
+        NSString *choice=HGAppearanceString(@"panels.episodesMaterial");
+        NSString *panelStyle=HGAEpisodesPanelMaterial();
+        HGAActionSheetState *epSheet=HGAEpisodeSheetForControl(target);
+        BOOL epDark=epSheet && (epSheet.surface.overrideUserInterfaceStyle==UIUserInterfaceStyleDark ||
+            epSheet.surface.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark);
         if([target isKindOfClass:UIControl.class] ||
            [target.superview isKindOfClass:objc_lookUpClass("SSShortVideoEpisodePanelCollectView")]) {
-            NSString *style=([panelStyle isEqual:@"regular"] || [panelStyle isEqual:@"clear"]) ?
+            NSString *style=([choice isEqual:@"inherit"] && ([panelStyle isEqual:@"regular"] || [panelStyle isEqual:@"clear"])) ?
                 HGALiquidButtonMaterial() : panelStyle;
-            HGAInstallAdaptiveButtonGlass(target,style,frame,radius);
-        } else HGAInstallGlass(target,panelStyle,radius,0.04);
+            if(epDark) {
+                HGAInstallButtonGlassWithAppearance(target,style,frame,radius,UIUserInterfaceStyleDark);
+                HGAApplyAdaptiveControlInk(target,UIUserInterfaceStyleDark,HGAState(target,NO).glass!=nil);
+            } else {
+                HGAInstallAdaptiveButtonGlass(target,style,frame,radius);
+            }
+        } else {
+            HGAInstallGlass(target,panelStyle,radius,0.04);
+            HGAAppearanceMaterial *g=HGAState(target,NO).glass;
+            if(g && epDark && g.overrideUserInterfaceStyle!=UIUserInterfaceStyleDark) {
+                g.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+                if(@available(iOS 17.0,*))[g updateTraitsIfNeeded];
+                [g requestMaterialRefresh];
+            }
+        }
     } else HGAInstallButtonGlass(target,HGAppearanceString(@"player.material"),frame,radius);
     if(episodeEntry && target.layer.backgroundColor && CGColorGetAlpha(target.layer.backgroundColor)>0)
         target.layer.backgroundColor=nil;
@@ -709,6 +762,7 @@ static void HGAApplyPlayerControls(UIView *root) {
     UIView *danmakuTarget=danmaku ? HGAApplyDanmakuParts(root,&legacyDanmaku) : nil;
     BOOL sheet=HGAEpisodeControl(root);
     BOOL enabled=HGAppearanceEnabled() && HGAppearanceFlag(sheet?@"panels.episodes":@"player.controlsGlass") && root.window;
+    if(sheet && enabled)HGAEnsureEpisodeSheetAttached(root);
     BOOL ranges=[name isEqual:@"FQVShortVideoEpisodesNumberView"];
     if(ranges || [name isEqual:@"FQVShortVideoEpisodesNumberCell"]) {
         HGAActionSheetState *state=enabled ? HGAEpisodeSheetForControl(root) : nil;
@@ -907,24 +961,31 @@ static void HGAApplyPlayerNavigation(id component) {
 }
 
 // The episode sheet owns a bounded content root in the exported hierarchy.
-// Do not decorate its full-screen modal dismissal window.
+// Permit iPad split-view episode sheets while never decorating a full-screen
+// modal dismissal window.
 static void HGAApplyEpisodeController(UIViewController *controller) {
     UIView *root=controller.view;
     BOOL enabled=HGAppearanceEnabled() && HGAppearanceFlag(@"panels.episodes") && root.window;
-    CGRect rect=root.window?[root convertRect:root.bounds toView:root.window]:CGRectZero;
-    if(rect.size.height>root.window.bounds.size.height*0.94)enabled=NO;
+    if(enabled) {
+        CGRect rect=[root convertRect:root.bounds toView:root.window];
+        CGSize win=root.window.bounds.size;
+        BOOL splitPane=HGASplitSheetContainer(root)!=nil &&
+            rect.size.width>=240 && rect.size.width<win.width*0.78;
+        if(!splitPane && rect.size.height>win.height*0.94)enabled=NO;
+    }
     if(enabled)HGAApplyActionSheet(root,@"episodes");
     else HGARestoreActionSheet(root);
     // Concrete surfaces receive their own layout hooks, including reused cells.
-    for(UIView *child in HGADescendants(root,420))if(HGAEpisodeControl(child))HGAApplyPlayerControls(child);
+    for(UIView *child in HGADescendants(root,480))if(HGAEpisodeControl(child))HGAApplyPlayerControls(child);
 }
 
 static void HGARefreshEpisodePage(UIViewController *page) {
     // A child can repaint while its parent's glass is being removed.
     if(!page.viewIfLoaded.window || !HGAPanelWantsGlass(@"episodes"))return;
+    HGAEnsureEpisodeSheetAttached(page.view);
     for(UIViewController *parent=page.parentViewController;parent;parent=parent.parentViewController) {
         HGAActionSheetState *state=objc_getAssociatedObject(parent.viewIfLoaded,&HGAActionSheetKey);
-        if(!state || ![HGAPanelKind(parent) isEqual:@"episodes"] ||
+        if(!state || !HGAIsEpisodesSheetController(parent) ||
            ![page.view isDescendantOfView:state.surface])continue;
         // The host remounts and themes its active page after the encompassing
         // card has been styled. Walk only the ancestry of its own collection.

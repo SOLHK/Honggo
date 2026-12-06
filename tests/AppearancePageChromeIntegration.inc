@@ -22,6 +22,13 @@ static BOOL HGTestPageGlassSurface(UIView *surface,UIView *touchHost) {
         [effectView.effect isKindOfClass:UIBlurEffect.class];
 }
 
+@interface FQVShortVideoPlayerCellView (HGABeta9Fixture)
+- (void)modelDidDisplay;
+@end
+@implementation FQVShortVideoPlayerCellView (HGABeta9Fixture)
+- (void)modelDidDisplay {}
+@end
+
 @interface FQRJXCategoryTitleCell : UICollectionViewCell
 @property(nonatomic,strong) UILabel *titleLabel;
 @property(nonatomic,strong) CALayer *bgLayer;
@@ -2793,4 +2800,203 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceSet(@"enabled",@(savedMasterForSplash),nil);
     Check(fabs(splashFrameZeroY-32.0)<0.5 && fabs(steadyPostSplashY-32.0)<0.5,
         @"iPad cold-launch splash safeAreaInsets.top=0 header at y=20 pins steady at y=32 with zero vertical jump when status bar appears");
+
+    // 1.5.6beta9 regressions:
+    // (1) iPad landscape split-view episodes panel (100% window height, ~390pt width) supports selectable Liquid Glass / Blur Glass
+    //     both for SSShortVideoIntroductionTabViewController and dynamic split child controllers hosting episode controls.
+    NSDictionary *savedBeta9=[HGAppearanceValues() copy];
+    HGAPadSceneWindowFixture *b9Win=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
+    b9Win.mockSceneBounds=CGRectMake(0,0,1180,820);
+    SSRootViewController *b9Root=[SSRootViewController new];
+    b9Win.rootViewController=b9Root;
+    b9Win.hidden=NO;[b9Root loadViewIfNeeded];
+    b9Win.frame=CGRectMake(0,0,1180,820);b9Root.view.frame=b9Win.bounds;
+
+    BOOL nativeGlassB9=HGNativeGlassConfigured() && !UIAccessibilityIsReduceTransparencyEnabled();
+    HGAppearanceApply(@{@"enabled":@YES,@"panels.episodes":@YES,@"panels.episodesMaterial":@"clear",@"panels.material":@"regular"},nil);
+    FQVSplitViewBackgroundViewController *epSplitBg=[FQVSplitViewBackgroundViewController new];
+    epSplitBg.view=[[UIView alloc] initWithFrame:b9Win.bounds];
+    epSplitBg.view.backgroundColor=UIColor.clearColor;
+    [b9Root addChildViewController:epSplitBg];[b9Root.view addSubview:epSplitBg.view];[epSplitBg didMoveToParentViewController:b9Root];
+    SSShortVideoIntroductionTabViewController *splitEpVC=[SSShortVideoIntroductionTabViewController new];
+    [splitEpVC loadViewIfNeeded];
+    splitEpVC.view.frame=CGRectMake(0,0,390,820);splitEpVC.view.backgroundColor=UIColor.whiteColor;
+    FQReadingNavigationBar *epNav=[[FQReadingNavigationBar alloc] initWithFrame:CGRectMake(0,0,390,48)];
+    epNav.backgroundColor=UIColor.whiteColor;
+    epNav.backgroundView=[[UIView alloc] initWithFrame:epNav.bounds];epNav.backgroundView.backgroundColor=UIColor.whiteColor;
+    [epNav addSubview:epNav.backgroundView];
+    UIImageView *epBackIcon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.left"]];
+    epBackIcon.frame=CGRectMake(14,14,16,20);epBackIcon.tintColor=UIColor.blackColor;
+    [epNav addSubview:epBackIcon];
+    SSShortVideoEpisodesViewHeaderView *epHdr=[[SSShortVideoEpisodesViewHeaderView alloc] initWithFrame:CGRectMake(0,48,390,120)];
+    epHdr.backgroundColor=UIColor.whiteColor;
+    YYLabel *epTitle=[[YYLabel alloc] initWithFrame:CGRectMake(72,8,300,24)];
+    epTitle.textColor=[UIColor colorWithWhite:0.08 alpha:1];
+    epTitle.attributedText=[[NSAttributedString alloc] initWithString:@"穿成傻女后我靠美食养旺了全家"
+        attributes:@{NSForegroundColorAttributeName:[UIColor colorWithWhite:0.08 alpha:1]}];
+    epHdr.titleLabel=epTitle;
+    YYLabel *epSynopsis=[[YYLabel alloc] initWithFrame:CGRectMake(12,64,366,44)];
+    epSynopsis.textColor=[UIColor colorWithWhite:0.12 alpha:1];
+    epSynopsis.attributedText=[[NSAttributedString alloc] initWithString:@"国宴主厨意外穿越，成为小溪村落水后苏醒的苏家傻女"
+        attributes:@{NSForegroundColorAttributeName:[UIColor colorWithWhite:0.12 alpha:1]}];
+    [epHdr addSubview:epTitle];[epHdr addSubview:epSynopsis];
+    SSShortVideoEpisodesRelatedInfoView *epRel=[[SSShortVideoEpisodesRelatedInfoView alloc] initWithFrame:CGRectMake(12,172,366,40)];
+    epRel.backgroundColor=UIColor.whiteColor;
+    epRel.contentView=[[UIView alloc] initWithFrame:epRel.bounds];epRel.contentView.backgroundColor=UIColor.whiteColor;
+    [epRel addSubview:epRel.contentView];
+    SSShortVideoEpisodesViewItemCell *epItem=[[SSShortVideoEpisodesViewItemCell alloc] initWithFrame:CGRectMake(16,230,48,48)];
+    epItem.bgView=[[UIView alloc] initWithFrame:epItem.bounds];epItem.bgView.backgroundColor=UIColor.lightGrayColor;
+    [epItem.contentView addSubview:epItem.bgView];
+    [splitEpVC.view addSubview:epNav];[splitEpVC.view addSubview:epHdr];[splitEpVC.view addSubview:epRel];[splitEpVC.view addSubview:epItem];
+    FQVSplitSecondaryViewController *epSplit=[[FQVSplitSecondaryViewController alloc] initWithRootViewController:splitEpVC];
+    epSplit.navigationBarHidden=YES;
+    [epSplitBg addChildViewController:epSplit];[epSplit loadViewIfNeeded];
+    epSplit.view.frame=CGRectMake(790,0,390,820);epSplit.view.backgroundColor=UIColor.whiteColor;
+    [epSplitBg.view addSubview:epSplit.view];[epSplit didMoveToParentViewController:epSplitBg];
+    [epSplit beginAppearanceTransition:YES animated:NO];[epSplit endAppearanceTransition];
+    [b9Win layoutIfNeeded];Layout(epSplit.view);[epSplit viewDidLayoutSubviews];Layout(epRel);Layout(epItem);
+    UIVisualEffectView *splitEpMat=(id)Find(splitEpVC.view,@"honggo.appearance.material");Layout(splitEpMat);
+    CGFloat synW=0;[((UIColor *)[epSynopsis.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL]) getWhite:&synW alpha:NULL];
+    CGFloat backW=0;[epBackIcon.tintColor getWhite:&backW alpha:NULL];
+    BOOL splitEpClearOK=splitEpMat.superview==splitEpVC.view &&
+        [epNav.backgroundView.backgroundColor isEqual:UIColor.clearColor] &&
+        [epHdr.backgroundColor isEqual:UIColor.clearColor] &&
+        Find(epItem.bgView,@"honggo.appearance.material")!=nil &&
+        (!nativeGlassB9 || ([[splitEpMat valueForKey:@"style"] isEqual:@"clear"] && synW>0.90 && backW>0.85));
+    HGAppearanceSet(@"panels.episodesMaterial",@"blur",nil);[epSplit viewDidLayoutSubviews];Layout(splitEpMat);
+    BOOL splitEpBlurOK=nativeGlassB9 ? [[splitEpMat valueForKey:@"style"] isEqual:@"frosted"] :
+        [splitEpMat.effect isKindOfClass:UIBlurEffect.class];
+    HGAppearanceSet(@"panels.episodes",@NO,nil);[epSplit viewDidLayoutSubviews];
+    CGFloat synRestoredW=1;[((UIColor *)[epSynopsis.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL]) getWhite:&synRestoredW alpha:NULL];
+    BOOL splitEpRestored=Find(splitEpVC.view,@"honggo.appearance.material")==nil &&
+        [epNav.backgroundView.backgroundColor isEqual:UIColor.whiteColor] &&
+        synRestoredW<0.20 && [epBackIcon.tintColor isEqual:UIColor.blackColor];
+    [epSplit.view removeFromSuperview];[epSplit removeFromParentViewController];
+    // Unrecognized split-view child controller hosting episode controls still attaches episodes glass dynamically:
+    HGAppearanceApply(@{@"enabled":@YES,@"panels.episodes":@YES,@"panels.episodesMaterial":@"clear"},nil);
+    UIViewController *genericSplitEpVC=[UIViewController new];
+    [genericSplitEpVC loadViewIfNeeded];
+    genericSplitEpVC.view.frame=CGRectMake(0,0,390,820);genericSplitEpVC.view.backgroundColor=UIColor.whiteColor;
+    SSShortVideoEpisodesViewItemCell *dynItem=[[SSShortVideoEpisodesViewItemCell alloc] initWithFrame:CGRectMake(16,120,48,48)];
+    dynItem.bgView=[[UIView alloc] initWithFrame:dynItem.bounds];dynItem.bgView.backgroundColor=UIColor.lightGrayColor;
+    [dynItem.contentView addSubview:dynItem.bgView];[genericSplitEpVC.view addSubview:dynItem];
+    FQVSplitSecondaryViewController *dynSplit=[[FQVSplitSecondaryViewController alloc] initWithRootViewController:genericSplitEpVC];
+    dynSplit.navigationBarHidden=YES;
+    [epSplitBg addChildViewController:dynSplit];[dynSplit loadViewIfNeeded];
+    dynSplit.view.frame=CGRectMake(790,0,390,820);dynSplit.view.backgroundColor=UIColor.whiteColor;
+    [epSplitBg.view addSubview:dynSplit.view];[dynSplit didMoveToParentViewController:epSplitBg];
+    [dynSplit beginAppearanceTransition:YES animated:NO];[dynSplit endAppearanceTransition];
+    [b9Win layoutIfNeeded];Layout(dynItem);
+    BOOL dynamicSplitAttached=Find(genericSplitEpVC.view,@"honggo.appearance.material").superview==genericSplitEpVC.view;
+    HGAppearanceSet(@"panels.episodes",@NO,nil);
+    BOOL dynamicSplitRestored=Find(genericSplitEpVC.view,@"honggo.appearance.material")==nil;
+    [dynSplit.view removeFromSuperview];[dynSplit removeFromParentViewController];
+    [epSplitBg.view removeFromSuperview];[epSplitBg removeFromParentViewController];
+    Check(splitEpClearOK && splitEpBlurOK && splitEpRestored && dynamicSplitAttached && dynamicSplitRestored,
+        @"iPad full-height split episodes panel supports selectable Liquid Glass and Blur Glass, adapts YYLabel synopsis and nav icons, attaches dynamically, and restores cleanly");
+
+    // (2) Sibling hot comment label inside FQVShortVideoBaseInfoView harmonizes and survives next-episode modelDidDisplay:
+    HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@NO},nil);
+    FQVShortVideoPlayerCellView *hotCell=[[FQVShortVideoPlayerCellView alloc] initWithFrame:CGRectMake(0,0,1180,820)];
+    FQVShortVideoBaseInfoView *hotInfo=[[FQVShortVideoBaseInfoView alloc] initWithFrame:CGRectMake(16,600,480,140)];
+    UIView *hotWrap=[[UIView alloc] initWithFrame:CGRectMake(0,80,360,28)];
+    UILabel *hotTag=[[UILabel alloc] initWithFrame:CGRectMake(0,0,48,24)];hotTag.font=[UIFont systemFontOfSize:18];hotTag.text=@"热评：";
+    UILabel *hotText=[[UILabel alloc] initWithFrame:CGRectMake(48,0,300,24)];hotText.font=[UIFont systemFontOfSize:18];hotText.text=@"短剧里最最最好的大伯娘";
+    [hotWrap addSubview:hotTag];[hotWrap addSubview:hotText];[hotInfo addSubview:hotWrap];[hotCell addSubview:hotInfo];
+    [b9Root.view addSubview:hotCell];
+    Layout(hotCell);
+    BOOL hotSiblingHarmonized=fabs(hotTag.font.pointSize-13.5)<0.01 && fabs(hotText.font.pointSize-13.5)<0.01;
+    hotText.font=[UIFont systemFontOfSize:19];hotText.text=@"下一集热评";
+    [hotCell modelDidDisplay];
+    BOOL hotSiblingAfterNext=fabs(hotText.font.pointSize-13.5)<0.01;
+    [hotCell removeFromSuperview];
+    Check(hotSiblingHarmonized && hotSiblingAfterNext,
+        @"sibling hot comment labels outside leftContainer harmonize to 13.5pt and stay consistent across next-episode modelDidDisplay");
+
+    // (3) iPad landscape wide-video vertical centering when player.fullscreen is OFF (matching symmetric top/bottom bars):
+    HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@NO},nil);
+    FQVShortVideoListViewController *cenDetail=[FQVShortVideoListViewController new];
+    [b9Root addChildViewController:cenDetail];[cenDetail loadViewIfNeeded];
+    cenDetail.view.frame=CGRectMake(0,0,1180,820);
+    [b9Root.view addSubview:cenDetail.view];[cenDetail didMoveToParentViewController:b9Root];
+    FQVShortVideoListVCPlayerComponent *cenComp=[FQVShortVideoListVCPlayerComponent new];
+    cenComp.viewController=cenDetail;cenComp.videoSize=CGSizeMake(1180,820);
+    cenComp.startupFrame=CGRectMake(0,36.9,1180,663.75);
+    cenComp.avoidanceResult=CGRectMake(0,36.9,1180,663.75);
+    CGRect cenInit=[cenComp videoPlayerViewFrameWithModel:nil];
+    CGRect cenAvoid=[cenComp horizontalVideoAvoidanceFrameFromDefaultFrame:CGRectMake(0,78.125,1180,663.75) model:nil];
+    FQVShortVideoPlayerCellView *cenCanvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:CGRectMake(0,0,1180,820)];
+    UIView *cenWrap=[[UIView alloc] initWithFrame:cenCanvas.bounds];
+    FQVPlayer *cenPlayer=[[FQVPlayer alloc] initWithFrame:cenCanvas.bounds];
+    TTPlayerView *cenRender=[[TTPlayerView alloc] initWithFrame:CGRectMake(0,36.9,1180,663.75)];
+    FQVShortVideoVPlayerControlView *cenHud=[[FQVShortVideoVPlayerControlView alloc] initWithFrame:cenCanvas.bounds];
+    [cenPlayer addSubview:cenRender];[cenWrap addSubview:cenPlayer];[cenCanvas addSubview:cenWrap];[cenCanvas addSubview:cenHud];
+    [cenDetail.view addSubview:cenCanvas];
+    cenRender.frame=CGRectMake(0,36.9,1180,663.75);
+    [cenHud setPlayerViewFrame:CGRectMake(0,36.9,1180,663.75)];
+    BOOL detailCenteredOK=fabs(cenInit.origin.y-78.125)<0.05 &&
+        fabs(cenAvoid.origin.y-78.125)<0.05 &&
+        fabs(cenRender.frame.origin.y-78.125)<0.05 &&
+        fabs(cenHud.playerViewFrame.origin.y-78.125)<0.05;
+    // Full-canvas TTPlayerView containing a top-shifted wide TTMetalView also centers TTMetalView:
+    cenRender.frame=CGRectMake(0,0,1180,820);
+    UIView *cenMetal=cenRender.subviews.firstObject;
+    cenMetal.frame=CGRectMake(0,36.9,1180,663.75);
+    BOOL fullRenderMetalCentered=fabs(cenMetal.frame.origin.y-78.125)<0.05;
+    // Portrait column stays untouched:
+    CGRect colFrame=CGRectMake(376.25,0,427.5,820);
+    cenRender.frame=colFrame;
+    BOOL portraitColumnUntouched=CGRectEqualToRect(cenRender.frame,colFrame);
+    // Split-view landscape (790x820) centers top-shifted 16:9 (790x444.375 -> y=187.8125):
+    cenCanvas.frame=CGRectMake(0,0,790,820);cenWrap.frame=cenCanvas.bounds;cenPlayer.frame=cenCanvas.bounds;cenHud.frame=cenCanvas.bounds;
+    cenRender.frame=CGRectMake(0,110,790,444.375);
+    BOOL splitCenteredOK=fabs(cenRender.frame.origin.y-(820.0-444.375)*0.5)<0.05;
+    // Live toggle player.fullscreen YES -> NO centers mounted top-shifted renderer immediately:
+    cenCanvas.frame=CGRectMake(0,0,1180,820);cenWrap.frame=cenCanvas.bounds;cenPlayer.frame=cenCanvas.bounds;cenHud.frame=cenCanvas.bounds;
+    HGAppearanceSet(@"player.fullscreen",@YES,nil);
+    cenRender.frame=CGRectMake(0,36.9,1180,663.75);cenMetal.frame=cenRender.bounds;
+    HGAppearanceProcessView(cenRender);
+    HGAppearanceSet(@"player.fullscreen",@NO,nil);
+    BOOL liveToggleCentered=CATransform3DIsIdentity(cenRender.layer.sublayerTransform) &&
+        fabs(cenRender.frame.origin.y-78.125)<0.05;
+    [cenDetail.view removeFromSuperview];[cenDetail removeFromParentViewController];
+    b9Win.hidden=YES;b9Win.rootViewController=nil;b9Win.windowScene=nil;
+
+    // Home feed (1180x735 above Glass/Dock in 1180x820 window) centers 16:9 to full-window center (y=78.125..741.875)
+    // and HGVideoBackdrop releases clipping for the 6.875pt overhang cleanly:
+    HGAPadSceneWindowFixture *cenFeedWin=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
+    cenFeedWin.mockSceneBounds=CGRectMake(0,0,1180,820);
+    SSTabBarController *cenTab=[SSTabBarController new];
+    cenFeedWin.rootViewController=cenTab;cenFeedWin.hidden=NO;[cenTab loadViewIfNeeded];
+    cenFeedWin.frame=CGRectMake(0,0,1180,820);cenTab.view.frame=CGRectMake(0,0,1180,820);
+    [cenTab.customTabBar removeFromSuperview];cenTab.customTabBar=nil;
+    UIView *cenBar=[[UIView alloc] initWithFrame:CGRectMake(0,766,1180,54)];cenBar.userInteractionEnabled=NO;
+    [cenTab.view addSubview:cenBar];
+    FQVShortVideoListViewController *cenHomeList=[FQVShortVideoListViewController new];
+    [cenTab addChildViewController:cenHomeList];cenHomeList.view.frame=cenFeedWin.bounds;
+    [cenTab.view insertSubview:cenHomeList.view belowSubview:cenBar];[cenHomeList didMoveToParentViewController:cenTab];
+    UICollectionViewFlowLayout *cenFlow=[UICollectionViewFlowLayout new];cenFlow.itemSize=CGSizeMake(1180,735);
+    FQVCollectionView *cenFeed=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,1180,735) collectionViewLayout:cenFlow];
+    cenFeed.clipsToBounds=YES;[cenHomeList.view addSubview:cenFeed];
+    FQVShortVideoCell *cenCell=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,0,1180,735)];cenCell.clipsToBounds=YES;
+    [cenCell.contentView setFrame:cenCell.bounds];[cenFeed addSubview:cenCell];
+    FQVShortVideoPlayerCellView *cenHomeCanvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:CGRectMake(0,0,1180,735)];
+    cenHomeCanvas.clipsToBounds=YES;[cenCell.contentView addSubview:cenHomeCanvas];
+    FQVPlayer *cenHomePlayer=[[FQVPlayer alloc] initWithFrame:cenHomeCanvas.bounds];cenHomePlayer.clipsToBounds=YES;
+    [cenHomeCanvas addSubview:cenHomePlayer];
+    TTPlayerView *cenHomeRender=[[TTPlayerView alloc] initWithFrame:CGRectMake(0,35.625,1180,663.75)];
+    cenHomeRender.clipsToBounds=YES;[cenHomePlayer addSubview:cenHomeRender];
+    cenHomeRender.frame=CGRectMake(0,35.625,1180,663.75);
+    HGVideoBackdrop *cenBackdrop=[HGVideoBackdrop new];
+    [cenBackdrop refreshWithBranches:@[cenHomeList.view] root:cenTab.view bar:cenBar active:YES];
+    BOOL homeFeedCenteredOK=fabs(cenHomeRender.frame.origin.y-78.125)<0.05 &&
+        !cenFeed.clipsToBounds && !cenHomeCanvas.clipsToBounds && !cenHomePlayer.clipsToBounds;
+    [cenBackdrop restore];
+    BOOL homeFeedRestoredOK=cenFeed.clipsToBounds && cenHomeCanvas.clipsToBounds && cenHomePlayer.clipsToBounds;
+    [cenHomeList willMoveToParentViewController:nil];[cenHomeList.view removeFromSuperview];[cenHomeList removeFromParentViewController];
+    cenFeedWin.hidden=YES;cenFeedWin.rootViewController=nil;cenFeedWin.windowScene=nil;
+    HGAppearanceApply(savedBeta9,nil);
+    Check(detailCenteredOK && fullRenderMetalCentered && portraitColumnUntouched && splitCenteredOK &&
+        liveToggleCentered && homeFeedCenteredOK && homeFeedRestoredOK,
+        @"iPad landscape with player.fullscreen OFF centers 16:9 video symmetrically across detail, split-view, Metal subview, live toggle, and Home feed under Dock");
 }

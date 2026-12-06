@@ -522,14 +522,14 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         section(@"剧集信息");
         HGAAddDefs(rows,@[@"player.hide.followRank",@"player.hide.seriesBadge",@"player.hideAIFictionNotice"]);
         section(@"播放面板");
-        HGAAddDefs(rows,@[@"panels.episodes",@"panels.share",@"panels.shareMaterial",@"panels.longpress",@"panels.longpressMaterial",@"panels.speed"]);
+        HGAAddDefs(rows,@[@"panels.episodes",@"panels.episodesMaterial",@"panels.share",@"panels.shareMaterial",@"panels.longpress",@"panels.longpressMaterial",@"panels.speed"]);
     } else if([self.group isEqual:@"comments"]) {
         section(@"评论面板与交互");
         HGAAddDefs(rows,@[@"panels.comment",@"panels.commentMaterial",@"player.commentMovesVideo",@"gestures.doubleTapComments"]);
         section(@"评论输入框");
         HGAAddDefs(rows,@[@"panels.commentFloatingBar",@"panels.commentDetachedInput",@"panels.commentInputMaterial"]);
     } else if([self.group isEqual:@"panelMaterial"]) {
-        HGAAddDefs(rows,@[@"panels.material",@"panels.longpressMaterial",@"panels.shareMaterial",@"panels.opacity"]);
+        HGAAddDefs(rows,@[@"panels.material",@"panels.episodesMaterial",@"panels.longpressMaterial",@"panels.shareMaterial",@"panels.opacity"]);
     } else if([self.group hasPrefix:@"role."]) {
         NSString *role=[self.group substringFromIndex:5];
         NSString *prefix=[@"layout." stringByAppendingString:role];
@@ -548,7 +548,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         section(@"评论区");
         HGAAddDefs(rows,@[@"panels.comment",@"panels.commentMaterial",@"player.commentMovesVideo"]);
         section(@"启用玻璃的面板");
-        HGAAddDefs(rows,@[@"panels.episodes",@"panels.share",@"panels.shareMaterial",@"panels.longpress",@"panels.longpressMaterial",@"panels.speed"]);
+        HGAAddDefs(rows,@[@"panels.episodes",@"panels.episodesMaterial",@"panels.share",@"panels.shareMaterial",@"panels.longpress",@"panels.longpressMaterial",@"panels.speed"]);
         section(@"材质");
         HGAAddDefs(rows,@[@"panels.material",@"panels.opacity"]);
     } else if([self.group isEqual:@"fonts"]) {
@@ -618,7 +618,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         if([key isEqual:@"gestures.landscapeRightEpisode"])
             cell.detailTextLabel.text=@"横屏时，在首页视频画面内从左向右滑动，打开当前视频的全集或合集。";
         if([key isEqual:@"player.fullscreen"])
-            cell.detailTextLabel.text=@"横屏播放宽画幅视频时铺满。竖屏短剧已默认等比铺满。";
+            cell.detailTextLabel.text=@"横屏播放宽画幅视频时铺满；关闭时画面垂直居中显示。竖屏短剧已默认等比铺满。";
         if([key isEqual:@"player.disableAutoEnterSeries"])
             cell.detailTextLabel.text=@"开启后，推荐视频播完时可自动进入全集。";
         if([key isEqual:@"player.hideExitCollectPopup"])
@@ -686,8 +686,8 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     NSString *area=@{@"dock.style":@"dock.enabled",@"player.headerStyle":@"player.headerGlass",
         @"player.headerSelectionStyle":@"player.headerGlass",
         @"player.actionStyle":@"player.rightGlass",
-        @"panels.commentMaterial":@"panels.comment",@"panels.shareMaterial":@"panels.share",
-        @"panels.longpressMaterial":@"panels.longpress"}[key];
+        @"panels.commentMaterial":@"panels.comment",@"panels.episodesMaterial":@"panels.episodes",
+        @"panels.shareMaterial":@"panels.share",@"panels.longpressMaterial":@"panels.longpress"}[key];
     if([key hasPrefix:@"dock."] && ![key isEqual:@"dock.enabled"] && !HGAppearanceFlag(@"dock.enabled"))
         area=@"dock.enabled";
     if([key isEqual:@"player.headerSelectionColor"] && ![value isEqual:@"default"] && !HGAppearanceFlag(@"player.headerGlass"))

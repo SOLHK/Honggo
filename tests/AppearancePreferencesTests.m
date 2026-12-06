@@ -206,6 +206,17 @@ int main(void) {@autoreleasepool {
         [HGAppearanceSearch(@"底部悬浮输入框").firstObject[@"key"] isEqual:@"panels.commentFloatingBar"] &&
         [HGAppearanceSearch(@"分离悬浮").firstObject[@"key"] isEqual:@"panels.commentDetachedInput"],
         @"comment floating bar, detached popup input and liquid/blur input material validate and remain searchable");
+    Check([HGAppearanceString(@"panels.episodesMaterial") isEqual:@"inherit"] &&
+        HGAppearanceSet(@"panels.episodesMaterial",@"clear",nil) &&
+        [HGAppearanceString(@"panels.episodesMaterial") isEqual:@"clear"] &&
+        HGAppearanceSet(@"panels.episodesMaterial",@"blur",nil) &&
+        [HGAppearanceString(@"panels.episodesMaterial") isEqual:@"blur"] &&
+        !HGAppearanceSet(@"panels.episodesMaterial",@"invalid",nil) &&
+        [HGAppearanceParse(HGAppearanceExport(nil),nil)[@"panels.episodesMaterial"] isEqual:@"blur"] &&
+        [HGAppearanceSearch(@"选集面板材质").firstObject[@"key"] isEqual:@"panels.episodesMaterial"] &&
+        [[HGAppearanceSearch(@"选集 模糊玻璃") valueForKey:@"key"] containsObject:@"panels.episodesMaterial"] &&
+        HGAppearanceSet(@"panels.episodesMaterial",@"inherit",nil),
+        @"episodes panel material defaults to inherit, supports liquid/blur choices, round-trips through backup and is searchable");
     __block NSUInteger feedNotifies=0;
     id feedToken=[NSNotificationCenter.defaultCenter addObserverForName:HGVideoBlockedKeywordsDidChangeNotification
         object:nil queue:nil usingBlock:^(__unused NSNotification *n){ feedNotifies++; }];

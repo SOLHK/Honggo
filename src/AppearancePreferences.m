@@ -271,6 +271,11 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
             @[@"跟随面板材质",@"清透液态玻璃",@"模糊玻璃",@"高斯模糊"]);
         NSArray *actionMaterials=@[@"inherit",@"regular",@"clear",@"blur"];
         NSArray *actionMaterialNames=@[@"跟随面板材质",@"原生液态玻璃",@"清透液态玻璃",@"模糊玻璃"];
+        [a addObject:HGADef(@"panels.episodesMaterial",@"panels",@"选集面板材质",@"choice",@"inherit",@{
+            @"choices":actionMaterials,
+            @"labels":actionMaterialNames,
+            @"keywords":@"选集 面板 材质 液态玻璃 模糊玻璃 剧集 选集玻璃"
+        })];
         choice(@"panels.longpressMaterial",@"panels",@"长按／更多面板材质",actionMaterials,actionMaterialNames);
         choice(@"panels.shareMaterial",@"panels",@"分享面板材质",actionMaterials,actionMaterialNames);
         [a addObject:HGADef(@"panels.commentFloatingBar",@"panels",@"评论区底部悬浮输入框",@"bool",@YES,

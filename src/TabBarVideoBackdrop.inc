@@ -935,8 +935,13 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
         canvas.window.bounds.size.width > canvas.window.bounds.size.height &&
         MIN(canvas.window.bounds.size.width, canvas.window.bounds.size.height) >= 600.0 &&
         (HGTabBarGlassActive() || HGAppearanceDockEnabled());
+    BOOL landscapeCenteredExtend = boundary == self.feed && extends &&
+        HGAppearanceEnabled() && !HGAppearanceFlag(@"player.fullscreen") && canvas.window &&
+        canvas.window.bounds.size.width > canvas.window.bounds.size.height &&
+        MIN(canvas.window.bounds.size.width, canvas.window.bounds.size.height) >= 600.0 &&
+        (HGTabBarGlassActive() || HGAppearanceDockEnabled());
     BOOL transferring=NO;
-    BOOL filled=NO, tx=NO;
+    BOOL filled=NO, centeredWide=NO, tx=NO;
     for (UIView *renderer in player.subviews) {
         if (![renderer isKindOfClass:rendererClass]) continue;
         if (HGAppearancePlayerIsTransferring(renderer)) {
@@ -956,10 +961,41 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
             filled=YES;
             continue;
         }
+        if (landscapeCenteredExtend) {
+            CGRect rendererInCanvas=[renderer convertRect:renderer.bounds toView:canvas];
+            if (CGRectGetMaxY(rendererInCanvas)>CGRectGetMaxY(viewport)+0.75 &&
+                CGRectGetMaxY(rendererInCanvas)<=CGRectGetMaxY(full)+1.5) {
+                if (renderer.superview)
+                    [self releasePortraitClippingFrom:renderer.superview to:boundary active:active transaction:&tx];
+                filled=YES;
+                centeredWide=YES;
+                continue;
+            }
+        }
         // A decoded, visible landscape picture still owns its native crop.
         if (HGVideoBackdropFrameReady(player)) {
             if (tx) [CATransaction commit];
             return NO;
+        }
+    }
+    if (landscapeCenteredExtend) {
+        for (NSUInteger i=0; i<2; i++) {
+            UIImageView *cover=covers[i];
+            if (!cover || (i==1 && cover==covers[0]) || cover.hidden || cover.alpha<=0.01) continue;
+            CGRect coverInCanvas=[cover convertRect:cover.bounds toView:canvas];
+            if (coverInCanvas.size.width>coverInCanvas.size.height+0.75 &&
+                CGRectGetMaxY(coverInCanvas)>CGRectGetMaxY(viewport)+0.75 &&
+                CGRectGetMaxY(coverInCanvas)<=CGRectGetMaxY(full)+1.5) {
+                if (cover.superview)
+                    [self releasePortraitClippingFrom:cover.superview to:boundary active:active transaction:&tx];
+                filled=YES;
+                centeredWide=YES;
+            }
+        }
+        if (centeredWide) {
+            [self suppressPortraitGradient:HGVideoBackdropBottomGradient(canvas,viewport) active:active transaction:&tx];
+            if (tx) [CATransaction commit];
+            return YES;
         }
     }
     for (UIView *renderer in player.subviews) {

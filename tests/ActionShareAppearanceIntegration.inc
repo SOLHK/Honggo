@@ -123,6 +123,8 @@
 @implementation FQVSplitSecondaryViewController @end
 @interface FQCShortVideoCommentListCollectionView : UICollectionView @end
 @implementation FQCShortVideoCommentListCollectionView @end
+@interface FQCShortVideoCommentSearchEntranceView : UIView @end
+@implementation FQCShortVideoCommentSearchEntranceView @end
 @interface FQCShortVideoBottomToolBar : UIView @end
 @implementation FQCShortVideoBottomToolBar @end
 @interface FQCShortVideoNewEditorView : UIView @end
@@ -1251,6 +1253,7 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         SSShortVideoDefaultPlayRateEntranceView *entrance=[[SSShortVideoDefaultPlayRateEntranceView alloc] initWithFrame:CGRectMake(0,196,168,44)];
         entrance.backgroundColor=UIColor.whiteColor;
         entrance.titleLabel=[[UILabel alloc] initWithFrame:CGRectMake(12,10,120,24)];
+        entrance.titleLabel.font=[UIFont systemFontOfSize:18];
         entrance.titleLabel.text=@"默认倍速设置";entrance.titleLabel.textColor=UIColor.blackColor;
         entrance.arrowImageView=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
         entrance.arrowImageView.frame=CGRectMake(140,14,12,16);entrance.arrowImageView.tintColor=UIColor.blackColor;
@@ -1263,13 +1266,14 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         CGFloat entR=0,entG=0,entB=0,entA=0;
         [[entrance.titleLabel.textColor resolvedColorWithTraitCollection:speedVC.view.traitCollection]
             getRed:&entR green:&entG blue:&entB alpha:&entA];
+        BOOL speedFontOK=fabs(entrance.titleLabel.font.pointSize-13.0)<0.01;
         BOOL speedClearGlass=Find(speedVC.view,@"honggo.appearance.material")!=nil &&
             [entrance.backgroundColor isEqual:UIColor.clearColor] &&
             speedArrow.hidden &&
             (!nativeGlass || (0.2126*entR+0.7152*entG+0.0722*entB)>0.75);
         [speedVC.view removeFromSuperview];[speedVC removeFromParentViewController];
-        Check(speedClearGlass && !speedArrow.hidden,
-            @"speed popover clears default-speed entrance white block, keeps bubble arrow hidden across FQVTransitionView layout, and restores arrow on dismiss");
+        Check(speedClearGlass && speedFontOK && !speedArrow.hidden,
+            @"speed popover clears default-speed entrance white block, harmonizes entrance typography to 13pt, keeps bubble arrow hidden across FQVTransitionView layout, and restores arrow on dismiss");
 
         FQVShortVideoSelectViewController *resVC=[FQVShortVideoSelectViewController new];
         [host addChildViewController:resVC];[resVC loadViewIfNeeded];
@@ -1281,13 +1285,13 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         FQVShortVideoSelectViewControllerCell *sel1080=[[FQVShortVideoSelectViewControllerCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         sel1080.frame=CGRectMake(0,0,140,44);sel1080.backgroundColor=UIColor.whiteColor;
         sel1080.selectedView=[[UIView alloc] initWithFrame:sel1080.bounds];sel1080.selectedView.backgroundColor=UIColor.whiteColor;
-        sel1080.titleLabel=[[UILabel alloc] initWithFrame:CGRectMake(12,10,80,24)];sel1080.titleLabel.text=@"1080P";
+        sel1080.titleLabel=[[UILabel alloc] initWithFrame:CGRectMake(12,10,80,24)];sel1080.titleLabel.font=[UIFont systemFontOfSize:18];sel1080.titleLabel.text=@"1080P";
         [sel1080.contentView addSubview:sel1080.selectedView];[sel1080.contentView addSubview:sel1080.titleLabel];
         [resTable addSubview:sel1080];
         FQVShortVideoSelectViewControllerCell *unsel720=[[FQVShortVideoSelectViewControllerCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         unsel720.frame=CGRectMake(0,44,140,44);unsel720.backgroundColor=UIColor.whiteColor;
         unsel720.selectedView=[[UIView alloc] initWithFrame:unsel720.bounds];unsel720.selectedView.backgroundColor=UIColor.whiteColor;
-        unsel720.titleLabel=[[UILabel alloc] initWithFrame:CGRectMake(12,10,80,24)];unsel720.titleLabel.text=@"720P";
+        unsel720.titleLabel=[[UILabel alloc] initWithFrame:CGRectMake(12,10,80,24)];unsel720.titleLabel.font=[UIFont systemFontOfSize:18];unsel720.titleLabel.text=@"720P";
         [unsel720.contentView addSubview:unsel720.selectedView];[unsel720.contentView addSubview:unsel720.titleLabel];
         [resTable addSubview:unsel720];
         [speedTrans addSubview:resVC.view];[resVC didMoveToParentViewController:host];
@@ -1297,18 +1301,104 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         CGFloat oR=0,oG=0,oB=0,oA=0,wR=0,wG=0,wB=0,wA=0;
         [[sel1080.titleLabel.textColor resolvedColorWithTraitCollection:resVC.view.traitCollection] getRed:&oR green:&oG blue:&oB alpha:&oA];
         [[unsel720.titleLabel.textColor resolvedColorWithTraitCollection:resVC.view.traitCollection] getRed:&wR green:&wG blue:&wB alpha:&wA];
+        BOOL resFontHarmonized=fabs(sel1080.titleLabel.font.pointSize-14.0)<0.01 &&
+            fabs(unsel720.titleLabel.font.pointSize-14.0)<0.01;
         BOOL resGlassOK=Find(resVC.view,@"honggo.appearance.material")!=nil &&
             [resTable.backgroundColor isEqual:UIColor.clearColor] &&
             [sel1080.selectedView.backgroundColor isEqual:UIColor.clearColor] &&
             [unsel720.backgroundColor isEqual:UIColor.clearColor] &&
             speedArrow.hidden && (oR-oB)>0.3 &&
             (!nativeGlass || (0.2126*wR+0.7152*wG+0.0722*wB)>0.75);
-        HGAppearanceSet(@"panels.speed",@NO,nil);
-        BOOL resRestored=Find(resVC.view,@"honggo.appearance.material")==nil && !speedArrow.hidden;
+        HGAppearanceApply(@{@"fonts.enabled":@YES,@"fonts.scale":@1.1},nil);[resVC viewDidLayoutSubviews];
+        BOOL resFontScaled=fabs(sel1080.titleLabel.font.pointSize-14.0*1.1)<0.05;
+        HGAppearanceApply(@{@"enabled":@NO,@"fonts.enabled":@NO,@"fonts.scale":@1.0,@"panels.speed":@NO},nil);
+        BOOL resRestored=Find(resVC.view,@"honggo.appearance.material")==nil && !speedArrow.hidden &&
+            fabs(sel1080.titleLabel.font.pointSize-18.0)<0.01 && fabs(unsel720.titleLabel.font.pointSize-18.0)<0.01;
         [resVC.view removeFromSuperview];[resVC removeFromParentViewController];
         [speedTrans removeFromSuperview];
-        Check(resGlassOK && resRestored,
-            @"resolution popover (FQVShortVideoSelectViewController) adopts clear Liquid Glass, preserves orange selection, hides bubble arrow, and restores cleanly");
+        Check(resGlassOK && resFontHarmonized && resFontScaled && resRestored,
+            @"resolution popover adopts clear Liquid Glass, harmonizes option fonts to 14pt with custom scale support, preserves orange selection, hides bubble arrow, and restores cleanly");
+
+        // Comment panel iOS typography harmonization + dark-glass ink coexistence & lossless restoration:
+        HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@NO,@"panels.comment":@YES,@"panels.material":@"clear"},nil);
+        FQCShortVideoCommentListViewController *typoPanel=[FQCShortVideoCommentListViewController_hmd_subfix_ new];
+        [host addChildViewController:typoPanel];[typoPanel loadViewIfNeeded];
+        typoPanel.view.frame=CGRectMake(0,root.bounds.size.height-440,root.bounds.size.width,440);
+        typoPanel.view.backgroundColor=UIColor.whiteColor;
+        FQCShortVideoCommentPanelTitleView *typoHeader=[[FQCShortVideoCommentPanelTitleView alloc] initWithFrame:CGRectMake(0,0,root.bounds.size.width,44)];
+        UILabel *typoCount=[[UILabel alloc] initWithFrame:CGRectMake(80,10,160,24)];
+        typoCount.font=[UIFont boldSystemFontOfSize:18];typoCount.text=@"161条评论";typoCount.textColor=[UIColor colorWithWhite:0.10 alpha:1];
+        [typoHeader addSubview:typoCount];
+        FQCShortVideoCommentSearchEntranceView *typoSearch=[[FQCShortVideoCommentSearchEntranceView alloc] initWithFrame:CGRectMake(0,44,root.bounds.size.width,34)];
+        UILabel *typoSearchLbl=[[UILabel alloc] initWithFrame:CGRectMake(16,6,260,22)];
+        typoSearchLbl.font=[UIFont systemFontOfSize:16];typoSearchLbl.text=@"大家都在搜：重生2002";
+        [typoSearch addSubview:typoSearchLbl];
+        FQCShortVideoCommentCommonCell *typoCell=[[FQCShortVideoCommentCommonCell alloc] initWithFrame:CGRectMake(0,82,root.bounds.size.width,120)];
+        UILabel *typoAuthor=[[UILabel alloc] initWithFrame:CGRectMake(52,8,200,20)];
+        typoAuthor.font=[UIFont systemFontOfSize:15];typoAuthor.text=@"龙虎山新秀路大少";typoAuthor.textColor=[UIColor colorWithWhite:0.35 alpha:1];
+        FQCShortVideoCommentContentLabel *typoBody=[[FQCShortVideoCommentContentLabel alloc] initWithFrame:CGRectMake(52,32,260,54)];
+        NSMutableParagraphStyle *ps=[NSMutableParagraphStyle new];ps.minimumLineHeight=25.0;ps.maximumLineHeight=25.0;
+        NSMutableAttributedString *bodySource=[[NSMutableAttributedString alloc] initWithString:@"男主这样才有资格重生 @作者" attributes:@{
+            NSFontAttributeName:[UIFont systemFontOfSize:17],
+            NSForegroundColorAttributeName:[UIColor colorWithWhite:0.10 alpha:1],
+            NSParagraphStyleAttributeName:ps
+        }];
+        [bodySource addAttribute:NSForegroundColorAttributeName value:UIColor.systemBlueColor range:NSMakeRange(11,3)];
+        typoBody.font=[UIFont systemFontOfSize:17];typoBody.textColor=[UIColor colorWithWhite:0.10 alpha:1];
+        typoBody.attributedText=[bodySource copy];
+        UILabel *typoMeta=[[UILabel alloc] initWithFrame:CGRectMake(52,92,80,18)];
+        typoMeta.font=[UIFont systemFontOfSize:13.0];typoMeta.text=@"1天前";
+        UIButton *typoReplyBtn=[UIButton buttonWithType:UIButtonTypeCustom];
+        typoReplyBtn.frame=CGRectMake(136,92,48,18);typoReplyBtn.titleLabel.font=[UIFont systemFontOfSize:13.5];
+        [typoReplyBtn setTitle:@"回复" forState:UIControlStateNormal];[typoReplyBtn layoutIfNeeded];
+        [typoCell.contentView addSubview:typoAuthor];[typoCell.contentView addSubview:typoBody];
+        [typoCell.contentView addSubview:typoMeta];[typoCell.contentView addSubview:typoReplyBtn];
+        FQCShortVideoCommentSectionFooterView *typoFooter=[[FQCShortVideoCommentSectionFooterView alloc] initWithFrame:CGRectMake(0,206,root.bounds.size.width,30)];
+        UILabel *typoExpand=[[UILabel alloc] initWithFrame:CGRectMake(52,4,140,20)];
+        typoExpand.font=[UIFont systemFontOfSize:14];typoExpand.text=@"展开1条回复";
+        [typoFooter addSubview:typoExpand];
+        FQCShortVideoBottomToolBar *typoBar=[[FQCShortVideoBottomToolBar alloc] initWithFrame:CGRectMake(0,390,root.bounds.size.width,50)];
+        UILabel *typoPlaceholder=[[UILabel alloc] initWithFrame:CGRectMake(16,12,240,24)];
+        typoPlaceholder.font=[UIFont systemFontOfSize:16];typoPlaceholder.text=@"有趣评论千千万，不如你也来一条？";
+        [typoBar addSubview:typoPlaceholder];
+        [typoPanel.view addSubview:typoHeader];[typoPanel.view addSubview:typoSearch];
+        [typoPanel.view addSubview:typoCell];[typoPanel.view addSubview:typoFooter];[typoPanel.view addSubview:typoBar];
+        [root addSubview:typoPanel.view];[typoPanel didMoveToParentViewController:host];
+        [typoPanel viewDidLayoutSubviews];Layout(typoHeader);Layout(typoSearch);Layout(typoCell);Layout(typoFooter);Layout(typoBar);
+        UIFont *harmonizedBodyFont=[typoBody.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+        NSParagraphStyle *harmonizedPS=[typoBody.attributedText attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
+        UIColor *harmonizedBodyInk=[typoBody.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
+        UIColor *harmonizedMentionInk=[typoBody.attributedText attribute:NSForegroundColorAttributeName atIndex:11 effectiveRange:NULL];
+        CGFloat hbW=0;[harmonizedBodyInk getWhite:&hbW alpha:NULL];
+        BOOL commentTypoOK=fabs(typoCount.font.pointSize-15.0)<0.01 &&
+            fabs(typoSearchLbl.font.pointSize-13.0)<0.01 &&
+            fabs(typoAuthor.font.pointSize-12.5)<0.01 &&
+            fabs(harmonizedBodyFont.pointSize-14.0)<0.01 &&
+            fabs(typoBody.font.pointSize-14.0)<0.01 &&
+            harmonizedPS.minimumLineHeight<24.0 && harmonizedPS.minimumLineHeight>=17.5 &&
+            fabs(typoMeta.font.pointSize-11.5)<0.01 &&
+            fabs(typoReplyBtn.titleLabel.font.pointSize-11.5)<0.01 &&
+            fabs(typoExpand.font.pointSize-12.0)<0.01 &&
+            fabs(typoPlaceholder.font.pointSize-13.5)<0.01 &&
+            [harmonizedMentionInk isEqual:UIColor.systemBlueColor] && (!nativeGlass || hbW>0.90);
+        HGAppearanceSet(@"panels.comment",@NO,nil);[typoPanel viewDidLayoutSubviews];
+        UIColor *restoredBodyInk=[typoBody.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
+        UIFont *stillHarmonizedBodyFont=[typoBody.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+        CGFloat rbW=1;[restoredBodyInk getWhite:&rbW alpha:NULL];
+        BOOL commentGlassOffPreservesTypo=(rbW<0.15 && fabs(stillHarmonizedBodyFont.pointSize-14.0)<0.01);
+        HGAppearanceSet(@"enabled",@NO,nil);
+        UIFont *restoredBodyFont=[typoBody.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+        NSParagraphStyle *restoredPS=[typoBody.attributedText attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
+        BOOL commentTypoRestored=fabs(typoCount.font.pointSize-18.0)<0.01 &&
+            fabs(typoAuthor.font.pointSize-15.0)<0.01 &&
+            fabs(restoredBodyFont.pointSize-17.0)<0.01 &&
+            fabs(restoredPS.minimumLineHeight-25.0)<0.01 &&
+            fabs(typoMeta.font.pointSize-13.0)<0.01 &&
+            fabs(typoExpand.font.pointSize-14.0)<0.01 &&
+            fabs(typoPlaceholder.font.pointSize-16.0)<0.01;
+        [typoPanel.view removeFromSuperview];[typoPanel removeFromParentViewController];
+        Check(commentTypoOK && commentGlassOffPreservesTypo && commentTypoRestored,
+            @"comment panel harmonizes header/search/author/body/metadata/footer/composer typography cleanly alongside dark-glass ink and restores colors and fonts orthogonally");
     }@finally {
         [panel.view removeFromSuperview];[panel removeFromParentViewController];
         [transition removeFromSuperview];

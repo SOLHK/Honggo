@@ -435,7 +435,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 (playerCanvas && selector==sel_registerName("refreshUIWithPlayViewFrame:"))) &&
                !strcmp(encoding,"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")) {
         replacement=imp_implementationWithBlock(^(UIView *hud,CGRect frame) {
-            CGRect adjusted=playerCanvas ? HGAPadFeedPlayerRect(hud,frame) : frame;
+            CGRect adjusted=HGAPadFeedPlayerRect(hud,frame);
             if(!CGRectEqualToRect(adjusted,frame)) {
                 [UIView performWithoutAnimation:^{
                     [CATransaction begin];[CATransaction setDisableActions:YES];
@@ -543,14 +543,19 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                     UIView *target=object;
                     if(onMain && playerCanvas && (selector==sel_registerName("refreshCoverImageView") ||
                         selector==sel_registerName("modelDidDisplay")))HGAPadRepairCellPoster(object);
-                    if(onMain && playerCanvas && HGACleanPages.count && [(UIView *)object window] &&
+                    if(onMain && playerCanvas && [(UIView *)object window] &&
                        (selector==sel_registerName("modelWillDisplay") || selector==sel_registerName("modelDidDisplay"))) {
-                        UIView *hud=HGAViewGetter(object,"vPlayerControlView",object);
-                        if(hud) {
-                            HGAApplyCleanView(hud);
-                            UIView *baseInfo=HGAViewGetter(hud,"baseInfoView",hud);
-                            if(baseInfo)HGAApplyCleanView(baseInfo);
+                        if(HGACleanPages.count) {
+                            UIView *hud=HGAViewGetter(object,"vPlayerControlView",object);
+                            if(hud) {
+                                HGAApplyCleanView(hud);
+                                UIView *baseInfo=HGAViewGetter(hud,"baseInfoView",hud);
+                                if(baseInfo)HGAApplyCleanView(baseInfo);
+                            }
                         }
+                        HGAApplying=YES;
+                        @try { HGAApplyTypography(object); }
+                        @finally { HGAApplying=NO; }
                     }
                     if(backdropPrefersPlayer) {
                         UIView *media=HGAViewGetter(object,"vPlayer",object);
@@ -602,6 +607,9 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                         if([NSStringFromClass(sub.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(sub))
                             HGAApplyFullScreen(sub);
                 }
+                HGAApplying=YES;
+                @try { HGAApplyTypography(cell); }
+                @finally { HGAApplying=NO; }
                 HGRefreshVideoBackdropForPlayer(target);
             }
         });
@@ -657,7 +665,13 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 HGATracePlayerTransfer(object,selector,argument,invocation,completed?@"return":@"exception");
             }
             if(selector==sel_registerName("setLeftContainer:") || selector==sel_registerName("setRightInteractionView:")) {
-                HGAApplyCleanView(object);return;
+                HGAApplyCleanView(object);
+                if(selector==sel_registerName("setLeftContainer:") && NSThread.isMainThread && [(UIView *)object window] && !HGAApplying) {
+                    HGAApplying=YES;
+                    @try { HGAApplyTypography(object); }
+                    @finally { HGAApplying=NO; }
+                }
+                return;
             }
             if(modelChange && NSThread.isMainThread && HGACleanPages.count && [(UIView *)object window]) {
                 UIView *hud=HGAViewGetter(object,"vPlayerControlView",object);
@@ -668,8 +682,12 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 }
             }
             if(controlModelChange) {
-                if(NSThread.isMainThread && [(UIView *)object window] && !HGAApplying)
+                if(NSThread.isMainThread && [(UIView *)object window] && !HGAApplying) {
+                    HGAApplying=YES;
+                    @try { HGAApplyTypography(object); }
+                    @finally { HGAApplying=NO; }
                     HGRefreshVideoBackdropForPlayer(object);
+                }
                 return;
             }
             if(mediaPlayer) {
@@ -1249,6 +1267,43 @@ void HGInstallAppearance(void) {
             if(class_getInstanceMethod(infoView,sel_registerName("setRightInteractionView:")))
                 HGAHook(infoView,sel_registerName("setRightInteractionView:"),"v24@0:8@16",NO);
         }
+        static IMP originalYYSetAttributedText, originalYYDidMoveToWindow;
+        Class yyLabelCls=objc_lookUpClass("YYLabel");
+        if([yyLabelCls isSubclassOfClass:UIView.class]) {
+            void (^syncYYLabel)(UIView *) = ^(UIView *yy) {
+                if(!NSThread.isMainThread || HGAApplying || !yy.window || !HGAppearanceEnabled())return;
+                BOOL wantsTypography=HGAppearanceFlag(@"fonts.enabled") || HGAPlayerHarmonizedTargetSize(yy)>0;
+                HGAActionSheetState *sheetState=nil;
+                for(UIView *anc=yy.superview;anc;anc=anc.superview) {
+                    HGAActionSheetState *st=objc_getAssociatedObject(anc,&HGAActionSheetKey);
+                    if(st && [yy isDescendantOfView:st.surface] && HGASheetUsesConvertedInk(st)) {
+                        sheetState=st;break;
+                    }
+                }
+                if(!wantsTypography && !sheetState)return;
+                HGAApplying=YES;
+                @try {
+                    if(sheetState && HGAVisible(yy))HGAApplySheetLabel(sheetState,(UILabel *)yy);
+                    if(wantsTypography)HGAApplyTypography(yy);
+                } @finally { HGAApplying=NO; }
+            };
+            if(!originalYYSetAttributedText) {
+                IMP setRichHook=imp_implementationWithBlock(^(UIView *yy,NSAttributedString *attr) {
+                    ((void(*)(id,SEL,id))originalYYSetAttributedText)(yy,@selector(setAttributedText:),attr);
+                    syncYYLabel(yy);
+                });
+                originalYYSetAttributedText=HGInstallVerifiedHook(yyLabelCls,@selector(setAttributedText:),"v24@0:8@16",setRichHook,@"appearance");
+                if(!originalYYSetAttributedText)imp_removeBlock(setRichHook);
+            }
+            if(!originalYYDidMoveToWindow) {
+                IMP moveHook=imp_implementationWithBlock(^(UIView *yy) {
+                    ((void(*)(id,SEL))originalYYDidMoveToWindow)(yy,@selector(didMoveToWindow));
+                    syncYYLabel(yy);
+                });
+                originalYYDidMoveToWindow=HGInstallVerifiedHook(yyLabelCls,@selector(didMoveToWindow),"v16@0:8",moveHook,@"appearance");
+                if(!originalYYDidMoveToWindow)imp_removeBlock(moveHook);
+            }
+        }
         Class playComponent=objc_lookUpClass("FQVShortVideoListVCPlayComponent");
         if(playComponent)HGAHook(playComponent,sel_registerName("cellView:vPlayerReadyToDisplay:"),"v32@0:8@16@24",NO);
         Class playerComponent=objc_lookUpClass("FQVShortVideoListVCPlayerComponent");
@@ -1326,9 +1381,9 @@ void HGInstallAppearance(void) {
                 IMP update=imp_implementationWithBlock(^(UIView *surface,CGRect frame) {
                     CGRect previous=surface.frame;
                     CGRect target=frame;
-                    if(frame.size.width>=600 && surface.superview.bounds.size.width>frame.size.width+1 &&
-                       !surface.layer.mask && CGAffineTransformIsIdentity(surface.transform) &&
-                       HGAPadRendererHasOnlyMetalSubviews(surface.superview))
+                    if(frame.size.width>=300 && !surface.layer.mask && CGAffineTransformIsIdentity(surface.transform) &&
+                       HGAPadRendererHasOnlyMetalSubviews(surface.superview) &&
+                       (surface.superview.bounds.size.width>frame.size.width+1 || HGAPadLandscapeCenteringActive()))
                         target=HGAPadMetalPictureRect(surface.superview,frame);
                     if(!CGRectEqualToRect(target,frame)) {
                         [UIView performWithoutAnimation:^{
@@ -1363,6 +1418,8 @@ void HGInstallAppearance(void) {
         [classes addObjectsFromArray:HGALandscapeChromeClasses()];
         [classes addObject:@"FQVTransitionPlayerTopContentView"];
         [classes addObject:@"FQVShortVideoVPlayerSingleSeriesControlView"];
+        [classes addObject:@"FQVShortVideoBaseInfoView"];
+        [classes addObjectsFromArray:@[@"SSShortVideoSingleSeriesInfoLeftContainerView",@"SSShortVideoOutterSeriesLeftContainerView"]];
         [classes addObjectsFromArray:@[@"SSShortVideoDistributionContentView",@"SSShortVideoDistributionContentBaseView",@"SSShortVideoBottomDistributionTextView",@"SSShortVideoRecommendPeopleCardView"]];
         [classes addObjectsFromArray:@[@"FQVShortVideoPlayerCellView",@"FQVPlayer",@"TTPlayerView",@"FQVCollectionView",@"SSTabBar",@"FQVShortVideoBaseInsertView",@"FQVShortVideoGradientLayerView"]];
         for (NSString *name in classes) {
@@ -1465,9 +1522,25 @@ void HGInstallAppearance(void) {
                 if(class_getInstanceMethod(cls,sel_registerName("playerPlaybackStateDidChanged:")))
                     HGAHook(cls,sel_registerName("playerPlaybackStateDidChanged:"),"v24@0:8q16",NO);
             }
-            if([name isEqual:@"FQVShortVideoVPlayerOutterMultiSeriesControlView"] &&
-                class_getInstanceMethod(cls,sel_registerName("setVideoDataModel:")))
-                HGAHook(cls,sel_registerName("setVideoDataModel:"),"v24@0:8@16",NO);
+            if([name isEqual:@"FQVShortVideoVPlayerOutterMultiSeriesControlView"] ||
+                [name isEqual:@"FQVShortVideoVPlayerSingleSeriesControlView"]) {
+                if(class_getInstanceMethod(cls,sel_registerName("setVideoDataModel:")))
+                    HGAHook(cls,sel_registerName("setVideoDataModel:"),"v24@0:8@16",NO);
+            }
+            if([name isEqual:@"FQVShortVideoBaseLeftContainerView"] ||
+               [name isEqual:@"SSShortVideoSingleSeriesInfoLeftContainerView"] ||
+               [name isEqual:@"SSShortVideoOutterSeriesLeftContainerView"] ||
+               [name isEqual:@"FQVShortVideoBaseInfoView"]) {
+                HGAHook(cls,@selector(didAddSubview:),"v24@0:8@16",NO);
+                for(NSString *objSel in @[@"setVideoDataModel:",@"setModel:",@"refreshUIWithModel:"]) {
+                    SEL sel=NSSelectorFromString(objSel);
+                    if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v24@0:8@16",NO);
+                }
+                for(NSString *voidSel in @[@"refreshSubviews",@"refreshUI",@"updateUI"]) {
+                    SEL sel=NSSelectorFromString(voidSel);
+                    if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v16@0:8",NO);
+                }
+            }
             if([name isEqual:@"FQVShortVideoGradientLayerView"]) {
                 HGAHook(cls,@selector(setHidden:),"v20@0:8B16",NO);
                 HGAHook(cls,@selector(setAlpha:),"v24@0:8d16",NO);
