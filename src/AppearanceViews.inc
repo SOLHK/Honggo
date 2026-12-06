@@ -786,9 +786,6 @@ static void HGAConfigureButtonGlassWithAppearanceInteractive(HGAAppearanceMateri
         UIColor.secondarySystemBackgroundColor : UIColor.clearColor;
     [glass requestMaterialRefresh];
 }
-static void HGAConfigureButtonGlassWithAppearance(HGAAppearanceMaterial *glass,NSString *style,UIUserInterfaceStyle appearance) {
-    HGAConfigureButtonGlassWithAppearanceInteractive(glass,style,appearance,YES);
-}
 static void HGAInstallButtonGlassWithAppearanceHost(UIView *view,NSString *style,CGRect frame,CGFloat radius,UIUserInterfaceStyle appearance,UIView *pressHost,BOOL interactive) {
     HGAInstallGlassInRectWithHost(view,style,frame,radius,0,interactive ? pressHost : nil);
     HGAAppearanceMaterial *glass=HGAState(view,NO).glass;
