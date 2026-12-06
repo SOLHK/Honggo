@@ -181,8 +181,11 @@ static CGRect HGALandscapeFeedFullCanvasRect(UIView *canvas) {
     CGRect base=canvas.bounds;
     UIWindow *window=canvas.window;
     if(!window || !HGAPlayerLandscapeSize(window.bounds.size) ||
-       MIN(window.bounds.size.width,window.bounds.size.height)<600.0 ||
-       !(HGIsEnabled(HGGlass) || HGAppearanceDockEnabled()))return base;
+       MIN(window.bounds.size.width,window.bounds.size.height)<600.0)return base;
+    BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplit(canvas,NULL);
+    if(keepSplitFull && base.size.width<window.bounds.size.width-1.0)
+        base.size.width=window.bounds.size.width;
+    if(!(HGIsEnabled(HGGlass) || HGAppearanceDockEnabled()))return base;
     Class feedCls=objc_lookUpClass("FQVCollectionView");
     UICollectionView *feed=nil;
     for(UIView *node=canvas.superview;node && node!=window;node=node.superview) {
@@ -193,7 +196,7 @@ static CGRect HGALandscapeFeedFullCanvasRect(UIView *canvas) {
     }
     UIView *parent=feed.superview;
     if(!feed || !parent || feed.layer.mask)return base;
-    if(fabs(CGRectGetWidth(base)-CGRectGetWidth(feed.bounds))>0.75 ||
+    if((!keepSplitFull && fabs(CGRectGetWidth(base)-CGRectGetWidth(feed.bounds))>0.75) ||
        fabs(CGRectGetHeight(base)-CGRectGetHeight(feed.bounds))>0.75 ||
        fabs(CGRectGetMinX(feed.frame)-CGRectGetMinX(parent.bounds))>0.75 ||
        fabs(CGRectGetMinY(feed.frame)-CGRectGetMinY(parent.bounds))>0.75 ||

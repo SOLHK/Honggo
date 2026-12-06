@@ -232,6 +232,8 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
             @{@"keywords":@"视频过滤 屏蔽词 关键词屏蔽"})];
         [a addObject:HGADef(@"player.commentMovesVideo",@"panels",@"打开评论区时上移视频",@"bool",@YES,
             @{@"keywords":@"评论 画面 上移 评论区上移 视频上移"})];
+        [a addObject:HGADef(@"player.landscapeSplitMovesVideo",@"panels",@"横屏打开评论／选集／详情时左移视频",@"bool",@YES,
+            @{@"keywords":@"横屏 评论 选集 剧名 详情 左移 全屏 不左移 分屏 iPad 视频左移"})];
         [a addObject:HGADef(@"panels.episodes",@"panels",@"选集面板与选集按钮玻璃",@"bool",@YES,nil)];
         visibility(@"player.hideFeedAuthor",@"player",@"显示视频作者名称");
         visibility(@"player.hideFeedDescription",@"player",@"显示视频描述／剧集标题");

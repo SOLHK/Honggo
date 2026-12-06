@@ -2053,19 +2053,19 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         }
     }
     BOOL tightNonOverlapping=(tightBackings.count==2 && !CGRectIntersectsRect(tightBackings[0].frame,tightBackings[1].frame));
-    BOOL isolatedFlexGRs=YES;
-    NSUInteger hostGRCount=tightTitle.gestureRecognizers.count,gr0Count=0,gr1Count=0;
-    if(@available(iOS 26.0,*)) {
-        if(HGTestOpenGlass(tightTitle) && tightMaterials.count==2) {
-            NSSet *gr0=[tightMaterials[0] valueForKey:@"ownedFlexRecognizers"];
-            NSSet *gr1=[tightMaterials[1] valueForKey:@"ownedFlexRecognizers"];
-            gr0Count=gr0.count;gr1Count=gr1.count;
-            isolatedFlexGRs=(hostGRCount==0) || (gr0.count>=1 && gr1.count>=1 && ![gr0 intersectsSet:gr1]);
+    BOOL isolatedMineGlass=YES;
+    NSUInteger hostGRCount=tightTitle.gestureRecognizers.count;
+    if(tightMaterials.count==2) {
+        for(UIView *m in tightMaterials) {
+            BOOL interactive=[[m valueForKey:@"interactiveGlass"] boolValue];
+            BOOL localFB=[[m valueForKey:@"localTouchFeedback"] boolValue];
+            id hostRef=[m valueForKey:@"flexTouchHost"];
+            if(interactive || !localFB || hostRef!=nil)isolatedMineGlass=NO;
         }
-    }
-    Check(tightNonOverlapping && isolatedFlexGRs,
-        [NSString stringWithFormat:@"tight 32pt Mine title glyphs use non-overlapping glass circles and capture distinct per-control flex recognizers (backings=%lu hostGR=%lu gr0=%lu gr1=%lu)",
-         (unsigned long)tightBackings.count,(unsigned long)hostGRCount,(unsigned long)gr0Count,(unsigned long)gr1Count]);
+    } else isolatedMineGlass=NO;
+    Check(tightNonOverlapping && isolatedMineGlass && hostGRCount==0,
+        [NSString stringWithFormat:@"tight 32pt Mine title glyphs use non-overlapping isolated Liquid Glass with local touch feedback and zero shared host recognizers (backings=%lu hostGR=%lu)",
+         (unsigned long)tightBackings.count,(unsigned long)hostGRCount]);
     [tightMine willMoveToParentViewController:nil];[tightMine.view removeFromSuperview];[tightMine removeFromParentViewController];
 
     // iPad 40pt Compose Mine title glyphs ([1078,24] & [1118,24]) must shrink glass circles
@@ -3011,4 +3011,188 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Check(detailCenteredOK && fullRenderMetalCentered && portraitColumnUntouched && splitCenteredOK &&
         liveToggleCentered && homeFeedCenteredOK && homeFeedRestoredOK,
         @"iPad landscape with player.fullscreen OFF centers 16:9 video symmetrically across detail, split-view, Metal subview, live toggle, and Home feed under Dock");
+
+    // === 1.5.6beta11 regressions ===
+    NSDictionary *savedBeta11=HGAppearanceSnapshot();
+    // (A) Mine shared Compose title buttons isolate press feedback (zero adjacent crosstalk):
+    HGAppearanceApply(@{@"enabled":@YES,@"player.mineGlass":@YES,@"player.material":@"clear"},nil);
+    SSMine737KMPViewController *isoMine=[SSMine737KMPViewController new];
+    [host addChildViewController:isoMine];
+    isoMine.view.frame=CGRectMake(0,0,1180,150);[root addSubview:isoMine.view];
+    [isoMine didMoveToParentViewController:host];
+    isoMine.minePageKMPHandle=[HGAMineTitleHandleFixture new];
+    UIView *isoTitle=PageChromeControl(isoMine.view,CGRectMake(0,0,1180,64));
+    isoMine.minePageKMPHandle.titleBarView=isoTitle;
+    UIView *isoRenderer=[[rendererClass alloc] initWithFrame:isoTitle.bounds];[isoTitle addSubview:isoRenderer];
+    UIView *isoEnv=[[glyphClass alloc] initWithFrame:CGRectMake(1084,30,24,24)];[isoRenderer addSubview:isoEnv];
+    UIView *isoMenu=[[glyphClass alloc] initWithFrame:CGRectMake(1124,30,24,24)];[isoRenderer addSubview:isoMenu];
+    HGAppearanceProcessController(isoMine);
+    NSMutableArray<UIView *> *isoMats=[NSMutableArray array];
+    for(UIView *b in isoTitle.subviews) {
+        if([b.accessibilityIdentifier isEqual:@"honggo.appearance.mine.title"]) {
+            UIView *g=Find(b,material);
+            if(g){Layout(g);[isoMats addObject:g];}
+        }
+    }
+    BOOL isoPropsOK=isoMats.count==2 && isoTitle.gestureRecognizers.count==0;
+    if(isoPropsOK) {
+        for(UIView *m in isoMats) {
+            if([[m valueForKey:@"interactiveGlass"] boolValue] ||
+               ![[m valueForKey:@"localTouchFeedback"] boolValue] ||
+               [m valueForKey:@"flexTouchHost"]!=nil)isoPropsOK=NO;
+        }
+        SEL pressSel=sel_registerName("setLocalPressed:animated:");
+        ((void(*)(id,SEL,BOOL,BOOL))objc_msgSend)(isoMats[1],pressSel,YES,NO);
+        BOOL onlyPressedScales=CGAffineTransformIsIdentity(isoMats[0].transform) &&
+            !CGAffineTransformIsIdentity(isoMats[1].transform);
+        ((void(*)(id,SEL,BOOL,BOOL))objc_msgSend)(isoMats[1],pressSel,NO,NO);
+        BOOL resetIdentity=CGAffineTransformIsIdentity(isoMats[0].transform) &&
+            CGAffineTransformIsIdentity(isoMats[1].transform);
+        isoPropsOK=isoPropsOK && onlyPressedScales && resetIdentity;
+    }
+    Check(isoPropsOK,
+        @"Mine title Liquid Glass buttons disable shared-host interactive glass and isolate press scale strictly to the tapped button");
+    [isoMine willMoveToParentViewController:nil];[isoMine.view removeFromSuperview];[isoMine removeFromParentViewController];
+
+    // (B) Cold-launch video expansion strips bounds/position CAAnimations on FQVPlayer, TTPlayerView, and TTMetalView:
+    HGAPadSceneWindowFixture *b11Win=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
+    b11Win.mockSceneBounds=CGRectMake(0,0,1180,820);
+    SSRootViewController *b11Root=[SSRootViewController new];
+    b11Win.rootViewController=b11Root;b11Win.hidden=NO;[b11Root loadViewIfNeeded];
+    b11Win.frame=CGRectMake(0,0,1180,820);b11Root.view.frame=b11Win.bounds;
+    FQVShortVideoListViewController *b11List=[FQVShortVideoListViewController new];
+    [b11Root addChildViewController:b11List];[b11List loadViewIfNeeded];
+    b11List.view.frame=b11Win.bounds;[b11Root.view addSubview:b11List.view];[b11List didMoveToParentViewController:b11Root];
+    FQVShortVideoCell *b11Cell=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,0,1180,820)];
+    b11Cell.contentView.frame=b11Cell.bounds;[b11List.view addSubview:b11Cell];
+    FQVShortVideoPlayerCellView *b11Canvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:CGRectMake(0,0,1180,820)];
+    [b11Cell.contentView addSubview:b11Canvas];
+    UIView *b11Wrap=[[UIView alloc] initWithFrame:CGRectMake(0,0,1180,820)];[b11Canvas addSubview:b11Wrap];
+    FQVPlayer *b11Player=[[FQVPlayer alloc] initWithFrame:CGRectMake(0,0,820,495)];[b11Wrap addSubview:b11Player];
+    TTPlayerView *b11Render=[[TTPlayerView alloc] initWithFrame:CGRectMake(0,0,820,495)];[b11Player addSubview:b11Render];
+    UIView *b11Metal=b11Render.subviews.firstObject;
+    b11Metal.frame=CGRectMake(0,0,820,495);
+    CABasicAnimation *coldAnim=[CABasicAnimation animationWithKeyPath:@"bounds"];
+    coldAnim.duration=0.35;
+    [b11Player.layer addAnimation:coldAnim forKey:@"bounds"];
+    [b11Render.layer addAnimation:coldAnim forKey:@"bounds"];
+    [b11Metal.layer addAnimation:coldAnim forKey:@"bounds"];
+    b11Player.frame=CGRectMake(0,0,1180,820);
+    b11Render.frame=CGRectMake(0,78.125,1180,663.75);
+    b11Metal.frame=CGRectMake(0,0,1180,663.75);
+    Check(!b11Player.layer.animationKeys.count && !b11Render.layer.animationKeys.count && !b11Metal.layer.animationKeys.count,
+        @"iPad cold-launch video expansion strips bounds/position animations on FQVPlayer, TTPlayerView, and TTMetalView");
+
+    // (C) player.landscapeSplitMovesVideo = @NO keeps video fullscreen without shifting left when opening Comments/Episodes/Detail:
+    HGAppearanceApply(@{@"enabled":@YES,@"player.fullscreen":@NO,@"player.landscapeSplitMovesVideo":@NO},nil);
+    FQVShortVideoVPlayerControlView *b11Hud=[[FQVShortVideoVPlayerControlView alloc] initWithFrame:CGRectMake(0,0,1180,820)];
+    [b11Canvas addSubview:b11Hud];
+    FQVSplitViewBackgroundViewController *b11SplitBg=[FQVSplitViewBackgroundViewController new];
+    [b11List addChildViewController:b11SplitBg];[b11SplitBg loadViewIfNeeded];
+    b11SplitBg.view.frame=CGRectMake(0,0,1180,820);[b11List.view addSubview:b11SplitBg.view];
+    [b11SplitBg didMoveToParentViewController:b11List];
+    FQCShortVideoCommentListViewController *b11SplitComment=[FQCShortVideoCommentListViewController new];
+    FQVSplitSecondaryViewController *b11Split=[[FQVSplitSecondaryViewController alloc] initWithRootViewController:b11SplitComment];
+    [b11SplitBg addChildViewController:b11Split];[b11Split loadViewIfNeeded];
+    b11Split.view.frame=CGRectMake(790,0,390,820);[b11SplitBg.view addSubview:b11Split.view];
+    [b11Split didMoveToParentViewController:b11SplitBg];
+    [b11Split viewWillAppear:NO];[b11Split viewDidAppear:NO];
+    // Host attempts to shrink wrapper/FQVPlayer/TTPlayerView/TTMetalView & HUD to 790pt:
+    b11Wrap.frame=CGRectMake(0,0,790,820);
+    b11Player.frame=CGRectMake(0,0,790,820);
+    b11Render.frame=CGRectMake(0,187.8125,790,444.375);
+    b11Metal.frame=CGRectMake(0,0,790,444.375);
+    [b11Hud setPlayerViewFrame:CGRectMake(0,187.8125,790,444.375)];
+    [b11Canvas layoutSubviews];
+    BOOL splitWideFullOK=fabs(b11Wrap.frame.size.width-1180.0)<0.5 &&
+        fabs(b11Player.frame.size.width-1180.0)<0.5 &&
+        fabs(b11Render.frame.size.width-1180.0)<0.5 &&
+        fabs(b11Render.frame.origin.y-78.125)<0.5 &&
+        fabs(b11Metal.frame.size.width-1180.0)<0.5 &&
+        fabs(b11Hud.playerViewFrame.size.width-790.0)<0.5;
+    // Portrait 9:16 video stays centered at x=(1180-461)/2=359.5 instead of shifting left to 164.5:
+    b11Render.frame=CGRectMake(164.5,0,461.0,820.0);
+    BOOL splitPortraitCenterOK=fabs(b11Render.frame.origin.x-359.5)<0.5 && fabs(b11Render.frame.size.width-461.0)<0.5;
+    // With player.fullscreen = @YES, zoomed fill stays at full 1180x820 across split:
+    HGAppearanceSet(@"player.fullscreen",@YES,nil);
+    b11Render.frame=CGRectMake(0,187.8125,790,444.375);
+    b11Metal.frame=b11Render.bounds;
+    HGAppearanceProcessView(b11Render);
+    BOOL splitZoomFillOK=fabs(b11Render.frame.size.width-1180.0)<0.5 &&
+        !CATransform3DIsIdentity(b11Render.layer.sublayerTransform) &&
+        fabs(b11Render.layer.sublayerTransform.m11-(820.0/663.75))<0.02;
+    // Also works for Episodes panel inside FQVSplitSecondaryViewController:
+    SSShortVideoIntroductionTabViewController *b11SplitEp=[SSShortVideoIntroductionTabViewController new];
+    [b11Split setViewControllers:@[b11SplitEp] animated:NO];
+    [b11Split viewDidLayoutSubviews];
+    b11Player.frame=CGRectMake(0,0,790,820);
+    BOOL splitEpisodesOK=fabs(b11Player.frame.size.width-1180.0)<0.5;
+    // Toggling player.landscapeSplitMovesVideo back to @YES while split is open restores 790pt split geometry:
+    HGAppearanceApply(@{@"player.fullscreen":@NO,@"player.landscapeSplitMovesVideo":@YES},nil);
+    [b11Canvas layoutSubviews];
+    BOOL splitToggleRestoreOK=fabs(b11Wrap.frame.size.width-790.0)<0.5 &&
+        fabs(b11Player.frame.size.width-790.0)<0.5 &&
+        fabs(b11Render.frame.size.width-790.0)<0.5;
+    Check(splitWideFullOK && splitPortraitCenterOK && splitZoomFillOK && splitEpisodesOK && splitToggleRestoreOK,
+        [NSString stringWithFormat:@"disabling player.landscapeSplitMovesVideo keeps wide/portrait/fullscreen video full-width while keeping HUD at 790pt and restores cleanly on toggle (wide=%d port=%d zoom=%d ep=%d restore=%d)",
+         splitWideFullOK,splitPortraitCenterOK,splitZoomFillOK,splitEpisodesOK,splitToggleRestoreOK]);
+    [b11Split willMoveToParentViewController:nil];[b11Split.view removeFromSuperview];[b11Split removeFromParentViewController];
+    [b11SplitBg willMoveToParentViewController:nil];[b11SplitBg.view removeFromSuperview];[b11SplitBg removeFromParentViewController];
+    [b11List willMoveToParentViewController:nil];[b11List.view removeFromSuperview];[b11List removeFromParentViewController];
+    b11Win.hidden=YES;b11Win.rootViewController=nil;b11Win.windowScene=nil;
+
+    // (D) Exiting a pushed full drama closes lingering/auto-reopened Home Feed split comments while preserving manual opens:
+    HGAPadSceneWindowFixture *exitWin=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
+    exitWin.mockSceneBounds=CGRectMake(0,0,1180,820);
+    SSTabBarController *exitTab=[SSTabBarController new];
+    UINavigationController *exitNav=[[UINavigationController alloc] initWithRootViewController:exitTab];
+    exitWin.rootViewController=exitNav;exitWin.hidden=NO;[exitNav loadViewIfNeeded];[exitTab loadViewIfNeeded];
+    exitWin.frame=CGRectMake(0,0,1180,820);exitNav.view.frame=exitWin.bounds;exitTab.view.frame=exitWin.bounds;
+    SSVideoSeriesFeedViewController *exitHomeFeed=[SSVideoSeriesFeedViewController new];
+    [exitTab addChildViewController:exitHomeFeed];[exitHomeFeed loadViewIfNeeded];
+    exitHomeFeed.view.frame=exitWin.bounds;[exitTab.view addSubview:exitHomeFeed.view];
+    [exitHomeFeed didMoveToParentViewController:exitTab];
+    FQVShortVideoListViewController *exitHomeList=[FQVShortVideoListViewController new];
+    [exitHomeFeed addChildViewController:exitHomeList];[exitHomeList loadViewIfNeeded];
+    exitHomeList.view.frame=exitWin.bounds;[exitHomeFeed.view addSubview:exitHomeList.view];
+    [exitHomeList didMoveToParentViewController:exitHomeFeed];
+    FQVSplitViewBackgroundViewController *homeSplitBg=[FQVSplitViewBackgroundViewController new];
+    [exitHomeList addChildViewController:homeSplitBg];[homeSplitBg loadViewIfNeeded];
+    homeSplitBg.view.frame=exitWin.bounds;[exitHomeList.view addSubview:homeSplitBg.view];
+    [homeSplitBg didMoveToParentViewController:exitHomeList];
+    FQCShortVideoCommentListViewController *homeCommentVC=[FQCShortVideoCommentListViewController new];
+    FQVSplitSecondaryViewController *homeSplit=[[FQVSplitSecondaryViewController alloc] initWithRootViewController:homeCommentVC];
+    [homeSplitBg addChildViewController:homeSplit];[homeSplit loadViewIfNeeded];[homeCommentVC loadViewIfNeeded];
+    homeSplit.view.frame=CGRectMake(790,0,390,820);homeCommentVC.view.frame=CGRectMake(0,0,390,820);
+    [homeSplitBg.view addSubview:homeSplit.view];[homeSplit didMoveToParentViewController:homeSplitBg];
+    __block NSUInteger homeCommentCloseCount=0;
+    UIButton *homeCloseBtn=[UIButton buttonWithType:UIButtonTypeCustom primaryAction:[UIAction actionWithHandler:^(__unused UIAction *a) {
+        homeCommentCloseCount++;
+        homeSplit.view.hidden=YES;
+    }]];
+    homeCloseBtn.frame=CGRectMake(16,12,34,34);
+    [homeCommentVC.view addSubview:homeCloseBtn];
+    // 1. Entering a pushed full drama closes lingering Home Feed split comment:
+    FQVShortVideoListViewController *pushedDrama=[FQVShortVideoListViewController new];
+    [exitNav pushViewController:pushedDrama animated:NO];
+    [pushedDrama loadViewIfNeeded];pushedDrama.view.frame=exitWin.bounds;
+    [pushedDrama viewWillAppear:NO];[pushedDrama viewDidAppear:NO];
+    BOOL closedOnDramaEnter=(homeCommentCloseCount==1 && homeSplit.view.hidden);
+    // 2. Host auto-reopening Home Feed comment while popping back from full drama is immediately closed:
+    [exitNav popViewControllerAnimated:NO];
+    [pushedDrama viewWillDisappear:NO];[pushedDrama viewDidDisappear:NO];
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.18,false); // pass 0.15s re-entrancy debounce while inside 0.65s return guard
+    homeSplit.view.hidden=NO;
+    [homeSplit viewWillAppear:NO];[homeSplit viewDidAppear:NO];
+    BOOL closedAutoReopenOnPop=(homeCommentCloseCount==2 && homeSplit.view.hidden);
+    // 3. After return guard expires, manually opening Home Feed comments stays open:
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.55,false);
+    homeSplit.view.hidden=NO;
+    [homeSplit viewWillAppear:NO];[homeSplit viewDidAppear:NO];
+    BOOL manualOpenPreserved=(homeCommentCloseCount==2 && !homeSplit.view.hidden);
+    Check(closedOnDramaEnter && closedAutoReopenOnPop && manualOpenPreserved,
+        [NSString stringWithFormat:@"entering/exiting pushed full drama closes lingering or auto-reopened Home Feed split comments while preserving manual opens (enter=%d pop=%d manual=%d closes=%lu)",
+         closedOnDramaEnter,closedAutoReopenOnPop,manualOpenPreserved,(unsigned long)homeCommentCloseCount]);
+    exitWin.hidden=YES;exitWin.rootViewController=nil;exitWin.windowScene=nil;
+    HGAppearanceApply(savedBeta11,nil);
 }

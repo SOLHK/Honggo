@@ -482,7 +482,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
             @"player.hideFollowRecommendUsers"]);
     } else if([self.group isEqual:@"player"]) {
         section(@"播放与手势");
-        HGAAddDefs(rows,@[@"player.fullscreen",@"player.highestQuality",@"player.hideNowPlayingIsland",
+        HGAAddDefs(rows,@[@"player.fullscreen",@"player.landscapeSplitMovesVideo",@"player.highestQuality",@"player.hideNowPlayingIsland",
             @"player.disableEpisodeSwipe",@"gestures.landscapeRightEpisode",@"gestures.cleanWhilePlaying",@"gestures.pinchClean",@"gestures.pinchCleanKeepDanmaku"]);
         section(@"播放控件");
         [rows addObject:HGASubpage(@"@group.player.visibility",@"画面控件显隐",@"顶部频道、全屏观看、右侧按钮与底部信息")];
@@ -522,10 +522,10 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         section(@"剧集信息");
         HGAAddDefs(rows,@[@"player.hide.followRank",@"player.hide.seriesBadge",@"player.hideAIFictionNotice"]);
         section(@"播放面板");
-        HGAAddDefs(rows,@[@"panels.episodes",@"panels.episodesMaterial",@"panels.share",@"panels.shareMaterial",@"panels.longpress",@"panels.longpressMaterial",@"panels.speed"]);
+        HGAAddDefs(rows,@[@"player.landscapeSplitMovesVideo",@"panels.episodes",@"panels.episodesMaterial",@"panels.share",@"panels.shareMaterial",@"panels.longpress",@"panels.longpressMaterial",@"panels.speed"]);
     } else if([self.group isEqual:@"comments"]) {
         section(@"评论面板与交互");
-        HGAAddDefs(rows,@[@"panels.comment",@"panels.commentMaterial",@"player.commentMovesVideo",@"gestures.doubleTapComments"]);
+        HGAAddDefs(rows,@[@"panels.comment",@"panels.commentMaterial",@"player.commentMovesVideo",@"player.landscapeSplitMovesVideo",@"gestures.doubleTapComments"]);
         section(@"评论输入框");
         HGAAddDefs(rows,@[@"panels.commentFloatingBar",@"panels.commentDetachedInput",@"panels.commentInputMaterial"]);
     } else if([self.group isEqual:@"panelMaterial"]) {
@@ -546,7 +546,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         [rows addObject:HGATool([@"@role.reset." stringByAppendingString:role],@"恢复此项默认")];
     } else if([self.group isEqual:@"panels"]) {
         section(@"评论区");
-        HGAAddDefs(rows,@[@"panels.comment",@"panels.commentMaterial",@"player.commentMovesVideo"]);
+        HGAAddDefs(rows,@[@"panels.comment",@"panels.commentMaterial",@"player.commentMovesVideo",@"player.landscapeSplitMovesVideo"]);
         section(@"启用玻璃的面板");
         HGAAddDefs(rows,@[@"panels.episodes",@"panels.episodesMaterial",@"panels.share",@"panels.shareMaterial",@"panels.longpress",@"panels.longpressMaterial",@"panels.speed"]);
         section(@"材质");
@@ -637,6 +637,8 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
             cell.detailTextLabel.text=@"新视频在预加载或起播时选择最高可用画质，保留已缓存或手动选择的画质。";
         if([key isEqual:@"player.commentMovesVideo"])
             cell.detailTextLabel.text=@"关闭后，打开评论区时视频留在原位。";
+        if([key isEqual:@"player.landscapeSplitMovesVideo"])
+            cell.detailTextLabel.text=@"关闭后，iPad 横屏打开评论区、选集或剧名详情时视频保持全屏不左移，面板覆盖在右侧。";
         if([key isEqual:@"mine.show.theme"])
             cell.detailTextLabel.text=@"新版个人页在创建时读取此项，重新打开红果后生效。";
         if([key isEqual:@"player.hideFollowRecommendUsers"])

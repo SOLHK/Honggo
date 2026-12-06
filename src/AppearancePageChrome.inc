@@ -138,8 +138,22 @@ static void HGAApplyPageButtonGlass(UIView *target,CGRect frame,UIView *pressHos
     // glass directly at the host size so its compositor can draw the full rim.
     UIUserInterfaceStyle appearance=HGAAdaptivePageStyle(HGAOwner(target),target);
     CGFloat radius=MIN(CGRectGetWidth(frame),CGRectGetHeight(frame))/2;
-    HGAInstallButtonGlassWithAppearance(target,HGALiquidButtonMaterial(),frame,radius,appearance);
-    HGAState(target,NO).glass.flexTouchHost=pressHost;
+    HGAInstallButtonGlassWithAppearanceHost(target,HGALiquidButtonMaterial(),frame,radius,appearance,pressHost,YES);
+    HGAApplyAdaptiveControlInk(target,appearance,YES);
+}
+
+static void HGAApplyIsolatedPageButtonGlass(UIView *target,CGRect frame) {
+    if (!target.window || target.hidden || CGRectIsEmpty(frame)) {
+        HGARemoveGlass(target);
+        return;
+    }
+    // Shared Compose host containers (e.g. Mine's full-width titleBar/profile)
+    // cannot share UIKit's UIGlassEffect.interactive without cross-highlighting
+    // sibling buttons on iPadOS 27. Keep genuine native Liquid Glass with
+    // strictly-in-bounds single-winner local touch feedback.
+    UIUserInterfaceStyle appearance=HGAAdaptivePageStyle(HGAOwner(target),target);
+    CGFloat radius=MIN(CGRectGetWidth(frame),CGRectGetHeight(frame))/2;
+    HGAInstallButtonGlassWithAppearanceHost(target,HGALiquidButtonMaterial(),frame,radius,appearance,nil,NO);
     HGAApplyAdaptiveControlInk(target,appearance,YES);
 }
 
@@ -1462,7 +1476,7 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
         }
         if(!CGRectEqualToRect(editBacking.frame,editTarget.bounds))editBacking.frame=editTarget.bounds;
         if(editBacking.superview!=editTarget)[editTarget insertSubview:editBacking atIndex:0];
-        HGAApplyPageButtonGlass(editBacking,editBacking.bounds,profileContent);
+        HGAApplyIsolatedPageButtonGlass(editBacking,editBacking.bounds);
     } else if(editBacking) {
         HGARemoveGlass(editBacking);
         [editBacking removeFromSuperview];
@@ -1533,7 +1547,7 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
         // The Compose glyphs are clipped to 24pt. Use their title bar for the
         // glass so the original touch views, clipping and unread dot stay intact.
         if(backing.superview!=titleBar)[titleBar insertSubview:backing atIndex:0];
-        HGAApplyPageButtonGlass(backing,backing.bounds,titleBar);
+        HGAApplyIsolatedPageButtonGlass(backing,backing.bounds);
     }
 }
 

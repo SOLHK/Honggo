@@ -147,4 +147,47 @@
         bottomExt.superview == nil
         name:@"leaving Mine restores stationary masks, horizontal pager clipping, and removes the bottom surface extension"];
     [owner removeFromParentViewController];
+
+    // Recycled UICollectionView Mine leaf (iPad 1180x820 pinned deficit = 81pt):
+    // must grow its viewport height + bottom inset + scroll-indicator inset to reach
+    // rootMaxY with native clipsToBounds=YES and mask=nil so cells never pop in as waves.
+    SSMine737KMPViewController *recycledOwner = [SSMine737KMPViewController new];
+    UIView *recycledPage = [[SSMine737KMPRootView alloc] initWithFrame:CGRectMake(0, 0, w, h)];
+    recycledOwner.view = recycledPage; [self.host addChildViewController:recycledOwner];
+    SSMyUser637NestedContainerScrollView *recycledOuter = [[SSMyUser637NestedContainerScrollView alloc]
+        initWithFrame:CGRectMake(0, 0, w, h - 54)];
+    recycledOuter.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    recycledOuter.contentSize = CGSizeMake(w, h * 4); recycledOuter.clipsToBounds = YES;
+    recycledOwner.scrollView = recycledOuter;
+    HGClipTabsFixture *recycledTabs = [[HGClipTabsFixture alloc] initWithFrame:CGRectMake(0, 64, w, h - 145)];
+    recycledTabs.clipsToBounds = YES; recycledOwner.bottomView = recycledTabs;
+    UIScrollView *recycledPager = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 108, w, h - 253)];
+    recycledPager.pagingEnabled = YES; recycledPager.contentSize = CGSizeMake(w * 2, h - 253);
+    recycledPager.clipsToBounds = YES;
+    UICollectionViewFlowLayout *gridLayout = [UICollectionViewFlowLayout new];
+    gridLayout.scrollDirection = UICollectionViewScrollDirectionVertical;
+    UICollectionView *grid = [[UICollectionView alloc] initWithFrame:recycledPager.bounds collectionViewLayout:gridLayout];
+    grid.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    grid.contentInset = UIEdgeInsetsMake(0, 0, 12, 0);
+    grid.verticalScrollIndicatorInsets = UIEdgeInsetsMake(0, 0, 12, 0);
+    grid.clipsToBounds = YES;
+    CGFloat baseGridH = grid.frame.size.height;
+    CGFloat expectedExtra = h - (64 + (h - 145)); // 81pt deficit to screen bottom
+    [recycledPager addSubview:grid]; [recycledTabs addSubview:recycledPager];
+    [recycledOuter addSubview:recycledTabs]; [recycledPage addSubview:recycledOuter];
+    recycledTabs.currentVCScrollView = grid;
+    [self.host.view insertSubview:recycledPage belowSubview:self.host.customTabBar];
+    [recycledOuter layoutSubviews];
+    BOOL gridExtended = fabs(grid.frame.size.height - (baseGridH + expectedExtra)) < 0.5 &&
+        fabs(grid.contentInset.bottom - (12.0 + expectedExtra)) < 0.5 &&
+        fabs(grid.verticalScrollIndicatorInsets.bottom - (12.0 + expectedExtra)) < 0.5 &&
+        grid.clipsToBounds && grid.layer.mask == nil;
+    [recycledPage removeFromSuperview];
+    BOOL gridRestored = fabs(grid.frame.size.height - baseGridH) < 0.5 &&
+        fabs(grid.contentInset.bottom - 12.0) < 0.5 &&
+        fabs(grid.verticalScrollIndicatorInsets.bottom - 12.0) < 0.5 &&
+        grid.clipsToBounds && grid.layer.mask == nil;
+    [self check:gridExtended && gridRestored
+        name:@"Mine UICollectionView leaf extends its viewport and bottom insets to screen bottom without CAShapeLayer mask and restores cleanly on exit"];
+    [recycledOwner removeFromParentViewController];
 }

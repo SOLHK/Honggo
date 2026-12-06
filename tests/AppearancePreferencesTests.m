@@ -152,7 +152,7 @@ int main(void) {@autoreleasepool {
     [NSUserDefaults.standardUserDefaults setObject:@"preserve" forKey:@"host.fixture"];
     NSMutableSet *keys=[NSMutableSet set];
     NSMutableSet *defaultOnKeys=[NSMutableSet setWithArray:@[@"dock.enabled",@"player.finderGlass",@"player.finderSearch",@"player.finderRecognition",@"player.finderAI",@"player.mineGlass",@"player.episodeGlass",
-        @"player.controlsGlass",@"player.commentMovesVideo",@"panels.episodes",@"panels.commentFloatingBar",
+        @"player.controlsGlass",@"player.commentMovesVideo",@"player.landscapeSplitMovesVideo",@"panels.episodes",@"panels.commentFloatingBar",
         @"panels.commentDetachedInput",@"mine.show.publish",@"mine.show.theme",@"player.homePreviewRepair",
         @"gestures.landscapeRightEpisode"]];
     [defaultOnKeys addObjectsFromArray:[HGHostSettingsEntries() valueForKey:@"key"]];
@@ -197,6 +197,13 @@ int main(void) {@autoreleasepool {
         !HGAppearanceFlag(@"gestures.cleanWhilePlaying"), @"automatic playback clean is searchable and opt-in");
     Check([HGAppearanceSearch(@"评论区上移").firstObject[@"key"] isEqual:@"player.commentMovesVideo"] &&
         HGAppearanceFlag(@"player.commentMovesVideo"), @"the comment video movement switch is searchable and defaults to host behavior");
+    Check(HGAppearanceFlag(@"player.landscapeSplitMovesVideo") &&
+        HGAppearanceSet(@"player.landscapeSplitMovesVideo",@NO,nil) &&
+        !HGAppearanceFlag(@"player.landscapeSplitMovesVideo") &&
+        [[HGAppearanceSearch(@"横屏 左移") valueForKey:@"key"] containsObject:@"player.landscapeSplitMovesVideo"] &&
+        [HGAppearanceParse(HGAppearanceExport(nil),nil)[@"player.landscapeSplitMovesVideo"] isEqual:@NO] &&
+        HGAppearanceSet(@"player.landscapeSplitMovesVideo",@YES,nil),
+        @"the landscape split video movement switch defaults on, toggles cleanly, persists in backup and is searchable");
     Check(HGAppearanceFlag(@"panels.commentFloatingBar") && HGAppearanceFlag(@"panels.commentDetachedInput") &&
         [HGAppearanceString(@"panels.commentInputMaterial") isEqual:@"liquid"] &&
         HGAppearanceSet(@"panels.commentInputMaterial",@"blur",nil) &&

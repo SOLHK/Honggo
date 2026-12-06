@@ -618,13 +618,16 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
         }
         if ([group isEqual:@"comments"])
             Check(HGMenuPath(detail,@"panels.comment") && HGMenuPath(detail,@"player.commentMovesVideo") &&
+                HGMenuPath(detail,@"player.landscapeSplitMovesVideo") &&
                 HGMenuPath(detail,@"gestures.doubleTapComments") &&
                 HGMenuPath(detail,@"panels.commentFloatingBar") &&
                 HGMenuPath(detail,@"panels.commentDetachedInput") &&
                 HGMenuPath(detail,@"panels.commentInputMaterial"),
                 @"comments groups its panel, video layout, opening gesture, and floating/detached composer controls");
         if ([group isEqual:@"player"]) {
-            Check(HGMenuPath(detail,@"gestures.cleanWhilePlaying")!=nil,@"the playback page exposes automatic clean mode");
+            Check(HGMenuPath(detail,@"gestures.cleanWhilePlaying")!=nil &&
+                HGMenuPath(detail,@"player.landscapeSplitMovesVideo")!=nil,
+                @"the playback page exposes automatic clean mode and landscape split video movement");
             NSIndexPath *shortcut=HGMenuPath(detail,@"@group.player.visibility");
             if(shortcut)[detail tableView:detail.tableView didSelectRowAtIndexPath:shortcut];
             UITableViewController *visibility=(id)navigation.topViewController;

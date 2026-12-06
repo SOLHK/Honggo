@@ -8,27 +8,116 @@
 @property(nonatomic, strong) id bottom;
 @property(nonatomic) BOOL topHidden;
 @property(nonatomic) BOOL bottomHidden;
+@property(nonatomic) BOOL resizedLeaf;
+@property(nonatomic) CGRect originalFrame;
+@property(nonatomic) CGRect appliedFrame;
+@property(nonatomic) UIEdgeInsets originalInset;
+@property(nonatomic) UIEdgeInsets appliedInset;
+@property(nonatomic) UIEdgeInsets originalIndicator;
+@property(nonatomic) UIEdgeInsets appliedIndicator;
+@property(nonatomic) BOOL insetOwned;
 - (void)restore:(UIView *)view;
 - (void)apply:(UIView *)view height:(CGFloat)height movingViewport:(BOOL)movingViewport;
+- (void)applyLeafViewport:(UIScrollView *)scroll extra:(CGFloat)extra;
 @end
 @implementation HGMineClipRecord
+- (void)captureIfNeeded:(UIView *)view {
+    if (self.captured) return;
+    self.captured = YES;
+    self.clips = view.clipsToBounds;
+    for (NSString *name in @[@"topEdgeEffect", @"bottomEdgeEffect"]) {
+        id edge = HGObject(view, name.UTF8String);
+        if (![edge respondsToSelector:@selector(setHidden:)] || ![edge respondsToSelector:sel_registerName("isHidden")]) continue;
+        BOOL hidden = ((BOOL (*)(id, SEL))objc_msgSend)(edge, sel_registerName("isHidden"));
+        if ([name isEqual:@"topEdgeEffect"]) { self.top = edge; self.topHidden = hidden; }
+        else { self.bottom = edge; self.bottomHidden = hidden; }
+    }
+}
 - (void)restore:(UIView *)view {
     if (view.layer.mask == self.mask) view.layer.mask = nil;
-    if (!view.clipsToBounds) view.clipsToBounds = self.clips;
+    if (self.resizedLeaf) {
+        if (HGNear(view.frame.size.height, self.appliedFrame.size.height)) {
+            CGRect restored = view.frame;
+            restored.size.height = self.originalFrame.size.height;
+            view.frame = restored;
+        }
+        if (self.insetOwned && [view isKindOfClass:UIScrollView.class]) {
+            UIScrollView *scroll = (UIScrollView *)view;
+            if (HGNear(scroll.contentInset.bottom, self.appliedInset.bottom)) {
+                UIEdgeInsets inset = scroll.contentInset;
+                inset.bottom = self.originalInset.bottom;
+                scroll.contentInset = inset;
+            }
+            if (HGNear(scroll.verticalScrollIndicatorInsets.bottom, self.appliedIndicator.bottom)) {
+                UIEdgeInsets ind = scroll.verticalScrollIndicatorInsets;
+                ind.bottom = self.originalIndicator.bottom;
+                scroll.verticalScrollIndicatorInsets = ind;
+            }
+        }
+        self.resizedLeaf = NO;
+        self.insetOwned = NO;
+    }
+    if (view.clipsToBounds != self.clips) view.clipsToBounds = self.clips;
     if (self.top) ((void (*)(id, SEL, BOOL))objc_msgSend)(self.top, @selector(setHidden:), self.topHidden);
     if (self.bottom) ((void (*)(id, SEL, BOOL))objc_msgSend)(self.bottom, @selector(setHidden:), self.bottomHidden);
 }
+- (void)applyLeafViewport:(UIScrollView *)scroll extra:(CGFloat)extra {
+    [self captureIfNeeded:scroll];
+    if (scroll.layer.mask == self.mask) scroll.layer.mask = nil;
+    CGRect cur = scroll.frame;
+    CGRect baseline = cur;
+    if (self.resizedLeaf && HGNear(cur.size.height, self.appliedFrame.size.height))
+        baseline.size.height = self.originalFrame.size.height;
+    self.originalFrame = baseline;
+    if (!self.insetOwned || !HGNear(scroll.contentInset.bottom, self.appliedInset.bottom))
+        self.originalInset = scroll.contentInset;
+    if (!self.insetOwned || !HGNear(scroll.verticalScrollIndicatorInsets.bottom, self.appliedIndicator.bottom))
+        self.originalIndicator = scroll.verticalScrollIndicatorInsets;
+    CGRect target = baseline;
+    target.size.height += extra;
+    self.appliedFrame = target;
+    self.resizedLeaf = YES;
+    // Grow bottom inset by the exact viewport delta so maxOffsetY stays
+    // invariant for the host's nested scroll coordinator while UICollectionView
+    // mounts cells all the way to the screen bottom without white pop-in bands.
+    UIEdgeInsets inset = scroll.contentInset;
+    inset.bottom = self.originalInset.bottom + extra;
+    UIEdgeInsets ind = scroll.verticalScrollIndicatorInsets;
+    ind.bottom = self.originalIndicator.bottom + extra;
+    self.appliedInset = inset;
+    self.appliedIndicator = ind;
+    self.insetOwned = YES;
+    if (!UIEdgeInsetsEqualToEdgeInsets(scroll.contentInset, inset)) scroll.contentInset = inset;
+    if (!UIEdgeInsetsEqualToEdgeInsets(scroll.verticalScrollIndicatorInsets, ind))
+        scroll.verticalScrollIndicatorInsets = ind;
+    if (!HGRectNear(scroll.frame, target)) scroll.frame = target;
+    if (!scroll.clipsToBounds) scroll.clipsToBounds = YES;
+    if (self.top) ((void (*)(id, SEL, BOOL))objc_msgSend)(self.top, @selector(setHidden:), YES);
+    if (self.bottom) ((void (*)(id, SEL, BOOL))objc_msgSend)(self.bottom, @selector(setHidden:), YES);
+}
 - (void)apply:(UIView *)view height:(CGFloat)height movingViewport:(BOOL)movingViewport {
-    if (!self.captured) {
-        self.captured = YES;
-        self.clips = view.clipsToBounds;
-        for (NSString *name in @[@"topEdgeEffect", @"bottomEdgeEffect"]) {
-            id edge = HGObject(view, name.UTF8String);
-            if (![edge respondsToSelector:@selector(setHidden:)] || ![edge respondsToSelector:sel_registerName("isHidden")]) continue;
-            BOOL hidden = ((BOOL (*)(id, SEL))objc_msgSend)(edge, sel_registerName("isHidden"));
-            if ([name isEqual:@"topEdgeEffect"]) { self.top = edge; self.topHidden = hidden; }
-            else { self.bottom = edge; self.bottomHidden = hidden; }
+    [self captureIfNeeded:view];
+    if (self.resizedLeaf) {
+        if (HGNear(view.frame.size.height, self.appliedFrame.size.height)) {
+            CGRect restored = view.frame;
+            restored.size.height = self.originalFrame.size.height;
+            view.frame = restored;
         }
+        if (self.insetOwned && [view isKindOfClass:UIScrollView.class]) {
+            UIScrollView *scroll = (UIScrollView *)view;
+            if (HGNear(scroll.contentInset.bottom, self.appliedInset.bottom)) {
+                UIEdgeInsets inset = scroll.contentInset;
+                inset.bottom = self.originalInset.bottom;
+                scroll.contentInset = inset;
+            }
+            if (HGNear(scroll.verticalScrollIndicatorInsets.bottom, self.appliedIndicator.bottom)) {
+                UIEdgeInsets ind = scroll.verticalScrollIndicatorInsets;
+                ind.bottom = self.originalIndicator.bottom;
+                scroll.verticalScrollIndicatorInsets = ind;
+            }
+        }
+        self.resizedLeaf = NO;
+        self.insetOwned = NO;
     }
     if (movingViewport) {
         // History/Collection taps animate a horizontal pager's bounds without
@@ -222,26 +311,62 @@ static void HGApplyMineClip(UIScrollView *scroll) {
         records = [NSMapTable weakToStrongObjectsMapTable];
         objc_setAssociatedObject(scroll, &HGMineClipKey, records, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    CGFloat rootMaxY = CGRectGetMaxY(root.bounds);
+    CGFloat outerDeficit = MAX(0.0, rootMaxY - CGRectGetMaxY(scroll.frame));
+    CGFloat pinnedDeficit = outerDeficit;
+    if (eligible && mineOwner && mineTabs) {
+        id handle = HGObject(mineOwner, "minePageKMPHandle");
+        UIView *titleBar = HGView(handle, "titleBarView");
+        CGFloat titleBarH = titleBar ? CGRectGetHeight(titleBar.bounds) : 0;
+        CGFloat tabsH = CGRectGetHeight(mineTabs.bounds);
+        if (tabsH > 200.0 && titleBarH >= 40.0 && titleBarH <= 120.0) {
+            pinnedDeficit = MAX(outerDeficit, MAX(0.0, rootMaxY - (titleBarH + tabsH)));
+        }
+    }
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     NSHashTable *active = [NSHashTable weakObjectsHashTable];
     for (UIView *view in path) {
         HGMineClipRecord *record = [records objectForKey:view];
+        BOOL moving = (view != scroll && HGMineMovingViewport(view));
+        BOOL horizontalFlow = [view isKindOfClass:UICollectionView.class] &&
+            [((UICollectionView *)view).collectionViewLayout isKindOfClass:UICollectionViewFlowLayout.class] &&
+            ((UICollectionViewFlowLayout *)((UICollectionView *)view).collectionViewLayout).scrollDirection ==
+                UICollectionViewScrollDirectionHorizontal;
+        BOOL isRecycledLeaf = !moving && !horizontalFlow &&
+            ([view isKindOfClass:UICollectionView.class] || [view isKindOfClass:UITableView.class]);
         CGRect rect = [view convertRect:view.bounds toView:root];
-        CGFloat height = CGRectGetMaxY(root.bounds) - CGRectGetMinY(rect);
+        CGFloat height = rootMaxY - CGRectGetMinY(rect);
         BOOL siblingInHorizontal = [inHorizontal containsObject:view];
         if (!CGAffineTransformIsIdentity(view.transform) ||
             (view.layer.mask && view.layer.mask != record.mask) ||
-            height < 20 || height > view.bounds.size.height + 160 ||
+            height < 20 || (!isRecycledLeaf && height > view.bounds.size.height + 160) ||
             CGRectGetWidth(rect) < CGRectGetWidth(root.bounds) * 0.8 ||
             (!siblingInHorizontal &&
              (CGRectGetMinX(rect) < -2 || CGRectGetMaxX(rect) > CGRectGetMaxX(root.bounds) + 2))) continue;
+        if (isRecycledLeaf) {
+            CGFloat baseH = (record && record.resizedLeaf && HGNear(view.frame.size.height, record.appliedFrame.size.height)) ?
+                record.originalFrame.size.height : view.bounds.size.height;
+            CGRect baseBounds = view.bounds;
+            baseBounds.size.height = baseH;
+            CGRect baseInRoot = [view convertRect:baseBounds toView:root];
+            CGFloat curDeficit = MAX(0.0, rootMaxY - CGRectGetMaxY(baseInRoot));
+            CGFloat extra = MIN(160.0, MAX(pinnedDeficit, curDeficit));
+            if (extra > 1.0 && baseH >= 120.0) {
+                if (!record) {
+                    record = [HGMineClipRecord new]; [records setObject:record forKey:view];
+                }
+                [active addObject:view];
+                [record applyLeafViewport:(UIScrollView *)view extra:extra];
+                continue;
+            }
+        }
         if (!record) {
             // A non-clipping wrapper needs no material or geometry mutation.
             if (!view.clipsToBounds) continue;
             record = [HGMineClipRecord new]; [records setObject:record forKey:view];
         }
         [active addObject:view];
-        [record apply:view height:height movingViewport:(view != scroll && HGMineMovingViewport(view))];
+        [record apply:view height:height movingViewport:moving];
     }
     for (UIView *view in records.keyEnumerator.allObjects) {
         if (![active containsObject:view]) { [[records objectForKey:view] restore:view]; [records removeObjectForKey:view]; }
@@ -305,6 +430,16 @@ static void HGInstallMineClip(void) {
     }
     Class listContainerCls = objc_lookUpClass("FQRJXCategoryListContainerView");
     if (listContainerCls) {
+        SEL layoutSel = @selector(layoutSubviews);
+        Method lm = class_getInstanceMethod(listContainerCls, layoutSel);
+        if (lm && !strcmp(method_getTypeEncoding(lm), "v16@0:8")) {
+            void (*origLayout)(id, SEL) = (void *)method_getImplementation(lm);
+            HGReplaceMethod(listContainerCls, layoutSel, "v16@0:8", imp_implementationWithBlock(^(UIView *container) {
+                origLayout(container, layoutSel);
+                UIScrollView *outer = HGMineOuterScrollForView(container);
+                if (outer) HGApplyMineClip(outer);
+            }));
+        }
         SEL scrollSel = @selector(scrollViewDidScroll:);
         Method sm = class_getInstanceMethod(listContainerCls, scrollSel);
         if (sm && !strcmp(method_getTypeEncoding(sm), "v24@0:8@16")) {
@@ -326,6 +461,21 @@ static void HGInstallMineClip(void) {
                     if (outer) HGApplyMineClip(outer);
                 }));
             }
+        }
+    }
+    for (NSString *subVCName in @[@"SSMyUser637VideoSubViewController", @"SSVideoSeries649RecentViewController",
+                                   @"SSMyUserSubscribeSubViewController", @"SSMyUserFollowUpdateTabViewController"]) {
+        Class subCls = objc_lookUpClass(subVCName.UTF8String);
+        if (![subCls isSubclassOfClass:UIViewController.class]) continue;
+        SEL layoutSel = @selector(viewDidLayoutSubviews);
+        Method lm = class_getInstanceMethod(subCls, layoutSel);
+        if (lm && !strcmp(method_getTypeEncoding(lm), "v16@0:8")) {
+            void (*origLayout)(id, SEL) = (void *)method_getImplementation(lm);
+            HGReplaceMethod(subCls, layoutSel, "v16@0:8", imp_implementationWithBlock(^(UIViewController *vc) {
+                origLayout(vc, layoutSel);
+                UIScrollView *outer = HGMineOuterScrollForView(vc.viewIfLoaded);
+                if (outer) HGApplyMineClip(outer);
+            }));
         }
     }
 }

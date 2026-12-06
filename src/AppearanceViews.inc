@@ -11,6 +11,8 @@ static BOOL HGAUsesNativeGlass(NSString *style) {
 @property(nonatomic) CGFloat overlayOpacity;
 @property(nonatomic,strong) UIColor *overlayColor;
 @property(nonatomic) BOOL interactiveGlass;
+@property(nonatomic) BOOL localTouchFeedback;
+@property(nonatomic) BOOL localPressed;
 @property(nonatomic) BOOL untintedGlass;
 @property(nonatomic) BOOL panelSurface;
 @property(nonatomic) BOOL lightContourRim;
@@ -22,8 +24,10 @@ static BOOL HGAUsesNativeGlass(NSString *style) {
 @property(nonatomic,copy) NSSet<UIGestureRecognizer *> *ownedFlexRecognizers;
 - (void)requestMaterialRefresh;
 - (void)restoreOwnedFlexRecognizers;
+- (void)setLocalPressed:(BOOL)pressed animated:(BOOL)animated;
 @end
 static NSHashTable<HGAAppearanceMaterial *> *HGASharedFlexMaterials;
+static NSHashTable<HGAAppearanceMaterial *> *HGALocalTouchMaterials;
 // Only the backing pixels enter this filter. Comment text, avatars and the
 // composer stay in the ordinary view hierarchy above the material.
 static CALayer *HGACreateGaussianBackdrop(void) {
@@ -98,6 +102,35 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     }
     [self setNeedsLayout];
 }
+- (void)setLocalTouchFeedback:(BOOL)localTouchFeedback {
+    if(_localTouchFeedback==localTouchFeedback)return;
+    _localTouchFeedback=localTouchFeedback;
+    if(localTouchFeedback) {
+        if(!HGALocalTouchMaterials)HGALocalTouchMaterials=[NSHashTable weakObjectsHashTable];
+        [HGALocalTouchMaterials addObject:self];
+    } else {
+        [HGALocalTouchMaterials removeObject:self];
+        [self setLocalPressed:NO animated:NO];
+    }
+}
+- (void)setLocalPressed:(BOOL)pressed animated:(BOOL)animated {
+    if(_localPressed==pressed)return;
+    _localPressed=pressed;
+    CGAffineTransform next=pressed ? CGAffineTransformMakeScale(1.08,1.08) : CGAffineTransformIdentity;
+    if(!animated || !self.window) {
+        self.transform=next;
+        return;
+    }
+    if(pressed) {
+        [UIView animateWithDuration:0.09 delay:0
+            options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction|UIViewAnimationOptionCurveEaseOut
+            animations:^{ self.transform=next; } completion:nil];
+    } else {
+        [UIView animateWithDuration:0.24 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.4
+            options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
+            animations:^{ self.transform=next; } completion:nil];
+    }
+}
 - (BOOL)usesSharedFlexTouchHost:(UIView *)host {
     if(!host || host==self || !self.window || host.window!=self.window)return NO;
     if(host!=self.superview)return YES;
@@ -136,6 +169,7 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     // replacement is created only after attachment with final, nonzero bounds.
     if(window!=self.window){
         [self restoreOwnedFlexRecognizers];
+        [self setLocalPressed:NO animated:NO];
         [self.gaussianBackdrop removeFromSuperlayer];
         self.gaussianBackdrop=nil;
         self.effect=nil;self.materialSignature=nil;
@@ -310,7 +344,7 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
 @end
 
 static void HGAGateSharedFlexGlassTouches(UIWindow *win,UIEvent *event,BOOL afterSend) {
-    if(!win || !HGASharedFlexMaterials.count)return;
+    if(!win || (!HGASharedFlexMaterials.count && !HGALocalTouchMaterials.count))return;
     NSSet<UITouch *> *touches=[event touchesForWindow:win];
     if(afterSend) {
         BOOL anyActive=NO;
@@ -324,6 +358,20 @@ static void HGAGateSharedFlexGlassTouches(UIWindow *win,UIEvent *event,BOOL afte
                 for(UIGestureRecognizer *gr in mat.ownedFlexRecognizers)
                     if(!gr.enabled)gr.enabled=YES;
             }
+            for(HGAAppearanceMaterial *mat in HGALocalTouchMaterials.allObjects) {
+                if(mat.window==win && mat.localPressed)[mat setLocalPressed:NO animated:YES];
+            }
+        } else if(HGALocalTouchMaterials.count) {
+            for(HGAAppearanceMaterial *mat in HGALocalTouchMaterials.allObjects) {
+                if(mat.window!=win || !mat.localPressed)continue;
+                BOOL inside=NO;
+                for(UITouch *t in touches) {
+                    UITouchPhase ph=t.phase;
+                    if(ph!=UITouchPhaseBegan && ph!=UITouchPhaseMoved && ph!=UITouchPhaseStationary)continue;
+                    if(CGRectContainsPoint(CGRectInset(mat.bounds,-10.0,-10.0),[t locationInView:mat])){inside=YES;break;}
+                }
+                if(!inside)[mat setLocalPressed:NO animated:YES];
+            }
         }
         return;
     }
@@ -332,6 +380,37 @@ static void HGAGateSharedFlexGlassTouches(UIWindow *win,UIEvent *event,BOOL afte
         if(t.phase==UITouchPhaseBegan)[began addObject:t];
     if(!began.count)return;
 
+    if(HGALocalTouchMaterials.count) {
+        NSMutableArray<HGAAppearanceMaterial *> *localCandidates=[NSMutableArray array];
+        for(HGAAppearanceMaterial *mat in HGALocalTouchMaterials.allObjects) {
+            if(mat.localTouchFeedback && mat.window==win && HGAVisible(mat))
+                [localCandidates addObject:mat];
+        }
+        if(localCandidates.count) {
+            NSMutableSet<HGAAppearanceMaterial *> *localHits=[NSMutableSet set];
+            for(UITouch *t in began) {
+                CGPoint ptWin=[t locationInView:win];
+                UIView *hitView=t.view;
+                HGAAppearanceMaterial *winner=nil;
+                CGFloat bestDist=CGFLOAT_MAX;
+                for(HGAAppearanceMaterial *mat in localCandidates) {
+                    if([hitView isKindOfClass:UIControl.class] &&
+                       ![mat isDescendantOfView:hitView] && ![hitView isDescendantOfView:mat.superview])continue;
+                    CGPoint local=[t locationInView:mat];
+                    if(!CGRectContainsPoint(mat.bounds,local))continue;
+                    CGPoint centerWin=[mat convertPoint:CGPointMake(CGRectGetMidX(mat.bounds),CGRectGetMidY(mat.bounds)) toView:win];
+                    CGFloat dx=ptWin.x-centerWin.x,dy=ptWin.y-centerWin.y;
+                    CGFloat distSq=dx*dx+dy*dy;
+                    if(distSq<bestDist){bestDist=distSq;winner=mat;}
+                }
+                if(winner)[localHits addObject:winner];
+            }
+            for(HGAAppearanceMaterial *mat in localCandidates)
+                [mat setLocalPressed:[localHits containsObject:mat] animated:YES];
+        }
+    }
+
+    if(!HGASharedFlexMaterials.count)return;
     NSMutableArray<HGAAppearanceMaterial *> *candidates=[NSMutableArray array];
     for(HGAAppearanceMaterial *mat in HGASharedFlexMaterials.allObjects) {
         if(mat.window==win && mat.ownedFlexRecognizers.count && HGAVisible(mat))
@@ -649,7 +728,7 @@ static void HGARemoveGlass(UIView *view) {
     [state.glass removeFromSuperview];state.glass=nil;
     HGASetGlassHostBackground(view,NO);
 }
-static void HGAInstallGlassInRect(UIView *view,NSString *style,CGRect frame,CGFloat radius,CGFloat opacity) {
+static void HGAInstallGlassInRectWithHost(UIView *view,NSString *style,CGRect frame,CGFloat radius,CGFloat opacity,UIView *flexTouchHost) {
     if(!view.window || CGRectIsEmpty(frame)){HGARemoveGlass(view);return;}
     HGAViewState *state=HGAState(view,YES);
     HGASetGlassHostBackground(view,YES);
@@ -662,7 +741,7 @@ static void HGAInstallGlassInRect(UIView *view,NSString *style,CGRect frame,CGFl
         state.glass.clipsToBounds=YES;
     }
     HGAAppearanceMaterial *glass=state.glass;
-    glass.flexTouchHost=view;
+    glass.flexTouchHost=flexTouchHost;
     if(![glass.style isEqual:style] || fabs(glass.overlayOpacity-opacity)>0.001) {
         glass.style=style;glass.overlayOpacity=opacity;glass.materialSignature=nil;[glass setNeedsLayout];
     }
@@ -678,6 +757,9 @@ static void HGAInstallGlassInRect(UIView *view,NSString *style,CGRect frame,CGFl
     if(glass.superview!=view)[view insertSubview:glass atIndex:0];
     [glass requestMaterialRefresh];
 }
+static void HGAInstallGlassInRect(UIView *view,NSString *style,CGRect frame,CGFloat radius,CGFloat opacity) {
+    HGAInstallGlassInRectWithHost(view,style,frame,radius,opacity,view);
+}
 static void HGAInstallGlass(UIView *view,NSString *style,CGFloat radius,CGFloat opacity) {
     HGAInstallGlassInRect(view,style,view.bounds,radius,opacity);
 }
@@ -690,11 +772,12 @@ static void HGAInstallFlatPlaybackButton(UIView *view,CGRect frame) {
     // The solid glyph keeps its contrast as the video beneath it changes.
     HGASetGlassOverlay(view,[UIColor colorWithWhite:0.16 alpha:UIAccessibilityIsReduceTransparencyEnabled() ? 1 : 0.74]);
 }
-static void HGAConfigureButtonGlassWithAppearance(HGAAppearanceMaterial *glass,NSString *style,UIUserInterfaceStyle appearance) {
+static void HGAConfigureButtonGlassWithAppearanceInteractive(HGAAppearanceMaterial *glass,NSString *style,UIUserInterfaceStyle appearance,BOOL interactive) {
     BOOL liquid=[style isEqual:@"clear"] || [style isEqual:@"regular"];
     glass.untintedGlass=liquid;
     if(!liquid) glass.clipsToBounds=YES;
-    glass.interactiveGlass=liquid;
+    glass.interactiveGlass=liquid && interactive;
+    glass.localTouchFeedback=!interactive;
     if(glass.overrideUserInterfaceStyle!=appearance) {
         glass.overrideUserInterfaceStyle=appearance;
         if(@available(iOS 17.0,*))[glass updateTraitsIfNeeded];
@@ -703,10 +786,16 @@ static void HGAConfigureButtonGlassWithAppearance(HGAAppearanceMaterial *glass,N
         UIColor.secondarySystemBackgroundColor : UIColor.clearColor;
     [glass requestMaterialRefresh];
 }
-static void HGAInstallButtonGlassWithAppearance(UIView *view,NSString *style,CGRect frame,CGFloat radius,UIUserInterfaceStyle appearance) {
-    HGAInstallGlassInRect(view,style,frame,radius,0);
+static void HGAConfigureButtonGlassWithAppearance(HGAAppearanceMaterial *glass,NSString *style,UIUserInterfaceStyle appearance) {
+    HGAConfigureButtonGlassWithAppearanceInteractive(glass,style,appearance,YES);
+}
+static void HGAInstallButtonGlassWithAppearanceHost(UIView *view,NSString *style,CGRect frame,CGFloat radius,UIUserInterfaceStyle appearance,UIView *pressHost,BOOL interactive) {
+    HGAInstallGlassInRectWithHost(view,style,frame,radius,0,interactive ? pressHost : nil);
     HGAAppearanceMaterial *glass=HGAState(view,NO).glass;
-    if(glass)HGAConfigureButtonGlassWithAppearance(glass,style,appearance);
+    if(glass)HGAConfigureButtonGlassWithAppearanceInteractive(glass,style,appearance,interactive);
+}
+static void HGAInstallButtonGlassWithAppearance(UIView *view,NSString *style,CGRect frame,CGFloat radius,UIUserInterfaceStyle appearance) {
+    HGAInstallButtonGlassWithAppearanceHost(view,style,frame,radius,appearance,view,YES);
 }
 static void HGAInstallButtonGlass(UIView *view,NSString *style,CGRect frame,CGFloat radius) {
     HGAInstallButtonGlassWithAppearance(view,style,frame,radius,UIUserInterfaceStyleDark);
@@ -1505,6 +1594,7 @@ static void HGAApplyTypography(UIView *root) {
     }
 }
 
+static BOOL HGAPadKeepFullscreenOnLandscapeSplit(UIView *canvas, CGFloat *outSplitWidth);
 #include "AppearancePlayer.inc"
 static NSDictionary<NSString *,NSString *> *HGAPanelControllers(void) {
     static NSDictionary<NSString *,NSString *> *controllers;
@@ -1620,6 +1710,515 @@ static BOOL HGAPadOwnerInTabController(UIViewController *owner) {
     return NO;
 }
 
+static char HGAPadSplitAppearingKey, HGAPadSplitDismissedUntilKey, HGAPadSplitClipStateKey, HGAPadSplitSavedFrameKey;
+static char HGAPadLastClosedSplitCommentKey, HGAPadPushedDramaTagKey;
+static CFTimeInterval HGAPadDramaReturnGuardUntil;
+
+static void HGAStripLayerGeometryAnimations(CALayer *layer) {
+    if(!layer)return;
+    NSArray<NSString *> *keys=layer.animationKeys;
+    for(NSString *key in keys) {
+        BOOL geom=[key hasPrefix:@"bounds"] || [key hasPrefix:@"position"] || [key isEqual:@"frame"];
+        if(!geom) {
+            CAAnimation *anim=[layer animationForKey:key];
+            if([anim isKindOfClass:CAPropertyAnimation.class]) {
+                NSString *kp=((CAPropertyAnimation *)anim).keyPath;
+                geom=[kp hasPrefix:@"bounds"] || [kp hasPrefix:@"position"] || [kp isEqual:@"frame"];
+            }
+        }
+        if(geom)[layer removeAnimationForKey:key];
+    }
+    for(CALayer *sub in layer.sublayers) {
+        NSArray<NSString *> *subKeys=sub.animationKeys;
+        for(NSString *key in subKeys) {
+            if([key hasPrefix:@"bounds"] || [key hasPrefix:@"position"] || [key isEqual:@"frame"])
+                [sub removeAnimationForKey:key];
+        }
+    }
+}
+
+static void HGAStripViewExpandAnimations(UIView *view) {
+    if(!view)return;
+    HGAStripLayerGeometryAnimations(view.layer);
+    Class playerCls=objc_lookUpClass("FQVPlayer");
+    Class rendererCls=objc_lookUpClass("TTPlayerView");
+    Class metalCls=objc_lookUpClass("TTMetalView");
+    for(UIView *node in HGADescendants(view,32)) {
+        if(node==view)continue;
+        if((playerCls && [node isKindOfClass:playerCls]) ||
+           (rendererCls && [node isKindOfClass:rendererCls]) ||
+           (metalCls && [node isKindOfClass:metalCls]))
+            HGAStripLayerGeometryAnimations(node.layer);
+    }
+    UIView *cover=HGReadObjectGetter(view,"coverImageView");
+    if([cover isKindOfClass:UIView.class])HGAStripLayerGeometryAnimations(cover.layer);
+}
+
+static UIViewController *HGAPadSplitScopeForOwner(UIViewController *owner) {
+    if(!owner)return nil;
+    UIViewController *parent=owner.parentViewController;
+    Class detailCls=objc_lookUpClass("SSShortVideoDetailViewController");
+    Class albumCls=objc_lookUpClass("SSShortVideoAlbumDetailViewController");
+    if((detailCls && [parent isKindOfClass:detailCls]) || (albumCls && [parent isKindOfClass:albumCls]))
+        return parent;
+    return owner;
+}
+
+static UIViewController *HGAPadSplitOwnerForSecondary(UIViewController *secondary) {
+    for(UIViewController *anc=secondary.parentViewController;anc;anc=anc.parentViewController) {
+        if(HGAPadOwnerSupportsVideoLayout(anc))return anc;
+    }
+    return nil;
+}
+
+static UIViewController *HGAPadSplitSecondaryInController(UIViewController *owner,CGFloat *outSplitWidth) {
+    UIViewController *scope=HGAPadSplitScopeForOwner(owner);
+    if(!scope)return nil;
+    UIWindow *win=scope.viewIfLoaded.window;
+    for(UIViewController *p=scope.parentViewController;!win && p;p=p.parentViewController)
+        win=p.viewIfLoaded.window;
+    CGSize ws=win.bounds.size;
+    if(ws.height<600.0 || ws.width<=ws.height)return nil;
+    Class splitCls=objc_lookUpClass("FQVSplitSecondaryViewController");
+    if(!splitCls)return nil;
+    NSMutableArray<UIViewController *> *queue=[scope.childViewControllers mutableCopy];
+    NSUInteger visited=0;
+    while(queue.count && visited<24) {
+        UIViewController *vc=queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        visited++;
+        if([vc isKindOfClass:splitCls]) {
+            NSNumber *appearing=objc_getAssociatedObject(vc,&HGAPadSplitAppearingKey);
+            if(appearing && !appearing.boolValue)continue;
+            UIView *v=vc.viewIfLoaded;
+            if(v && v.window==win && !v.hidden && v.alpha>0.01 && !CGRectIsEmpty(v.bounds)) {
+                CGRect inWin=[v convertRect:v.bounds toView:win];
+                CGFloat panelW=CGRectGetWidth(inWin);
+                if(panelW>=180.0 && panelW<=ws.width*0.55) {
+                    CGFloat minX=CGRectGetMinX(inWin);
+                    if(minX>=ws.width*0.45 && minX<ws.width-60.0) {
+                        if(outSplitWidth)*outSplitWidth=minX;
+                        return vc;
+                    }
+                    if(appearing.boolValue) {
+                        CGFloat splitW=ws.width-panelW;
+                        if(splitW>=ws.width*0.45 && splitW<ws.width-60.0) {
+                            if(outSplitWidth)*outSplitWidth=splitW;
+                            return vc;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if(vc.childViewControllers.count)[queue addObjectsFromArray:vc.childViewControllers];
+    }
+    return nil;
+}
+
+static BOOL HGAPadSplitRecentlyDismissed(UIViewController *owner) {
+    UIViewController *scope=HGAPadSplitScopeForOwner(owner);
+    NSNumber *until=objc_getAssociatedObject(owner,&HGAPadSplitDismissedUntilKey) ?:
+        (scope && scope!=owner ? objc_getAssociatedObject(scope,&HGAPadSplitDismissedUntilKey) : nil);
+    return until && CACurrentMediaTime()<until.doubleValue;
+}
+
+static BOOL HGAPadKeepFullscreenOnLandscapeSplitForOwner(UIViewController *owner,UIWindow *window,CGFloat *outSplitWidth) {
+    if(!owner || !window || !HGAppearanceEnabled() || HGAppearanceFlag(@"player.landscapeSplitMovesVideo"))return NO;
+    CGSize ws=window.bounds.size;
+    if(ws.height<600.0 || ws.width<=ws.height)return NO;
+    if(!HGAPadOwnerSupportsVideoLayout(owner) || HGAPadNativeListRotation(owner) ||
+       HGAPadWindowHasNativeRotation(window))return NO;
+    return HGAPadSplitSecondaryInController(owner,outSplitWidth)!=nil;
+}
+
+static BOOL HGAPadKeepFullscreenOnLandscapeSplit(UIView *canvas,CGFloat *outSplitWidth) {
+    if(!canvas || !canvas.window)return NO;
+    return HGAPadKeepFullscreenOnLandscapeSplitForOwner(HGAOwner(canvas),canvas.window,outSplitWidth);
+}
+
+static BOOL HGAPadShouldDisableFrameAnimation(UIView *view,CGRect previous,CGRect target) {
+    UIWindow *win=view.window;
+    if(!win || !NSThread.isMainThread || CGRectEqualToRect(previous,target))return NO;
+    CGSize ws=win.bounds.size;
+    if(ws.height<600.0 || ws.width<=ws.height || HGAPadWindowHasNativeRotation(win))return NO;
+    UIView *canvas=HGAPlayerCanvas(view);
+    UIViewController *owner=HGAOwner(canvas ?: view);
+    if(HGAPadNativeListRotation(owner))return NO;
+    if(HGAPadKeepFullscreenOnLandscapeSplit(canvas,NULL))return YES;
+    if(target.size.width<ws.width*0.50)return NO;
+    if(previous.size.width<10.0)return YES;
+    if(fabs(previous.size.width-ws.height)<=14.0 && target.size.width>previous.size.width+40.0)return YES;
+    if(!HGAPadSplitRecentlyDismissed(owner) &&
+       target.size.width>previous.size.width+80.0 && target.size.height>previous.size.height+40.0)return YES;
+    return NO;
+}
+
+static void HGAStripPadColdExpandIfNeeded(UIView *view) {
+    UIWindow *win=view.window;
+    if(!win || !NSThread.isMainThread)return;
+    CGSize ws=win.bounds.size;
+    if(ws.height<600.0 || ws.width<=ws.height || HGAPadWindowHasNativeRotation(win))return;
+    UIView *canvas=HGAPlayerCanvas(view);
+    UIViewController *owner=HGAOwner(canvas ?: view);
+    if(HGAPadNativeListRotation(owner))return;
+    BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplit(canvas,NULL);
+    if(!keepSplitFull && (HGAPadSplitRecentlyDismissed(owner) || HGAPadSplitSecondaryInController(owner,NULL)!=nil))return;
+    CALayer *layer=view.layer;
+    if(layer.animationKeys.count) {
+        CALayer *pres=layer.presentationLayer;
+        CGFloat modelW=CGRectGetWidth(layer.bounds);
+        CGFloat presW=pres ? CGRectGetWidth(pres.bounds) : 0.0;
+        if(keepSplitFull || (modelW>=ws.width*0.80 && presW>0.0 && presW<modelW-40.0)) {
+            HGAStripViewExpandAnimations(view);
+            return;
+        }
+    }
+    if(keepSplitFull) {
+        for(UIView *sub in view.subviews) {
+            if(sub.layer.animationKeys.count)HGAStripLayerGeometryAnimations(sub.layer);
+        }
+    }
+}
+
+static CGRect HGAPadExpandSplitRect(CGRect rect,CGFloat splitW,CGSize fullPage,CGSize window) {
+    if(splitW<window.width*0.45 || splitW>=window.width-40.0 ||
+       fullPage.width<window.width-2.0 || rect.size.width<=0 || rect.size.height<=0)return rect;
+    // Full-split container / full-height rect anchored at x=0 with split width.
+    if(fabs(rect.origin.x)<=2.0 && fabs(rect.size.width-splitW)<=14.0) {
+        if(fabs(rect.origin.y)<=2.0 && fabs(rect.size.height-fullPage.height)<=160.0 &&
+           rect.size.height>=fullPage.height-2.0)
+            return CGRectMake(0,0,fullPage.width,rect.size.height);
+        if(rect.size.width>rect.size.height+1.0) {
+            CGFloat scale=MIN(fullPage.width/rect.size.width,fullPage.height/rect.size.height);
+            CGSize fitted=CGSizeMake(rect.size.width*scale,rect.size.height*scale);
+            return CGRectMake((fullPage.width-fitted.width)*0.5,(fullPage.height-fitted.height)*0.5,
+                fitted.width,fitted.height);
+        }
+    }
+    // Portrait / narrow video centered inside the left split pane: keep centered on full screen.
+    if(rect.size.width<splitW-12.0 && fabs(CGRectGetMidX(rect)-splitW*0.5)<=14.0) {
+        return CGRectMake((fullPage.width-rect.size.width)*0.5,rect.origin.y,rect.size.width,rect.size.height);
+    }
+    return rect;
+}
+
+static void HGAPadSetSplitClipOverride(UIView *view,BOOL desiredClips,BOOL active) {
+    if(!view)return;
+    NSArray<NSNumber *> *saved=objc_getAssociatedObject(view,&HGAPadSplitClipStateKey);
+    if(!active) {
+        if(saved.count==2) {
+            BOOL orig=saved[0].boolValue, applied=saved[1].boolValue;
+            if(view.clipsToBounds==applied)view.clipsToBounds=orig;
+            objc_setAssociatedObject(view,&HGAPadSplitClipStateKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return;
+    }
+    BOOL orig=saved.count==2 ? saved[0].boolValue : view.clipsToBounds;
+    if(view.clipsToBounds!=desiredClips)view.clipsToBounds=desiredClips;
+    objc_setAssociatedObject(view,&HGAPadSplitClipStateKey,@[@(orig),@(desiredClips)],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void HGAPadSyncSplitPlayerFrames(UIView *canvas,UICollectionViewCell *cell,BOOL keepSplitFull,CGFloat splitW) {
+    if(!canvas || !canvas.window)return;
+    CGSize ws=canvas.window.bounds.size;
+    Class playerCls=objc_lookUpClass("FQVPlayer");
+    if(!playerCls)return;
+    CGFloat fullW=ws.width;
+    CGFloat fullH=CGRectGetHeight(canvas.bounds);
+    BOOL narrowCanvas=CGRectGetWidth(canvas.bounds)<fullW-2.0;
+    HGAPadSetSplitClipOverride(canvas,NO,keepSplitFull && narrowCanvas);
+    if(cell)HGAPadSetSplitClipOverride(cell,YES,keepSplitFull && narrowCanvas);
+    if(cell.contentView)HGAPadSetSplitClipOverride(cell.contentView,NO,keepSplitFull && narrowCanvas);
+
+    for(UIView *child in canvas.subviews) {
+        BOOL isPlayer=[child isKindOfClass:playerCls];
+        UIView *nestedPlayer=nil;
+        if(!isPlayer && child.class==UIView.class) {
+            for(UIView *grand in child.subviews) {
+                if([grand isKindOfClass:playerCls]){nestedPlayer=grand;break;}
+            }
+        }
+        if(!isPlayer && !nestedPlayer)continue;
+        NSArray<UIView *> *targets=nestedPlayer ? @[child,nestedPlayer] : @[child];
+        if(keepSplitFull) {
+            if(nestedPlayer)HGAPadSetSplitClipOverride(child,NO,YES);
+            for(UIView *t in targets) {
+                CGRect cur=t.frame;
+                if(fabs(cur.origin.x)<=2.0 && fabs(cur.origin.y)<=2.0 &&
+                   cur.size.width>=ws.width*0.45 && cur.size.width<fullW-2.0 &&
+                   cur.size.height>=fullH-160.0) {
+                    if(!objc_getAssociatedObject(t,&HGAPadSplitSavedFrameKey))
+                        objc_setAssociatedObject(t,&HGAPadSplitSavedFrameKey,[NSValue valueWithCGRect:cur],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    CGRect target=CGRectMake(0,0,fullW,cur.size.height);
+                    HGAStripLayerGeometryAnimations(t.layer);
+                    t.frame=target;
+                    [t setNeedsLayout];
+                }
+            }
+        } else {
+            if(nestedPlayer)HGAPadSetSplitClipOverride(child,NO,NO);
+            for(UIView *t in targets) {
+                NSValue *savedVal=objc_getAssociatedObject(t,&HGAPadSplitSavedFrameKey);
+                if(!savedVal)continue;
+                objc_setAssociatedObject(t,&HGAPadSplitSavedFrameKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                if(splitW>=ws.width*0.45 && splitW<fullW-40.0 && fabs(CGRectGetWidth(t.frame)-fullW)<=2.0) {
+                    CGRect restored=t.frame;
+                    restored.size.width=splitW;
+                    t.frame=restored;
+                    if([t isKindOfClass:playerCls]) {
+                        HGAPadInvokeVoidIfPresent(t,"updatePlayerLayout");
+                        HGAPadInvokeVoidIfPresent(t,"refreshPlayerViewLayout");
+                        Class rendererCls=objc_lookUpClass("TTPlayerView");
+                        for(UIView *sub in t.subviews) {
+                            if(!rendererCls || ![sub isKindOfClass:rendererCls])continue;
+                            CGRect sf=sub.frame;
+                            if(sf.size.width>splitW+2.0 && sf.size.height>0) {
+                                CGFloat scale=splitW/sf.size.width;
+                                CGSize fitted=CGSizeMake(splitW,sf.size.height*scale);
+                                sub.frame=CGRectMake(0,(t.bounds.size.height-fitted.height)*0.5,fitted.width,fitted.height);
+                                if(HGAPadRendererHasOnlyMetalSubviews(sub)) {
+                                    for(UIView *m in sub.subviews)m.frame=sub.bounds;
+                                }
+                            } else if(sf.size.width<splitW-12.0 && fabs(CGRectGetMidX(sf)-fullW*0.5)<=14.0) {
+                                sub.frame=CGRectMake((splitW-sf.size.width)*0.5,sf.origin.y,sf.size.width,sf.size.height);
+                            }
+                        }
+                    }
+                    [t setNeedsLayout];
+                }
+            }
+        }
+    }
+}
+
+static BOOL HGAPadIsPushedDramaController(UIViewController *vc) {
+    if(!vc || !HGAPadOwnerSupportsVideoLayout(vc) || HGAPadOwnerInTabController(vc))return NO;
+    return vc.navigationController!=nil || vc.presentingViewController!=nil;
+}
+
+static UIViewController *HGAPadFindHomeTabController(UIWindow *window) {
+    UIViewController *root=window.rootViewController;
+    if(!root)return nil;
+    Class tabCtrlCls=objc_lookUpClass("SSTabBarController");
+    NSMutableArray<UIViewController *> *queue=[NSMutableArray arrayWithObject:root];
+    NSUInteger visited=0;
+    while(queue.count && visited<16) {
+        UIViewController *vc=queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        visited++;
+        if((tabCtrlCls && [vc isKindOfClass:tabCtrlCls]) || [vc isKindOfClass:UITabBarController.class])
+            return vc;
+        if([vc isKindOfClass:UINavigationController.class]) {
+            for(UIViewController *item in ((UINavigationController *)vc).viewControllers)
+                if(![queue containsObject:item])[queue addObject:item];
+        }
+        for(UIViewController *child in vc.childViewControllers)
+            if(![queue containsObject:child])[queue addObject:child];
+    }
+    return nil;
+}
+
+static BOOL HGAPadTopControllerIsPushedDrama(UIWindow *window) {
+    UIViewController *root=window.rootViewController;
+    if(!root)return NO;
+    UIViewController *top=root;
+    if([root isKindOfClass:UINavigationController.class])
+        top=((UINavigationController *)root).topViewController ?: root;
+    while(top.presentedViewController && !top.presentedViewController.isBeingDismissed)
+        top=top.presentedViewController;
+    if(HGAPadIsPushedDramaController(top))return YES;
+    for(UIViewController *child in top.childViewControllers) {
+        if(HGAPadIsPushedDramaController(child))return YES;
+    }
+    return NO;
+}
+
+static void HGAPadClearDramaReturnGuardOnTouch(UIWindow *window) {
+    if(HGAPadDramaReturnGuardUntil>0 && window && !HGAPadTopControllerIsPushedDrama(window))
+        HGAPadDramaReturnGuardUntil=0;
+}
+
+static UIViewController *HGAPadSplitHostedCommentController(UIViewController *secondary) {
+    if(!secondary)return nil;
+    NSMutableArray<UIViewController *> *queue=[secondary.childViewControllers mutableCopy];
+    NSUInteger visited=0;
+    while(queue.count && visited<12) {
+        UIViewController *vc=queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        visited++;
+        if([HGAPanelKind(vc) isEqual:@"comment"])return vc;
+        if(vc.childViewControllers.count)[queue addObjectsFromArray:vc.childViewControllers];
+    }
+    return nil;
+}
+
+static BOOL HGAPadCloseSplitCommentOnSecondary(UIViewController *secondary) {
+    if(!secondary || !secondary.isViewLoaded)return NO;
+    UIView *secView=secondary.view;
+    UIWindow *win=secView.window;
+    if(!win || secView.hidden || secView.alpha<=0.01)return NO;
+    CGSize ws=win.bounds.size;
+    if(ws.height<600.0 || ws.width<=ws.height)return NO;
+    UIViewController *commentVC=HGAPadSplitHostedCommentController(secondary);
+    if(!commentVC || !commentVC.isViewLoaded)return NO;
+    CFTimeInterval now=CACurrentMediaTime();
+    NSNumber *last=objc_getAssociatedObject(secondary,&HGAPadLastClosedSplitCommentKey);
+    if(last && now-last.doubleValue<0.15)return NO;
+    UIView *root=commentVC.view;
+    UIButton *closeBtn=nil;
+    CGFloat bestScore=CGFLOAT_MAX;
+    for(UIView *node in HGADescendants(root,48)) {
+        if(![node isKindOfClass:UIButton.class] || node.hidden || node.alpha<=0.01 || !node.userInteractionEnabled)
+            continue;
+        CGRect r=[node convertRect:node.bounds toView:root];
+        if(CGRectGetMinX(r)<-2.0 || CGRectGetMinX(r)>48.0 ||
+           CGRectGetMinY(r)<-2.0 || CGRectGetMinY(r)>48.0 ||
+           CGRectGetWidth(r)<20.0 || CGRectGetWidth(r)>64.0 ||
+           CGRectGetHeight(r)<20.0 || CGRectGetHeight(r)>64.0)continue;
+        UIButton *btn=(UIButton *)node;
+        __block BOOL hasHandler=btn.allTargets.count>0;
+        if(!hasHandler) {
+            [btn enumerateEventHandlers:^(UIAction * _Nullable action,id _Nullable target,SEL _Nullable sel,
+                                          UIControlEvents events,BOOL *stop) {
+                (void)events;
+                if(action || (target && sel)){hasHandler=YES;*stop=YES;}
+            }];
+        }
+        if(!hasHandler)continue;
+        CGFloat score=CGRectGetMinX(r)+CGRectGetMinY(r);
+        if(score<bestScore){bestScore=score;closeBtn=btn;}
+    }
+    if(!closeBtn)return NO;
+    objc_setAssociatedObject(secondary,&HGAPadLastClosedSplitCommentKey,@(now),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [UIView performWithoutAnimation:^{
+        if(closeBtn.allTargets.count)
+            [closeBtn sendActionsForControlEvents:UIControlEventTouchUpInside];
+        else
+            [closeBtn sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    }];
+    return YES;
+}
+
+static void HGAPadCloseHomeFeedSplitCommentsInWindow(UIWindow *window) {
+    if(!window)return;
+    CGSize ws=window.bounds.size;
+    if(ws.height<600.0 || ws.width<=ws.height)return;
+    UIViewController *tabCtrl=HGAPadFindHomeTabController(window);
+    if(!tabCtrl)return;
+    Class splitCls=objc_lookUpClass("FQVSplitSecondaryViewController");
+    if(!splitCls)return;
+    NSMutableArray<UIViewController *> *queue=[tabCtrl.childViewControllers mutableCopy];
+    NSUInteger visited=0;
+    while(queue.count && visited<48) {
+        UIViewController *vc=queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        visited++;
+        if([vc isKindOfClass:splitCls]) {
+            HGAPadCloseSplitCommentOnSecondary(vc);
+            continue;
+        }
+        if(vc.childViewControllers.count)[queue addObjectsFromArray:vc.childViewControllers];
+    }
+}
+
+static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas);
+static void HGAPadRepairCellPoster(UIView *canvas);
+static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment);
+
+static void HGAPadReconcileOwnerSplitLayout(UIViewController *owner) {
+    if(!owner || !owner.isViewLoaded || !owner.view.window)return;
+    Class cellViewCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
+    Class playerCls=objc_lookUpClass("FQVPlayer");
+    if(!cellViewCls)return;
+    for(UIView *node in HGADescendants(owner.view,96)) {
+        if(![node isKindOfClass:cellViewCls])continue;
+        HGAPadReconcileShortVideoCellSubtree(node);
+        HGAPadRepairCellPoster(node);
+        UIView *media=HGAViewGetter(node,"vPlayer",node);
+        if(playerCls && [media isKindOfClass:playerCls])HGAPadRepairMountedMedia(media,YES);
+        for(UIView *sub in HGADescendants(node,32)) {
+            if([NSStringFromClass(sub.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(sub))
+                HGAApplyFullScreen(sub);
+        }
+        HGRefreshVideoBackdropForPlayer(node);
+    }
+}
+
+static void HGAPadHandleSplitSecondaryLifecycle(UIViewController *secondary,SEL selector) {
+    if(!secondary || !NSThread.isMainThread)return;
+    UIViewController *owner=HGAPadSplitOwnerForSecondary(secondary);
+    if(selector==@selector(viewWillAppear:) || selector==@selector(viewDidAppear:)) {
+        objc_setAssociatedObject(secondary,&HGAPadSplitAppearingKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UIWindow *win=secondary.viewIfLoaded.window ?: owner.viewIfLoaded.window;
+        if(win && HGAPadSplitHostedCommentController(secondary)) {
+            if(!HGAPadOwnerInTabController(secondary)) {
+                HGAPadCloseHomeFeedSplitCommentsInWindow(win);
+            } else if(HGAPadTopControllerIsPushedDrama(win) || CACurrentMediaTime()<HGAPadDramaReturnGuardUntil) {
+                HGAPadCloseSplitCommentOnSecondary(secondary);
+            }
+        }
+    } else if(selector==@selector(viewWillDisappear:) || selector==@selector(viewDidDisappear:)) {
+        objc_setAssociatedObject(secondary,&HGAPadSplitAppearingKey,@NO,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if(selector==@selector(viewWillDisappear:) && owner) {
+            NSNumber *until=@(CACurrentMediaTime()+0.80);
+            objc_setAssociatedObject(owner,&HGAPadSplitDismissedUntilKey,until,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            UIViewController *scope=HGAPadSplitScopeForOwner(owner);
+            if(scope && scope!=owner)
+                objc_setAssociatedObject(scope,&HGAPadSplitDismissedUntilKey,until,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+    if(owner)HGAPadReconcileOwnerSplitLayout(owner);
+}
+
+static UIWindow *HGAPadActiveWindowForHomeTab(void) {
+    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if(![scene isKindOfClass:UIWindowScene.class])continue;
+        for(UIWindow *w in ((UIWindowScene *)scene).windows) {
+            if(!w.hidden && w.bounds.size.height>=600.0 && w.bounds.size.width>w.bounds.size.height &&
+               HGAPadFindHomeTabController(w))
+                return w;
+        }
+    }
+    return nil;
+}
+
+static void HGAPadHandleDramaControllerLifecycle(UIViewController *vc,SEL selector) {
+    if(!vc || !NSThread.isMainThread)return;
+    UIWindow *win=vc.viewIfLoaded.window ?: vc.navigationController.viewIfLoaded.window ?:
+        vc.presentingViewController.viewIfLoaded.window ?: HGAPadActiveWindowForHomeTab();
+    if(!win)return;
+    CGSize ws=win.bounds.size;
+    if(ws.height<600.0 || ws.width<=ws.height)return;
+    BOOL pushedDrama=HGAPadIsPushedDramaController(vc);
+    if(pushedDrama)
+        objc_setAssociatedObject(vc,&HGAPadPushedDramaTagKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    BOOL wasPushedDrama=pushedDrama || [objc_getAssociatedObject(vc,&HGAPadPushedDramaTagKey) boolValue];
+    if(wasPushedDrama && !HGAPadOwnerInTabController(vc)) {
+        if(selector==@selector(viewWillAppear:)) {
+            HGAPadCloseHomeFeedSplitCommentsInWindow(win);
+        } else if(selector==@selector(viewWillDisappear:) || selector==@selector(viewDidDisappear:)) {
+            BOOL leaving=vc.isMovingFromParentViewController || vc.isBeingDismissed ||
+                (vc.navigationController ? ![vc.navigationController.viewControllers containsObject:vc] :
+                 (!vc.presentingViewController && !vc.parentViewController));
+            if(leaving) {
+                HGAPadDramaReturnGuardUntil=CACurrentMediaTime()+0.65;
+                HGAPadCloseHomeFeedSplitCommentsInWindow(win);
+                __weak UIWindow *weakWin=win;
+                dispatch_async(dispatch_get_main_queue(),^{
+                    UIWindow *live=weakWin;
+                    if(live && CACurrentMediaTime()<HGAPadDramaReturnGuardUntil && !HGAPadTopControllerIsPushedDrama(live))
+                        HGAPadCloseHomeFeedSplitCommentsInWindow(live);
+                });
+            }
+        }
+    } else if(([vc isKindOfClass:objc_lookUpClass("SSVideoSeriesFeedViewController")] || HGAPadOwnerInTabController(vc)) &&
+              (selector==@selector(viewWillAppear:) || selector==@selector(viewDidAppear:)) &&
+              CACurrentMediaTime()<HGAPadDramaReturnGuardUntil) {
+        HGAPadCloseHomeFeedSplitCommentsInWindow(win);
+    }
+}
+
 static BOOL HGAPadLandscapeCenteringActive(void) {
     return HGAppearanceEnabled() && !HGAppearanceFlag(@"player.fullscreen");
 }
@@ -1686,8 +2285,8 @@ static CGRect HGAPadLandscapeVideoRect(CGRect native,CGSize page,CGSize window) 
     return CGRectMake((page.width-fitted.width)*0.5,(page.height-fitted.height)*0.5,fitted.width,fitted.height);
 }
 
-static CGRect HGAPadFeedPlayerRect(UIView *view,CGRect native) {
-    if(native.size.width<300 || fabs(native.origin.x)>2 || !NSThread.isMainThread) return native;
+static CGRect HGAPadFeedPlayerRectWithSplitOption(UIView *view,CGRect native,BOOL allowSplitExpand) {
+    if(native.size.width<120 || !NSThread.isMainThread) return native;
     CGSize window=view.window.bounds.size;
     if(window.height<600 || window.width<=window.height) return native;
     UIView *canvas=HGAPlayerCanvas(view);
@@ -1695,33 +2294,60 @@ static CGRect HGAPadFeedPlayerRect(UIView *view,CGRect native) {
     UIViewController *owner=HGAOwner(canvas);
     if(!HGAPadOwnerSupportsVideoLayout(owner) ||
        HGAPadNativeListRotation(owner) || HGAppearancePlayerIsTransferring(view)) return native;
+    CGFloat splitW=0;
+    BOOL keepSplitFull=allowSplitExpand && HGAPadKeepFullscreenOnLandscapeSplit(canvas,&splitW);
+    if(!keepSplitFull && (native.size.width<300 || fabs(native.origin.x)>2)) return native;
     CGSize page=canvas.bounds.size;
+    CGSize effectivePage=keepSplitFull ? CGSizeMake(window.width,page.height) : page;
     UIView *carrier=view;
     if([view isKindOfClass:objc_lookUpClass("TTPlayerView")]) {
         carrier=view.superview;
         if(![carrier isKindOfClass:objc_lookUpClass("FQVPlayer")])return native;
     }
-    if((carrier!=canvas && fabs(CGRectGetWidth(carrier.bounds)-page.width)>2) ||
+    BOOL carrierWidthOK=(carrier==canvas) || fabs(CGRectGetWidth(carrier.bounds)-page.width)<=2 ||
+        (keepSplitFull && (fabs(CGRectGetWidth(carrier.bounds)-window.width)<=2 || fabs(CGRectGetWidth(carrier.bounds)-splitW)<=14));
+    if(!carrierWidthOK ||
        !CGAffineTransformIsIdentity(carrier.transform) ||
        !CGAffineTransformIsIdentity(view.transform) || !CGAffineTransformIsIdentity(canvas.transform))return native;
     CGRect corrected=native;
-    if(native.size.width>=600 && fabs(native.size.width-window.height)<=1 &&
-       fabs(page.width-window.width)<=1) {
-        corrected=HGAPadLandscapeVideoRect(native,page,window);
+    if(keepSplitFull) {
+        corrected=HGAPadExpandSplitRect(corrected,splitW,effectivePage,window);
     }
-    CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(canvas,owner,page,window);
-    return HGAPadCenterLandscapeWideRect(corrected,page,window,targetH);
+    if(corrected.size.width>=600 && fabs(corrected.size.width-window.height)<=1 &&
+       fabs(effectivePage.width-window.width)<=1 && fabs(corrected.origin.x)<=2) {
+        corrected=HGAPadLandscapeVideoRect(corrected,effectivePage,window);
+    }
+    CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(canvas,owner,effectivePage,window);
+    return HGAPadCenterLandscapeWideRect(corrected,effectivePage,window,targetH);
+}
+
+static CGRect HGAPadFeedPlayerRect(UIView *view,CGRect native) {
+    return HGAPadFeedPlayerRectWithSplitOption(view,native,YES);
 }
 
 static CGRect HGAPadMetalPictureRect(UIView *renderer,CGRect picture) {
     CGSize size=renderer.bounds.size;
-    if(picture.size.width<300 || picture.size.height<=0 || fabs(picture.origin.x)>2 ||
+    if(picture.size.width<120 || picture.size.height<=0 ||
        ![renderer isKindOfClass:objc_lookUpClass("TTPlayerView")] || renderer.layer.mask)return picture;
     UIView *canvas=HGAPlayerCanvas(renderer);
     if(!canvas || !renderer.window)return picture;
     CGSize window=renderer.window.bounds.size;
     if(window.height<600 || window.width<=window.height)return picture;
-    if(size.width>picture.size.width+1 && picture.size.width>=600) {
+    CGFloat splitW=0;
+    BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplit(canvas,&splitW);
+    if(!keepSplitFull && (picture.size.width<300 || fabs(picture.origin.x)>2))return picture;
+    if(keepSplitFull && fabs(size.width-window.width)<=2.0) {
+        CGRect expanded=HGAPadExpandSplitRect(picture,splitW,size,window);
+        if(!CGRectEqualToRect(expanded,picture)) {
+            UIViewController *owner=HGAOwner(canvas);
+            if(fabs(size.height-canvas.bounds.size.height)<=2 && HGAPadOwnerSupportsVideoLayout(owner)) {
+                CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(canvas,owner,CGSizeMake(window.width,canvas.bounds.size.height),window);
+                return HGAPadCenterLandscapeWideRect(expanded,size,window,targetH);
+            }
+            return expanded;
+        }
+    }
+    if(size.width>picture.size.width+1 && picture.size.width>=600 && fabs(picture.origin.x)<=2) {
         CGRect oldViewport=CGRectMake(0,0,picture.size.width,canvas.bounds.size.height);
         CGRect page=HGAPadFeedPlayerRect(renderer,oldViewport);
         if(fabs(page.size.width-size.width)<=1 && !CGRectEqualToRect(oldViewport,page)) {
@@ -1738,7 +2364,7 @@ static CGRect HGAPadMetalPictureRect(UIView *renderer,CGRect picture) {
                 CGRect scaled=CGRectMake((size.width-fitted.width)/2,(size.height-fitted.height)/2,fitted.width,fitted.height);
                 UIViewController *owner=HGAOwner(canvas);
                 if(fabs(size.height-canvas.bounds.size.height)<=2 && HGAPadOwnerSupportsVideoLayout(owner)) {
-                    CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(canvas,owner,canvas.bounds.size,window);
+                    CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(canvas,owner,CGSizeMake(size.width,canvas.bounds.size.height),window);
                     return HGAPadCenterLandscapeWideRect(scaled,size,window,targetH);
                 }
                 return scaled;
@@ -1746,12 +2372,13 @@ static CGRect HGAPadMetalPictureRect(UIView *renderer,CGRect picture) {
         }
     }
     // Full-canvas TTPlayerView hosting a top-shifted wide TTMetalView subview.
-    if(HGAPadLandscapeCenteringActive() && fabs(size.width-canvas.bounds.size.width)<=2 &&
+    if(HGAPadLandscapeCenteringActive() && fabs(picture.origin.x)<=2 &&
+       (fabs(size.width-canvas.bounds.size.width)<=2 || (keepSplitFull && fabs(size.width-window.width)<=2)) &&
        fabs(size.height-canvas.bounds.size.height)<=2 && fabs(picture.size.width-size.width)<=2) {
         UIViewController *owner=HGAOwner(canvas);
         if(HGAPadOwnerSupportsVideoLayout(owner) && !HGAPadNativeListRotation(owner) &&
            !HGAppearancePlayerIsTransferring(renderer)) {
-            CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(canvas,owner,canvas.bounds.size,window);
+            CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(canvas,owner,CGSizeMake(size.width,canvas.bounds.size.height),window);
             return HGAPadCenterLandscapeWideRect(picture,size,window,targetH);
         }
     }
@@ -1788,13 +2415,20 @@ static void HGAPadRepairCellPoster(UIView *canvas) {
             CGRect before=holder.frame, after=HGAPadFeedPlayerRect(canvas,before);
             if(!CGRectEqualToRect(before,after)) {
                 BOOL fills=CGRectEqualToRect(cover.frame,holder.bounds);
+                HGAStripLayerGeometryAnimations(holder.layer);
                 holder.frame=after;
-                if(fills)cover.frame=holder.bounds;
+                if(fills) {
+                    HGAStripLayerGeometryAnimations(cover.layer);
+                    cover.frame=holder.bounds;
+                }
             }
         }
         CGRect native=[holder convertRect:cover.frame toView:canvas];
         CGRect target=HGAPadFeedPlayerRect(canvas,native);
-        if(!CGRectEqualToRect(target,native))cover.frame=[canvas convertRect:target toView:holder];
+        if(!CGRectEqualToRect(target,native)) {
+            HGAStripLayerGeometryAnimations(cover.layer);
+            cover.frame=[canvas convertRect:target toView:holder];
+        }
         [CATransaction commit];
     }];
 }
@@ -1810,11 +2444,18 @@ static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
     }
     CGSize size=player.bounds.size;
     if(size.width<window.width*0.50 || size.width>window.width+2)return;
+    UIView *canvas=HGAPlayerCanvas(player);
+    CGFloat splitW=0;
+    BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplit(canvas,&splitW);
     BOOL wantsCenter=HGAPadLandscapeCenteringActive();
     if(!attachment && CGSizeEqualToSize(state.checkedLandscapePage,size)) {
         BOOL hasRepairableChild=NO;
         for(UIView *child in player.subviews) {
             CGRect f=child.frame;
+            if(keepSplitFull && ((fabs(f.origin.x)<=2 && fabs(f.size.width-splitW)<=14) ||
+               (f.size.width<splitW-12 && fabs(CGRectGetMidX(f)-splitW*0.5)<=14))) {
+                hasRepairableChild=YES;break;
+            }
             if(fabs(f.origin.x)>2)continue;
             if(fabs(f.size.width-window.height)<=1) {hasRepairableChild=YES;break;}
             if(wantsCenter && f.size.width>f.size.height+1.0 && fabs(f.size.width-size.width)<=2.0 &&
@@ -1824,10 +2465,11 @@ static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
         }
         if(!hasRepairableChild)return;
     }
-    UIView *canvas=HGAPlayerCanvas(player);
     UIViewController *owner=HGAOwner(canvas);
+    BOOL sizeMatchesCanvas=CGSizeEqualToSize(canvas.bounds.size,size) ||
+        (keepSplitFull && fabs(size.width-window.width)<=2.0 && fabs(size.height-canvas.bounds.size.height)<=2.0);
     if(!HGAPadOwnerSupportsVideoLayout(owner) ||
-       !CGSizeEqualToSize(canvas.bounds.size,size) || HGAPadNativeListRotation(owner) ||
+       !sizeMatchesCanvas || HGAPadNativeListRotation(owner) ||
        HGAppearancePlayerIsTransferring(player))return;
     HGAPlayerState(player,YES).checkedLandscapePage=size;
     UIView *cover=HGReadObjectGetter(player,"coverImageView");
@@ -1843,14 +2485,20 @@ static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
             BOOL eligibleTarget=renderer || child==cover || [cover isDescendantOfView:child] ||
                 child==HGReadObjectGetter(player,"playerViewMaskView") || child==HGReadObjectGetter(player,"playerViewContainerView");
             BOOL stalePortraitWidth=fabs(current.size.width-window.height)<=1 && fabs(current.origin.x)<=1;
+            BOOL splitCandidate=keepSplitFull && ((fabs(current.size.width-splitW)<=14 && fabs(current.origin.x)<=2) ||
+                (current.size.width<splitW-12 && fabs(CGRectGetMidX(current)-splitW*0.5)<=14));
             BOOL wideLandscapeCandidate=wantsCenter && current.size.width>current.size.height+1.0 &&
                 fabs(current.origin.x)<=2.0 && fabs(current.size.width-size.width)<=2.0;
-            if(eligibleTarget && (stalePortraitWidth || wideLandscapeCandidate)) {
+            if(eligibleTarget && (stalePortraitWidth || splitCandidate || wideLandscapeCandidate)) {
                 CGRect target=HGAPadFeedPlayerRect(renderer ? child : player,current);
                 if(!CGRectEqualToRect(current,target)) {
                     BOOL posterFills=cover.superview==child && CGRectEqualToRect(cover.frame,child.bounds);
+                    HGAStripLayerGeometryAnimations(child.layer);
                     child.frame=target;
-                    if(posterFills)cover.frame=child.bounds;
+                    if(posterFills) {
+                        HGAStripLayerGeometryAnimations(cover.layer);
+                        cover.frame=child.bounds;
+                    }
                     [child setNeedsLayout];
                     if(renderer)updatedRendererFrame=target;
                 }
@@ -1859,14 +2507,17 @@ static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
                 for(UIView *surface in child.subviews) {
                     if(!surface.layer.mask && CGAffineTransformIsIdentity(surface.transform)) {
                         CGRect old=surface.frame, fitted=HGAPadMetalPictureRect(child,old);
-                        if(!CGRectEqualToRect(old,fitted))surface.frame=fitted;
+                        if(!CGRectEqualToRect(old,fitted)) {
+                            HGAStripLayerGeometryAnimations(surface.layer);
+                            surface.frame=fitted;
+                        }
                     }
                 }
             }
         }
         [CATransaction commit];
     }];
-    if(!CGRectIsNull(updatedRendererFrame)) {
+    if(!CGRectIsNull(updatedRendererFrame) && !keepSplitFull) {
         UIView *hud=HGAViewGetter(canvas,"vPlayerControlView",canvas);
         SEL setFrameSel=sel_registerName("setPlayerViewFrame:");
         if(hud && HGAMethodHasEncoding(object_getClass(hud),setFrameSel,"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")) {
@@ -1911,15 +2562,21 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
             }
             CGRect cvBounds=sub.bounds;
             if(CGRectGetWidth(cvBounds)<600.0 || CGRectGetHeight(cvBounds)<500.0)continue;
+            CGFloat splitW=0;
+            BOOL splitVisible=HGAPadSplitSecondaryInController(HGAOwner(sub),&splitW)!=nil;
+            BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplit(sub,&splitW);
+            HGAPadSyncSplitPlayerFrames(sub,cell,keepSplitFull,splitW);
             BOOL cellChildrenChanged=NO;
             for(UIView *child in sub.subviews) {
                 BOOL isControl=HGAIsBottomControl(child) || (baseControlCls && [child isKindOfClass:baseControlCls]);
                 BOOL isPlayer=playerCls && [child isKindOfClass:playerCls];
                 BOOL isPlainWrapper=(child.class==UIView.class);
                 if(!(isControl || isPlayer || isPlainWrapper))continue;
-                if(fabs(child.frame.origin.x)<1.0 && fabs(child.frame.origin.y)<1.0 && CGRectGetWidth(child.frame)>=600.0 &&
+                if(!splitVisible &&
+                   fabs(child.frame.origin.x)<1.0 && fabs(child.frame.origin.y)<1.0 && CGRectGetWidth(child.frame)>=600.0 &&
                    (fabs(CGRectGetWidth(child.frame)-CGRectGetWidth(cvBounds))>2.0 ||
                     fabs(CGRectGetHeight(child.frame)-CGRectGetHeight(cvBounds))>2.0)) {
+                    HGAStripLayerGeometryAnimations(child.layer);
                     child.frame=cvBounds;
                     [child setNeedsLayout];
                     if(isControl)[child layoutIfNeeded];
@@ -1932,13 +2589,15 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                         [child setNeedsLayout];
                         [child layoutIfNeeded];
                     }
-                    HGAPadRepairMountedMedia(child,NO);
+                    HGAPadRepairMountedMedia(child,keepSplitFull);
                 } else if(isPlainWrapper && playerCls) {
                     for(UIView *grand in child.subviews) {
                         if(![grand isKindOfClass:playerCls])continue;
-                        if(fabs(grand.frame.origin.x)<1.0 && fabs(grand.frame.origin.y)<1.0 && CGRectGetWidth(grand.frame)>=600.0 &&
+                        if(!splitVisible &&
+                           fabs(grand.frame.origin.x)<1.0 && fabs(grand.frame.origin.y)<1.0 && CGRectGetWidth(grand.frame)>=600.0 &&
                            (fabs(CGRectGetWidth(grand.frame)-CGRectGetWidth(cvBounds))>2.0 ||
                             fabs(CGRectGetHeight(grand.frame)-CGRectGetHeight(cvBounds))>2.0)) {
+                            HGAStripLayerGeometryAnimations(grand.layer);
                             grand.frame=cvBounds;
                             HGAPadInvokeVoidIfPresent(grand,"updatePlayerLayout");
                             HGAPadInvokeVoidIfPresent(grand,"refreshPlayerViewLayout");
@@ -1946,7 +2605,7 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                             [grand layoutIfNeeded];
                             cellChildrenChanged=YES;
                         }
-                        HGAPadRepairMountedMedia(grand,NO);
+                        HGAPadRepairMountedMedia(grand,keepSplitFull);
                     }
                 }
             }
@@ -1969,20 +2628,36 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
 // The first cell may be detached when the host caches a video frame. The
 // owning list already knows its scene and the page height reserved for tabs.
 static CGRect HGAPadInitialVideoRect(id component,CGRect native) {
-    if(native.size.width<300 || fabs(native.origin.x)>2 || !NSThread.isMainThread)return native;
+    if(native.size.width<120 || !NSThread.isMainThread)return native;
     UIViewController *owner=HGReadObjectGetter(component,"viewController");
     if(!HGAPadOwnerSupportsVideoLayout(owner))return native;
     UIWindow *window=owner.viewIfLoaded.window;
     for(UIViewController *parent=owner.parentViewController;!window && parent;parent=parent.parentViewController)
         window=parent.viewIfLoaded.window;
-    CGSize scene=HGAPadEffectiveSceneBounds(window).size;
+    CGRect sceneRect=HGAPadEffectiveSceneBounds(window);
+    CGSize scene=CGRectIsNull(sceneRect) ? window.bounds.size : sceneRect.size;
     if(scene.height<600 || scene.width<=scene.height || HGAPadNativeListRotation(owner))return native;
+    CGFloat splitW=0;
+    BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplitForOwner(owner,window,&splitW);
+    if(!keepSplitFull && (native.size.width<300 || fabs(native.origin.x)>2))return native;
     id params=HGReadObjectGetter(component,"canvasParams");
     SEL sizeGetter=sel_registerName("videoSize");
     Method method=class_getInstanceMethod(object_getClass(params),sizeGetter);
     CGSize measured=CGSizeZero;
     BOOL hasMeasured=method && !strcmp(method_getTypeEncoding(method),"{CGSize=dd}16@0:8");
     if(hasMeasured)measured=((CGSize(*)(id,SEL))objc_msgSend)(params,sizeGetter);
+    if(keepSplitFull) {
+        CGSize rootSize=owner.viewIfLoaded ? owner.viewIfLoaded.bounds.size : scene;
+        CGFloat pageH=scene.height;
+        if(hasMeasured && measured.height>=500.0)
+            pageH=HGAPadPageHeight(scene.width,scene.height,measured.height);
+        else if(rootSize.height>=scene.height-160.0 && rootSize.height<=scene.height+2.0)
+            pageH=rootSize.height;
+        CGSize fullPage=CGSizeMake(scene.width,pageH);
+        CGRect expanded=HGAPadExpandSplitRect(native,splitW,fullPage,scene);
+        CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(nil,owner,fullPage,scene);
+        return HGAPadCenterLandscapeWideRect(expanded,fullPage,scene,targetH);
+    }
     if(native.size.width>=600 && fabs(native.size.width-scene.height)<=1 &&
        hasMeasured && (fabs(measured.width-scene.width)<=1 || fabs(measured.width-scene.height)<=1)) {
         CGSize page=CGSizeMake(scene.width,HGAPadPageHeight(scene.width,scene.height,measured.height));
@@ -2020,10 +2695,14 @@ static CGRect HGAPadAvoidanceFrame(id component,CGRect defaultFrame,CGRect resul
         window=parent.viewIfLoaded.window;
     CGSize win=window ? window.bounds.size : CGSizeZero;
     if(win.height>=600.0 && win.width>win.height) {
-        if(!HGAPadLandscapeCenteringActive() || HGAPadNativeListRotation(owner))return result;
-        if(result.size.width<=result.size.height+1.0 || fabs(result.origin.x)>2.0)return result;
+        if(HGAPadNativeListRotation(owner))return result;
+        CGFloat splitW=0;
+        BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplitForOwner(owner,window,&splitW);
+        if(!keepSplitFull && !HGAPadLandscapeCenteringActive())return result;
+        if(!keepSplitFull && (result.size.width<=result.size.height+1.0 || fabs(result.origin.x)>2.0))return result;
         CGSize rootSize=owner.viewIfLoaded ? owner.viewIfLoaded.bounds.size : win;
-        CGFloat pageW=(result.size.width>=win.width*0.50 && result.size.width<=win.width+2.0) ? result.size.width : rootSize.width;
+        CGFloat pageW=keepSplitFull ? win.width :
+            ((result.size.width>=win.width*0.50 && result.size.width<=win.width+2.0) ? result.size.width : rootSize.width);
         CGFloat pageH=win.height;
         id params=HGReadObjectGetter(component,"canvasParams");
         SEL sizeGetter=sel_registerName("videoSize");
@@ -2035,8 +2714,9 @@ static CGRect HGAPadAvoidanceFrame(id component,CGRect defaultFrame,CGRect resul
             pageH=rootSize.height;
         }
         CGSize page=CGSizeMake(pageW,pageH);
+        CGRect adjusted=keepSplitFull ? HGAPadExpandSplitRect(result,splitW,page,win) : result;
         CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(nil,owner,page,win);
-        return HGAPadCenterLandscapeWideRect(result,page,win,targetH);
+        return HGAPadCenterLandscapeWideRect(adjusted,page,win,targetH);
     }
     if(win.height<900.0 || win.width>=win.height)return result;
     if(defaultFrame.size.width>defaultFrame.size.height &&
@@ -2301,6 +2981,7 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
         void (*refreshPlayerBackdrop)(UIView *) = fromLayout ? HGRefreshVideoBackdropForPlayerLayout :
             HGRefreshVideoBackdropForPlayer;
         if([name isEqual:@"TTMetalView"]){
+            HGAStripPadColdExpandIfNeeded(view);
             if([view.superview isKindOfClass:objc_lookUpClass("TTPlayerView")]) {
                 HGAApplyFullScreen(view.superview);
                 refreshPlayerBackdrop(view.superview);
@@ -2308,8 +2989,10 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
             return;
         }
         if([name isEqual:@"TTPlayerView"]){
+            HGAStripPadColdExpandIfNeeded(view);
             HGAApplyFullScreen(view);
-            if(view.window && HGAPadLandscapeCenteringActive() &&
+            if(view.window &&
+               (HGAPadLandscapeCenteringActive() || HGAPadKeepFullscreenOnLandscapeSplit(HGAPlayerCanvas(view),NULL)) &&
                [view.superview isKindOfClass:objc_lookUpClass("FQVPlayer")])
                 HGAPadRepairMountedMedia(view.superview,NO);
             refreshPlayerBackdrop(view);
@@ -2317,6 +3000,7 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
         }
         if([name isEqual:@"FQVShortVideoPlayerCellView"]){
             if(view.window && MIN(CGRectGetWidth(view.window.bounds),CGRectGetHeight(view.window.bounds))>=600.0) {
+                HGAStripPadColdExpandIfNeeded(view);
                 HGAPadReconcileShortVideoCellSubtree(view);
                 if(CGRectGetWidth(view.window.bounds)>CGRectGetHeight(view.window.bounds)) {
                     HGAPadRepairCellPoster(view);
@@ -2598,6 +3282,7 @@ void HGAppearanceProcessController(UIViewController *controller) {
                 else if(childKind){HGAApplyActionSheet(child.view,childKind);HGAApplyTypography(child.view);}
                 if(child.childViewControllers.count)[queue addObjectsFromArray:child.childViewControllers];
             }
+            HGAPadReconcileOwnerSplitLayout(HGAPadSplitOwnerForSecondary(controller));
             return;
         }
         NSString *kind=HGAPanelKind(controller);
