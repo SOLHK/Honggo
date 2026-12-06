@@ -1431,27 +1431,38 @@ static void HGAApplyTypography(UIView *root) {
             font=[first isKindOfClass:UIFont.class] ? first : nil;
         }
         if(!font)continue;
-        if(inComment && rich.length && !richHasFont && !customEnabled)continue;
+        BOOL multiRunRich=NO;
+        if(rich.length) {
+            NSRange firstRange=NSMakeRange(0,0);
+            [rich attributesAtIndex:0 effectiveRange:&firstRange];
+            multiRunRich=(firstRange.length<rich.length);
+        }
+        if(inComment && rich.length && !richHasFont && multiRunRich && !customEnabled)continue;
         if([view isKindOfClass:UITextField.class] && ([(UITextField *)view isSecureTextEntry] || view.isFirstResponder))continue;
         if([view isKindOfClass:UITextView.class] && ([(UITextView *)view isEditable] || view.isFirstResponder))continue;
         HGATextState *s=objc_getAssociatedObject(view,&HGATextKey);
-        if(s && rich && !HGARichTextMatchesIgnoringAttributes(rich,s.richApplied,HGAColorIgnoredKeys())) {
-            s.richSource=rich;
-            if(!s.applied || ![font isEqual:s.applied]) {
-                s.source=font;
-            } else {
-                id firstRich=[rich attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] ?:
-                    [rich attribute:@"CTFont" atIndex:0 effectiveRange:NULL];
-                if([firstRich isKindOfClass:UIFont.class])s.source=firstRich;
+        BOOL useRich=rich.length>0 && (richHasFont || HGAIsYYLabel(view) || multiRunRich);
+        if(s && !s.richApplied && [font isEqual:s.applied] && !HGAIsYYLabel(view) && !multiRunRich)
+            useRich=NO;
+        if(useRich) {
+            if(s && !HGARichTextMatchesIgnoringAttributes(rich,s.richApplied,HGAColorIgnoredKeys())) {
+                s.richSource=rich;
+                if(!s.applied || ![font isEqual:s.applied]) {
+                    s.source=font;
+                } else {
+                    id firstRich=[rich attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] ?:
+                        [rich attribute:@"CTFont" atIndex:0 effectiveRange:NULL];
+                    if([firstRich isKindOfClass:UIFont.class])s.source=firstRich;
+                }
             }
-        } else if(s && !rich && ![font isEqual:s.applied]) {
+        } else if(s && ![font isEqual:s.applied]) {
             s.source=font;
         }
-        if(!s){s=[HGATextState new];s.source=font;s.richSource=rich;
+        if(!s){s=[HGATextState new];s.source=font;s.richSource=useRich ? rich : nil;
             objc_setAssociatedObject(view,&HGATextKey,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
         s.harmonized=(targetSize>0);
         if(!HGATexts)HGATexts=[NSHashTable weakObjectsHashTable];[HGATexts addObject:view];
-        if(rich.length && s.richSource.length) {
+        if(useRich && s.richSource.length) {
             NSAttributedString *baseRich=[rich isEqual:s.richSource] ? s.richSource :
                 HGARichTextMergeAttributes(rich,s.richSource,HGAFontIgnoredKeys());
             NSMutableAttributedString *copy=[baseRich mutableCopy];

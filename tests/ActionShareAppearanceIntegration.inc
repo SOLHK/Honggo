@@ -1321,6 +1321,9 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
 
         // Comment panel iOS typography harmonization + dark-glass ink coexistence & lossless restoration:
         HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@NO,@"panels.comment":@YES,@"panels.material":@"clear"},nil);
+        FQVTransitionView *typoTrans=[[FQVTransitionView alloc] initWithFrame:root.bounds];
+        typoTrans.backgroundColor=UIColor.blackColor;
+        [root addSubview:typoTrans];
         FQCShortVideoCommentListViewController *typoPanel=[FQCShortVideoCommentListViewController_hmd_subfix_ new];
         [host addChildViewController:typoPanel];[typoPanel loadViewIfNeeded];
         typoPanel.view.frame=CGRectMake(0,root.bounds.size.height-440,root.bounds.size.width,440);
@@ -1363,23 +1366,26 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         [typoBar addSubview:typoPlaceholder];
         [typoPanel.view addSubview:typoHeader];[typoPanel.view addSubview:typoSearch];
         [typoPanel.view addSubview:typoCell];[typoPanel.view addSubview:typoFooter];[typoPanel.view addSubview:typoBar];
-        [root addSubview:typoPanel.view];[typoPanel didMoveToParentViewController:host];
+        [typoTrans addSubview:typoPanel.view];[typoPanel didMoveToParentViewController:host];
         [typoPanel viewDidLayoutSubviews];Layout(typoHeader);Layout(typoSearch);Layout(typoCell);Layout(typoFooter);Layout(typoBar);
         UIFont *harmonizedBodyFont=[typoBody.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
         NSParagraphStyle *harmonizedPS=[typoBody.attributedText attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
         UIColor *harmonizedBodyInk=[typoBody.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
         UIColor *harmonizedMentionInk=[typoBody.attributedText attribute:NSForegroundColorAttributeName atIndex:11 effectiveRange:NULL];
         CGFloat hbW=0;[harmonizedBodyInk getWhite:&hbW alpha:NULL];
-        BOOL commentTypoOK=fabs(typoCount.font.pointSize-15.0)<0.01 &&
-            fabs(typoSearchLbl.font.pointSize-13.0)<0.01 &&
-            fabs(typoAuthor.font.pointSize-12.5)<0.01 &&
+        CGFloat hCount=typoCount.font.pointSize,hSearch=typoSearchLbl.font.pointSize,hAuthor=typoAuthor.font.pointSize;
+        CGFloat hBody=typoBody.font.pointSize,hMeta=typoMeta.font.pointSize,hReply=typoReplyBtn.titleLabel.font.pointSize;
+        CGFloat hExpand=typoExpand.font.pointSize,hPh=typoPlaceholder.font.pointSize;
+        BOOL commentTypoOK=fabs(hCount-15.0)<0.01 &&
+            fabs(hSearch-13.0)<0.01 &&
+            fabs(hAuthor-12.5)<0.01 &&
             fabs(harmonizedBodyFont.pointSize-14.0)<0.01 &&
-            fabs(typoBody.font.pointSize-14.0)<0.01 &&
+            fabs(hBody-14.0)<0.01 &&
             harmonizedPS.minimumLineHeight<24.0 && harmonizedPS.minimumLineHeight>=17.5 &&
-            fabs(typoMeta.font.pointSize-11.5)<0.01 &&
-            fabs(typoReplyBtn.titleLabel.font.pointSize-11.5)<0.01 &&
-            fabs(typoExpand.font.pointSize-12.0)<0.01 &&
-            fabs(typoPlaceholder.font.pointSize-13.5)<0.01 &&
+            fabs(hMeta-11.5)<0.01 &&
+            fabs(hReply-11.5)<0.01 &&
+            fabs(hExpand-12.0)<0.01 &&
+            fabs(hPh-13.5)<0.01 &&
             [harmonizedMentionInk isEqual:UIColor.systemBlueColor] && (!nativeGlass || hbW>0.90);
         HGAppearanceSet(@"panels.comment",@NO,nil);[typoPanel viewDidLayoutSubviews];
         UIColor *restoredBodyInk=[typoBody.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
@@ -1397,14 +1403,13 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
             fabs(typoExpand.font.pointSize-14.0)<0.01 &&
             fabs(typoPlaceholder.font.pointSize-16.0)<0.01;
         if(!(commentTypoOK && commentGlassOffPreservesTypo && commentTypoRestored)) {
-            NSLog(@"BETA9_COMMENT_TYPO ok=%d glassOff=%d restored=%d count=%.2f search=%.2f author=%.2f body=%.2f/%.2f lh=%.2f meta=%.2f reply=%.2f expand=%.2f ph=%.2f rbW=%.2f rBody=%.2f rLH=%.2f",
+            NSLog(@"BETA9_COMMENT_TYPO ok=%d glassOff=%d restored=%d count=%.2f search=%.2f author=%.2f body=%.2f/%.2f lh=%.2f meta=%.2f reply=%.2f expand=%.2f ph=%.2f hbW=%.2f rbW=%.2f rBody=%.2f rLH=%.2f",
                 commentTypoOK,commentGlassOffPreservesTypo,commentTypoRestored,
-                typoCount.font.pointSize,typoSearchLbl.font.pointSize,typoAuthor.font.pointSize,
-                harmonizedBodyFont.pointSize,typoBody.font.pointSize,harmonizedPS.minimumLineHeight,
-                typoMeta.font.pointSize,typoReplyBtn.titleLabel.font.pointSize,typoExpand.font.pointSize,
-                typoPlaceholder.font.pointSize,rbW,restoredBodyFont.pointSize,restoredPS.minimumLineHeight);
+                hCount,hSearch,hAuthor,harmonizedBodyFont.pointSize,hBody,harmonizedPS.minimumLineHeight,
+                hMeta,hReply,hExpand,hPh,hbW,rbW,restoredBodyFont.pointSize,restoredPS.minimumLineHeight);
         }
         [typoPanel.view removeFromSuperview];[typoPanel removeFromParentViewController];
+        [typoTrans removeFromSuperview];
         Check(commentTypoOK && commentGlassOffPreservesTypo && commentTypoRestored,
             @"comment panel harmonizes header/search/author/body/metadata/footer/composer typography cleanly alongside dark-glass ink and restores colors and fonts orthogonally");
     }@finally {
