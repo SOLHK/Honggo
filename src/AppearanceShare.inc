@@ -219,6 +219,7 @@ static BOOL HGASheetNeutralColor(UIColor *color,UITraitCollection *traits,CGFloa
 static void HGARestoreSheetLabel(HGAActionSheetState *state,UILabel *label) {
     HGAActionSheetPlate *ink=[state.labels objectForKey:label];
     if(ink) {
+        BOOL restoreIgnoreCommon=HGAYYGetIgnoreCommonProperties(label);
         NSAttributedString *curText=HGAGetRichText(label);
         BOOL exactRich=ink.appliedText && (curText==ink.appliedText || [curText isEqual:ink.appliedText]);
         BOOL ownedRich=exactRich || (ink.appliedText && HGARichTextMatchesIgnoringAttributes(curText,ink.appliedText,HGAFontIgnoredKeys()));
@@ -233,6 +234,7 @@ static void HGARestoreSheetLabel(HGAActionSheetState *state,UILabel *label) {
         } else if(ownedColor && (!ink.appliedText || !curText)) {
             label.textColor=ink.source;
         }
+        if(restoreIgnoreCommon)HGAYYSetIgnoreCommonProperties(label,YES);
     }
     [state.labels removeObjectForKey:label];
 }
