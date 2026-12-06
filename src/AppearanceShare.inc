@@ -219,7 +219,7 @@ static BOOL HGASheetNeutralColor(UIColor *color,UITraitCollection *traits,CGFloa
 static void HGARestoreSheetLabel(HGAActionSheetState *state,UILabel *label) {
     HGAActionSheetPlate *ink=[state.labels objectForKey:label];
     if(ink) {
-        NSAttributedString *curText=label.attributedText;
+        NSAttributedString *curText=HGAGetRichText(label);
         BOOL exactRich=ink.appliedText && (curText==ink.appliedText || [curText isEqual:ink.appliedText]);
         BOOL ownedRich=exactRich || (ink.appliedText && HGARichTextMatchesIgnoringAttributes(curText,ink.appliedText,HGAFontIgnoredKeys()));
         BOOL ownedColor=ink.applied && [label.textColor isEqual:ink.applied];
@@ -227,8 +227,8 @@ static void HGARestoreSheetLabel(HGAActionSheetState *state,UILabel *label) {
             label.textColor=ink.source;
             if(ink.sourceText) {
                 BOOL sameFonts=HGARichTextMatchesIgnoringAttributes(curText,ink.sourceText,HGAColorIgnoredKeys());
-                if(exactRich && sameFonts)label.attributedText=ink.sourceText;
-                else label.attributedText=HGARichTextMergeAttributes(curText,ink.sourceText,HGAColorIgnoredKeys());
+                if(exactRich && sameFonts)HGAWriteRichText(label,ink.sourceText);
+                else HGAWriteRichText(label,HGARichTextMergeAttributes(curText,ink.sourceText,HGAColorIgnoredKeys()));
             }
         } else if(ownedColor && (!ink.appliedText || !curText)) {
             label.textColor=ink.source;
@@ -259,7 +259,7 @@ static void HGAApplySheetLabel(HGAActionSheetState *state,UILabel *label) {
     if(!state.labels || !label)return;
     HGAActionSheetPlate *ink=[state.labels objectForKey:label];
     UIColor *current=label.textColor;
-    NSAttributedString *text=label.attributedText;
+    NSAttributedString *text=HGAGetRichText(label);
     BOOL exactRich=ink.appliedText && (text==ink.appliedText || [text isEqual:ink.appliedText]);
     BOOL ownedRich=exactRich || (ink.appliedText && HGARichTextMatchesIgnoringAttributes(text,ink.appliedText,HGAFontIgnoredKeys()));
     BOOL ownedColor=ink.applied && [current isEqual:ink.applied];
@@ -328,8 +328,8 @@ static void HGAApplySheetLabel(HGAActionSheetState *state,UILabel *label) {
                 ink.applied=original;
             }
             if(ink.applied && ![label.textColor isEqual:ink.applied])label.textColor=ink.applied;
-            label.attributedText=rewritten;
-            ink.appliedText=[label.attributedText copy];
+            HGAWriteRichText(label,rewritten);
+            ink.appliedText=[HGAGetRichText(label) copy] ?: [rewritten copy];
             return;
         }
         if(hasAnyRunColor) {
@@ -722,16 +722,18 @@ static BOOL HGAIsCommentSurface(UIView *view) {
     return HGAPanelPart(view,HGACommentSurfaces());
 }
 static BOOL HGAIsCommentRow(UIView *view) {
-    static Class cellClass,commonClass,footerClass,introClass;
+    static Class cellClass,commonClass,replyClass,footerClass,introClass;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         cellClass=objc_lookUpClass("FQCShortVideoCommentCell");
         commonClass=objc_lookUpClass("FQCShortVideoCommentCommonCell");
+        replyClass=objc_lookUpClass("FQCShortVideoCommentReplyCell");
         footerClass=objc_lookUpClass("FQCShortVideoCommentSectionFooterView");
         introClass=objc_lookUpClass("FQCShortVideoCommentSeriesIntroCell");
     });
     return (cellClass && [view isKindOfClass:cellClass]) ||
         (commonClass && [view isKindOfClass:commonClass]) ||
+        (replyClass && [view isKindOfClass:replyClass]) ||
         (footerClass && [view isKindOfClass:footerClass]) ||
         (introClass && [view isKindOfClass:introClass]);
 }
@@ -754,6 +756,7 @@ static void HGAEnsureCommentSheetAttached(UIView *view) {
     for(UIViewController *owner=HGAOwner(view);owner;owner=owner.parentViewController) {
         if([HGAPanelKind(owner) isEqual:@"comment"] && owner.isViewLoaded && owner.view.window) {
             HGAApplyActionSheet(owner.view,@"comment");
+            HGAApplyTypography(owner.view);
             return;
         }
     }
@@ -1846,7 +1849,7 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
         if(![[state.plates objectForKey:layer].view isDescendantOfView:surface])HGARestoreSheetPlate(state,layer);
     }
     BOOL compose=NO;
-    NSArray<UIView *> *views=HGADescendants(surface,(comment || episodes) ? 480 : 240);
+    NSArray<UIView *> *views=HGAPanelDescendants(surface,(comment || episodes) ? 960 : 240);
     for(UIView *view in views) {
         if(view==surface || HGAOwnView(view) || view.hidden)continue;
         if(share && [NSStringFromClass(view.class) hasPrefix:@"RKMPandroidx.compose.ui.window.ComposeView"])compose=YES;

@@ -148,9 +148,12 @@
         name:@"leaving Mine restores stationary masks, horizontal pager clipping, and removes the bottom surface extension"];
     [owner removeFromParentViewController];
 
-    // Recycled UICollectionView Mine leaf (iPad 1180x820 pinned deficit = 81pt):
-    // must grow its viewport height + bottom inset + scroll-indicator inset to reach
-    // rootMaxY with native clipsToBounds=YES and mask=nil so cells never pop in as waves.
+    // Recycled UICollectionView Mine leaf inside a stationary subVC.view wrapper
+    // (matching R12/7.4.7 SSMyUser637VideoSubViewController.view -> UICollectionView):
+    // must NEVER mutate UICollectionView.frame or contentInset (which triggers nested
+    // KVO/delegate feedback and 60Hz header oscillation when pulling down to expand),
+    // instead masking the stationary subVC.view wrapper to rootMaxY while releasing
+    // UICollectionView clipping without a moving-bounds layer mask.
     SSMine737KMPViewController *recycledOwner = [SSMine737KMPViewController new];
     UIView *recycledPage = [[SSMine737KMPRootView alloc] initWithFrame:CGRectMake(0, 0, w, h)];
     recycledOwner.view = recycledPage; [self.host addChildViewController:recycledOwner];
@@ -164,30 +167,39 @@
     UIScrollView *recycledPager = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 108, w, h - 253)];
     recycledPager.pagingEnabled = YES; recycledPager.contentSize = CGSizeMake(w * 2, h - 253);
     recycledPager.clipsToBounds = YES;
+    UIView *subVCView = [[UIView alloc] initWithFrame:recycledPager.bounds];
+    subVCView.clipsToBounds = NO;
     UICollectionViewFlowLayout *gridLayout = [UICollectionViewFlowLayout new];
     gridLayout.scrollDirection = UICollectionViewScrollDirectionVertical;
-    UICollectionView *grid = [[UICollectionView alloc] initWithFrame:recycledPager.bounds collectionViewLayout:gridLayout];
+    UICollectionView *grid = [[UICollectionView alloc] initWithFrame:subVCView.bounds collectionViewLayout:gridLayout];
     grid.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     grid.contentInset = UIEdgeInsetsMake(0, 0, 12, 0);
     grid.verticalScrollIndicatorInsets = UIEdgeInsetsMake(0, 0, 12, 0);
     grid.clipsToBounds = YES;
-    CGFloat baseGridH = grid.frame.size.height;
-    CGFloat expectedExtra = h - (64 + (h - 145)); // 81pt deficit to screen bottom
-    [recycledPager addSubview:grid]; [recycledTabs addSubview:recycledPager];
+    CGRect nativeGridFrame = grid.frame;
+    CGFloat expectedWrapperMaskH = h - (64 + 108);
+    [subVCView addSubview:grid]; [recycledPager addSubview:subVCView]; [recycledTabs addSubview:recycledPager];
     [recycledOuter addSubview:recycledTabs]; [recycledPage addSubview:recycledOuter];
     recycledTabs.currentVCScrollView = grid;
     [self.host.view insertSubview:recycledPage belowSubview:self.host.customTabBar];
     [recycledOuter layoutSubviews];
-    BOOL gridExtended = fabs(grid.frame.size.height - (baseGridH + expectedExtra)) < 0.5 &&
-        fabs(grid.contentInset.bottom - (12.0 + expectedExtra)) < 0.5 &&
-        fabs(grid.verticalScrollIndicatorInsets.bottom - (12.0 + expectedExtra)) < 0.5 &&
-        grid.clipsToBounds && grid.layer.mask == nil;
+    // Simulate pulling down from collapsed header (tabs moving from y=64 to y=180) while grid scrolls:
+    recycledTabs.frame = CGRectMake(0, 180, w, h - 145);
+    [grid setContentOffset:CGPointMake(0, 96) animated:NO];
+    [recycledOuter layoutSubviews];
+    BOOL gridUntouched = CGRectEqualToRect(grid.frame, nativeGridFrame) &&
+        UIEdgeInsetsEqualToEdgeInsets(grid.contentInset, UIEdgeInsetsMake(0, 0, 12, 0)) &&
+        UIEdgeInsetsEqualToEdgeInsets(grid.verticalScrollIndicatorInsets, UIEdgeInsetsMake(0, 0, 12, 0));
+    BOOL wrapperMaskedAndGridUnclipped = subVCView.layer.mask != nil && !subVCView.clipsToBounds &&
+        fabs(subVCView.layer.mask.frame.origin.y) < 0.5 &&
+        fabs(subVCView.layer.mask.frame.size.height - (expectedWrapperMaskH - (180 - 64))) < 0.5 &&
+        !grid.clipsToBounds && grid.layer.mask == nil;
     [recycledPage removeFromSuperview];
-    BOOL gridRestored = fabs(grid.frame.size.height - baseGridH) < 0.5 &&
-        fabs(grid.contentInset.bottom - 12.0) < 0.5 &&
-        fabs(grid.verticalScrollIndicatorInsets.bottom - 12.0) < 0.5 &&
+    BOOL gridRestored = CGRectEqualToRect(grid.frame, nativeGridFrame) &&
+        UIEdgeInsetsEqualToEdgeInsets(grid.contentInset, UIEdgeInsetsMake(0, 0, 12, 0)) &&
+        subVCView.layer.mask == nil && !subVCView.clipsToBounds &&
         grid.clipsToBounds && grid.layer.mask == nil;
-    [self check:gridExtended && gridRestored
-        name:@"Mine UICollectionView leaf extends its viewport and bottom insets to screen bottom without CAShapeLayer mask and restores cleanly on exit"];
+    [self check:gridUntouched && wrapperMaskedAndGridUnclipped && gridRestored
+        name:@"Mine UICollectionView preserves native frame and insets during header pull-down while stationary subVC wrapper masks to screen bottom"];
     [recycledOwner removeFromParentViewController];
 }

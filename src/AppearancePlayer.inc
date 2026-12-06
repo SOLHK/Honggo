@@ -77,36 +77,45 @@ static void HGARestorePlayerFill(UIView *render) {
         [CATransaction commit];
     }
 }
+static void HGARegisterPlayerTransitionCompletion(UIView *render,id<UIViewControllerTransitionCoordinator> transition) {
+    HGAPlayerFillState *state=HGAPlayerState(render,YES);
+    if(state.transition==transition)return;
+    state.transition=transition;
+    NSUInteger generation=state.generation;
+    __weak UIView *weakRender=render;
+    __weak UIView *weakParent=render.superview;
+    __weak id<UIViewControllerTransitionCoordinator> weakTransition=transition;
+    // A completion may be retained even when no animation was queued.
+    [transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        UIView *view=weakRender;
+        HGAPlayerFillState *current=HGAPlayerState(view,NO);
+        if(!current || current.transition!=weakTransition || current.generation!=generation)return;
+        current.transition=nil;
+        if(view.window && view.superview==weakParent)[view setNeedsLayout];
+    }];
+}
 static BOOL HGAWaitForPlayerTransition(UIView *render,UIView *canvas) {
     UIViewController *owner=HGAOwner(canvas);
     id<UIViewControllerTransitionCoordinator> transition=owner.transitionCoordinator;
     if(!transition)return NO;
-    // A push/pop slides the containing controllers. Once the borrowed
-    // renderer is attached, it can fill its own canvas during that slide.
-    // Reparenting, rotation and modal presentations retain their native guards.
-    if(CGAffineTransformIsIdentity(transition.targetTransform) &&
-       (transition.presentationStyle==UIModalPresentationNone || transition.presentationStyle==UIModalPresentationCustom) &&
-       HGVideoBackdropIsNavigationTransition(transition,owner)) {
-        UIViewController *from=[transition viewControllerForKey:UITransitionContextFromViewControllerKey];
-        UIViewController *to=[transition viewControllerForKey:UITransitionContextToViewControllerKey];
-        if(from && to && from.presentingViewController!=to && to.presentingViewController!=from)return NO;
+    // Interface rotation updates window/canvas/render bounds inside the rotation
+    // pass without view transforms; keep compositor fill active during rotation
+    // instead of dropping to 1.0x and snapping 1 frame after settlement.
+    if(!CGAffineTransformIsIdentity(transition.targetTransform)) {
+        HGARegisterPlayerTransitionCompletion(render,transition);
+        return NO;
     }
-    HGAPlayerFillState *state=HGAPlayerState(render,YES);
-    if(state.transition!=transition) {
-        state.transition=transition;
-        NSUInteger generation=state.generation;
-        __weak UIView *weakRender=render;
-        __weak UIView *weakParent=render.superview;
-        __weak id<UIViewControllerTransitionCoordinator> weakTransition=transition;
-        // A completion may be retained even when no animation was queued.
-        [transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-            UIView *view=weakRender;
-            HGAPlayerFillState *current=HGAPlayerState(view,NO);
-            if(!current || current.transition!=weakTransition || current.generation!=generation)return;
-            current.transition=nil;
-            if(view.window && view.superview==weakParent)[view setNeedsLayout];
-        }];
+    // A push/pop slides the containing controllers (or lends FQVPlayer to the
+    // dedicated placeholder controller). Once attached, fill its canvas smoothly.
+    if(transition.presentationStyle==UIModalPresentationNone || transition.presentationStyle==UIModalPresentationCustom) {
+        if(canvas && canvas==HGPlayerPlaceholderPage(render.superview))return NO;
+        if(HGVideoBackdropIsNavigationTransition(transition,owner)) {
+            UIViewController *from=[transition viewControllerForKey:UITransitionContextFromViewControllerKey];
+            UIViewController *to=[transition viewControllerForKey:UITransitionContextToViewControllerKey];
+            if(from && to && from.presentingViewController!=to && to.presentingViewController!=from)return NO;
+        }
     }
+    HGARegisterPlayerTransitionCompletion(render,transition);
     return YES;
 }
 static void HGAPreparePlayerTransfer(UIView *view,SEL selector) {
@@ -158,8 +167,7 @@ static BOOL HGAHasKnownPlayerSurface(UIView *render) {
     // size catches up to TTPlayerView.bounds (e.g. closing split comments).
     if(fabs(CGRectGetMinX(a)-CGRectGetMinX(b))>pixel || fabs(CGRectGetMinY(a)-CGRectGetMinY(b))>pixel)return NO;
     if(a.size.width<120 || a.size.height<90 || b.size.width<120 || b.size.height<90)return NO;
-    HGAPlayerFillState *state=HGAPlayerState(render,NO);
-    if(state.ownsFill && a.size.width>a.size.height &&
+    if(a.size.width>a.size.height && b.size.width>b.size.height &&
        a.size.width>=b.size.width*0.45 && a.size.width<=b.size.width*1.65 &&
        a.size.height>=b.size.height*0.45 && a.size.height<=b.size.height*1.65) {
         return YES;
@@ -224,7 +232,12 @@ static void HGAApplyFullScreen(UIView *render) {
     if(!canvas && render.window) {
         UIView *placeholder=HGPlayerPlaceholderPage(render.superview);
         if(placeholder && CGSizeEqualToSize(placeholder.bounds.size,render.window.bounds.size) &&
-           CGRectEqualToRect(render.superview.frame,placeholder.bounds))canvas=placeholder;
+           fabs(CGRectGetMinX(render.superview.frame))<=2.0 &&
+           fabs(CGRectGetMinY(render.superview.frame))<=2.0 &&
+           fabs(CGRectGetWidth(render.superview.frame)-CGRectGetWidth(placeholder.bounds))<=2.0 &&
+           CGRectGetHeight(placeholder.bounds)-CGRectGetHeight(render.superview.frame)>=-2.0 &&
+           CGRectGetHeight(placeholder.bounds)-CGRectGetHeight(render.superview.frame)<=160.0)
+            canvas=placeholder;
     }
     HGAPlayerFillState *canvasState=HGAPlayerState(canvas,NO);
     // Keep the existing preference key so an upgrade preserves the setting,

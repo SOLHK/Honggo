@@ -115,6 +115,44 @@ static NSArray<UIView *> *HGADescendants(UIView *root, NSUInteger budget) {
     }
     return queue;
 }
+// Skips hidden pooled UICollectionReusableView/UITableViewCell subtrees and prioritizes
+// mounted visible cells so 10+ pooled off-screen cells never starve visible panel rows.
+static NSArray<UIView *> *HGAPanelDescendants(UIView *root, NSUInteger budget) {
+    if (!root || !budget) return @[];
+    NSMutableArray *queue = [NSMutableArray arrayWithObject:root];
+    for (NSUInteger i=0; i<queue.count && queue.count<budget; i++) {
+        UIView *node = queue[i];
+        if (HGAOwnView(node)) continue;
+        if (node != root && node.hidden &&
+            ([node isKindOfClass:UICollectionReusableView.class] || [node isKindOfClass:UITableViewCell.class]))
+            continue;
+        BOOL isList = [node isKindOfClass:UICollectionView.class] || [node isKindOfClass:UITableView.class];
+        if (isList) {
+            for (UIView *child in node.subviews) {
+                if (queue.count >= budget) break;
+                if (HGAOwnView(child) || child.hidden) continue;
+                if ([child isKindOfClass:UICollectionReusableView.class] || [child isKindOfClass:UITableViewCell.class])
+                    [queue addObject:child];
+            }
+            for (UIView *child in node.subviews) {
+                if (queue.count >= budget) break;
+                if (HGAOwnView(child) || child.hidden) continue;
+                if (!([child isKindOfClass:UICollectionReusableView.class] || [child isKindOfClass:UITableViewCell.class]))
+                    [queue addObject:child];
+            }
+        } else {
+            for (UIView *child in node.subviews) {
+                if (queue.count >= budget) break;
+                if (HGAOwnView(child)) continue;
+                if (child.hidden && ([child isKindOfClass:UICollectionReusableView.class] ||
+                                     [child isKindOfClass:UITableViewCell.class]))
+                    continue;
+                [queue addObject:child];
+            }
+        }
+    }
+    return queue;
+}
 static BOOL HGAVisible(UIView *view) {
     if (!view.window || CGRectIsEmpty(view.bounds)) return NO;
     for (UIView *node=view; node; node=node.superview)
@@ -510,9 +548,15 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             if(mediaPlayer) {
                 if([(UIView *)object window] && !HGAApplying) {
                     HGAStripPadColdExpandIfNeeded(object);
-                    if(viewLayout || selector==sel_registerName("rebindVideoEnginePlayerView"))
+                    BOOL mediaLayoutOrAttach=viewLayout ||
+                        selector==@selector(didMoveToSuperview) ||
+                        selector==@selector(didMoveToWindow) ||
+                        selector==sel_registerName("rebindVideoEnginePlayerView") ||
+                        selector==sel_registerName("updatePlayerLayout") ||
+                        selector==sel_registerName("refreshPlayerViewLayout");
+                    if(mediaLayoutOrAttach)
                         HGAPadRepairMountedMedia(object,!viewLayout);
-                    if(selector==@selector(layoutSubviews) && HGAppearanceFlag(@"player.fullscreen") &&
+                    if(mediaLayoutOrAttach && HGAppearanceFlag(@"player.fullscreen") &&
                        HGAPlayerLandscapeSize([(UIView *)object window].bounds.size)) {
                         for(UIView *sub in [(UIView *)object subviews])
                             if([NSStringFromClass(sub.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(sub))
@@ -588,6 +632,10 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                     if(playerCanvas)HGAPadRepairCellPoster(object);
                     UIView *media=playerCanvas ? HGReadObjectGetter(object,"vPlayer") : [(UIView *)object superview];
                     if([media isKindOfClass:objc_lookUpClass("FQVPlayer")])HGAPadRepairMountedMedia(media,YES);
+                    if([className isEqual:@"TTPlayerView"] && HGAppearanceFlag(@"player.fullscreen") &&
+                       HGAPlayerLandscapeSize([(UIView *)object window].bounds.size) &&
+                       !HGAppearancePlayerIsTransferring(object))
+                        HGAApplyFullScreen(object);
                     if(playerCanvas && selector==@selector(didMoveToWindow))HGARecordCellPlaybackStart(object);
                     HGRefreshVideoBackdropForPlayer(object);
                     if(wasTransferring)
@@ -603,7 +651,8 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             }
             else if ((selector==@selector(didMoveToWindow) || selector==@selector(didMoveToSuperview)) && [(UIView *)object window]) {
                 HGAApplyCleanView(object);
-                if(episode || HGAIsHeaderView(object) || [className isEqual:@"SSHGBookStoreCategoryTitleView"])
+                if(episode || HGAIsHeaderView(object) || HGAIsCommentRow(object) || HGAIsCommentSurface(object) ||
+                   [className isEqual:@"SSHGBookStoreCategoryTitleView"])
                     HGAppearanceProcessView(object);
                 else [(UIView *)object setNeedsLayout];
             }
@@ -1300,17 +1349,22 @@ void HGInstallAppearance(void) {
             if(class_getInstanceMethod(infoView,sel_registerName("setRightInteractionView:")))
                 HGAHook(infoView,sel_registerName("setRightInteractionView:"),"v24@0:8@16",NO);
         }
-        static IMP originalYYSetAttributedText, originalYYDidMoveToWindow;
+        static IMP originalYYSetAttributedText, originalYYSetTextLayout, originalYYSetText, originalYYDidMoveToWindow;
         Class yyLabelCls=objc_lookUpClass("YYLabel");
         if([yyLabelCls isSubclassOfClass:UIView.class]) {
             void (^syncYYLabel)(UIView *) = ^(UIView *yy) {
-                if(!NSThread.isMainThread || HGAApplying || !yy.window || !HGAppearanceEnabled())return;
-                BOOL wantsTypography=HGAppearanceFlag(@"fonts.enabled") || HGAPlayerHarmonizedTargetSize(yy)>0;
+                if(!NSThread.isMainThread || HGAApplying || !HGAppearanceEnabled())return;
+                BOOL inComment=NO;
+                CGFloat targetSize=HGAPlayerHarmonizedTargetSizeWithCommentFlag(yy,&inComment);
+                if(!yy.window && !(inComment && targetSize>0))return;
+                BOOL wantsTypography=(yy.window && HGAppearanceFlag(@"fonts.enabled")) || targetSize>0;
                 HGAActionSheetState *sheetState=nil;
-                for(UIView *anc=yy.superview;anc;anc=anc.superview) {
-                    HGAActionSheetState *st=objc_getAssociatedObject(anc,&HGAActionSheetKey);
-                    if(st && [yy isDescendantOfView:st.surface] && HGASheetUsesConvertedInk(st)) {
-                        sheetState=st;break;
+                if(yy.window) {
+                    for(UIView *anc=yy.superview;anc;anc=anc.superview) {
+                        HGAActionSheetState *st=objc_getAssociatedObject(anc,&HGAActionSheetKey);
+                        if(st && [yy isDescendantOfView:st.surface] && HGASheetUsesConvertedInk(st)) {
+                            sheetState=st;break;
+                        }
                     }
                 }
                 if(!wantsTypography && !sheetState)return;
@@ -1327,6 +1381,23 @@ void HGInstallAppearance(void) {
                 });
                 originalYYSetAttributedText=HGInstallVerifiedHook(yyLabelCls,@selector(setAttributedText:),"v24@0:8@16",setRichHook,@"appearance");
                 if(!originalYYSetAttributedText)imp_removeBlock(setRichHook);
+            }
+            SEL setTextLayoutSel=sel_registerName("setTextLayout:");
+            if(!originalYYSetTextLayout && class_getInstanceMethod(yyLabelCls,setTextLayoutSel)) {
+                IMP setLayoutHook=imp_implementationWithBlock(^(UIView *yy,id layout) {
+                    ((void(*)(id,SEL,id))originalYYSetTextLayout)(yy,setTextLayoutSel,layout);
+                    syncYYLabel(yy);
+                });
+                originalYYSetTextLayout=HGInstallVerifiedHook(yyLabelCls,setTextLayoutSel,"v24@0:8@16",setLayoutHook,@"appearance");
+                if(!originalYYSetTextLayout)imp_removeBlock(setLayoutHook);
+            }
+            if(!originalYYSetText && class_getInstanceMethod(yyLabelCls,@selector(setText:))) {
+                IMP setTextHook=imp_implementationWithBlock(^(UIView *yy,NSString *txt) {
+                    ((void(*)(id,SEL,id))originalYYSetText)(yy,@selector(setText:),txt);
+                    syncYYLabel(yy);
+                });
+                originalYYSetText=HGInstallVerifiedHook(yyLabelCls,@selector(setText:),"v24@0:8@16",setTextHook,@"appearance");
+                if(!originalYYSetText)imp_removeBlock(setTextHook);
             }
             if(!originalYYDidMoveToWindow) {
                 IMP moveHook=imp_implementationWithBlock(^(UIView *yy) {
@@ -1420,8 +1491,13 @@ void HGInstallAppearance(void) {
                        HGAPadRendererHasOnlyMetalSubviews(surface.superview) &&
                        (keepSplitFull || surface.superview.bounds.size.width>frame.size.width+1 || HGAPadLandscapeCenteringActive()))
                         target=HGAPadMetalPictureRect(surface.superview,frame);
-                    BOOL disableAnim=!CGRectEqualToRect(target,frame) ||
-                        HGAPadShouldDisableFrameAnimation(surface,previous,target);
+                    BOOL isPlaceholder=NO;
+                    UIView *mPage=HGAPadEffectivePlayerPage(surface.superview,&isPlaceholder);
+                    UIWindow *mWin=surface.window;
+                    BOOL inRotation=(mWin && HGAPadWindowHasNativeRotation(mWin)) ||
+                        (!isPlaceholder && HGAPadNativeListRotation(HGAOwner(mPage)));
+                    BOOL disableAnim=!inRotation && (!CGRectEqualToRect(target,frame) ||
+                        HGAPadShouldDisableFrameAnimation(surface,previous,target));
                     if(disableAnim) {
                         [UIView performWithoutAnimation:^{
                             [CATransaction begin];[CATransaction setDisableActions:YES];
@@ -1494,7 +1570,7 @@ void HGInstallAppearance(void) {
                 HGAHook(cls,sel_registerName("setModel:animation:"),"v28@0:8@16B24",NO);
             }
             if([name isEqual:@"FQCShortVideoCommentCommonCell"] || [name isEqual:@"FQCShortVideoCommentCell"] ||
-               [name isEqual:@"FQCShortVideoCommentSeriesIntroCell"]) {
+               [name isEqual:@"FQCShortVideoCommentReplyCell"] || [name isEqual:@"FQCShortVideoCommentSeriesIntroCell"]) {
                 if(class_getInstanceMethod(cls,sel_registerName("configTheme:")))
                     HGAHook(cls,sel_registerName("configTheme:"),"v20@0:8B16",NO);
                 if(class_getInstanceMethod(cls,sel_registerName("setModel:")))
@@ -1665,8 +1741,13 @@ void HGInstallAppearance(void) {
                     IMP update=imp_implementationWithBlock(^(UIView *renderer,CGRect frame) {
                         CGRect previous=renderer.frame;
                         CGRect target=HGAPadFeedPlayerRect(renderer,frame);
-                        BOOL disableAnim=!CGRectEqualToRect(target,frame) ||
-                            HGAPadShouldDisableFrameAnimation(renderer,previous,target);
+                        BOOL isPlaceholder=NO;
+                        UIView *rPage=HGAPadEffectivePlayerPage(renderer,&isPlaceholder);
+                        UIWindow *rWin=renderer.window;
+                        BOOL inRotation=(rWin && HGAPadWindowHasNativeRotation(rWin)) ||
+                            (!isPlaceholder && HGAPadNativeListRotation(HGAOwner(rPage)));
+                        BOOL disableAnim=!inRotation && (!CGRectEqualToRect(target,frame) ||
+                            HGAPadShouldDisableFrameAnimation(renderer,previous,target));
                         if(disableAnim) {
                             [UIView performWithoutAnimation:^{
                                 [CATransaction begin];[CATransaction setDisableActions:YES];
@@ -1688,12 +1769,14 @@ void HGInstallAppearance(void) {
             }
             if([name isEqual:@"FQVPlayer"]) {
                 HGAHook(cls,@selector(willMoveToSuperview:),"v24@0:8@16",NO);
+                HGAHook(cls,@selector(didMoveToSuperview),"v16@0:8",NO);
                 static IMP originalMediaFrame;
                 if (!originalMediaFrame) {
                     IMP update=imp_implementationWithBlock(^(UIView *media,CGRect frame) {
                         CGRect previous=media.frame;
                         CGRect target=frame;
                         UIView *canvas=HGAPlayerCanvas(media);
+                        UIViewController *canvasOwner=HGAOwner(canvas);
                         CGFloat splitW=0;
                         if(canvas && media.window && HGAPadKeepFullscreenOnLandscapeSplit(canvas,&splitW)) {
                             CGFloat winW=media.window.bounds.size.width;
@@ -1705,9 +1788,23 @@ void HGInstallAppearance(void) {
                                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                                 target=CGRectMake(0,0,winW,frame.size.height);
                             }
+                        } else if(canvas && media.window && HGAPadOwnerInTabController(canvasOwner) &&
+                                  !HGAPadSplitSecondaryInController(canvasOwner,NULL)) {
+                            CGSize ws=media.window.bounds.size;
+                            CGRect cvBounds=canvas.bounds;
+                            CGFloat cvW=CGRectGetWidth(cvBounds),cvH=CGRectGetHeight(cvBounds);
+                            if(MIN(ws.width,ws.height)>=600.0 && fabs(ws.width-ws.height)>2.0 &&
+                               cvW>=600.0 && cvH>=500.0 && (cvW>cvH)==(ws.width>ws.height) &&
+                               fabs(cvW-ws.width)<=2.0 && ws.height-cvH>2.0 && ws.height-cvH<=160.0 &&
+                               fabs(frame.origin.x)<=1.0 && fabs(frame.origin.y)<=1.0 &&
+                               fabs(frame.size.width-ws.width)<=2.0 && fabs(frame.size.height-ws.height)<=2.0) {
+                                target=CGRectMake(0,0,cvW,cvH);
+                            }
                         }
-                        BOOL disableAnim=!CGRectEqualToRect(target,frame) ||
-                            HGAPadShouldDisableFrameAnimation(media,previous,target);
+                        BOOL inRotation=(media.window && HGAPadWindowHasNativeRotation(media.window)) ||
+                            HGAPadNativeListRotation(canvasOwner);
+                        BOOL disableAnim=!inRotation && (!CGRectEqualToRect(target,frame) ||
+                            HGAPadShouldDisableFrameAnimation(media,previous,target));
                         if(disableAnim) {
                             [UIView performWithoutAnimation:^{
                                 [CATransaction begin];[CATransaction setDisableActions:YES];

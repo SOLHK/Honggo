@@ -129,12 +129,39 @@
 @implementation FQCShortVideoBottomToolBar @end
 @interface FQCShortVideoNewEditorView : UIView @end
 @implementation FQCShortVideoNewEditorView @end
+@interface HGATestYYTextLayout : NSObject
+@property(nonatomic,copy) NSAttributedString *text;
+@end
+@implementation HGATestYYTextLayout @end
 @interface YYLabel : UIView
 @property(nonatomic,strong) UIFont *font;
 @property(nonatomic,strong) UIColor *textColor;
+@property(nonatomic,copy) NSString *text;
 @property(nonatomic,copy) NSAttributedString *attributedText;
+@property(nonatomic,strong) HGATestYYTextLayout *textLayout;
+@property(nonatomic) BOOL ignoreCommonProperties;
 @end
-@implementation YYLabel @end
+@implementation YYLabel
+- (void)setFont:(UIFont *)font {
+    if(self.ignoreCommonProperties)return;
+    _font=font;
+}
+- (void)setAttributedText:(NSAttributedString *)attributedText {
+    if(self.ignoreCommonProperties)return;
+    _attributedText=[attributedText copy];
+    if(attributedText) {
+        HGATestYYTextLayout *layout=[HGATestYYTextLayout new];
+        layout.text=_attributedText;
+        _textLayout=layout;
+    }
+}
+- (void)setTextLayout:(HGATestYYTextLayout *)textLayout {
+    _textLayout=textLayout;
+    if(!self.ignoreCommonProperties)_attributedText=[textLayout.text copy];
+}
+@end
+@interface SSCommunityUserInfoView : UIView @end
+@implementation SSCommunityUserInfoView @end
 @interface FQCShortVideoCommentContentLabel : YYLabel @end
 @implementation FQCShortVideoCommentContentLabel @end
 @interface FQReadingNavigationBar : UIView
@@ -1412,6 +1439,103 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         [typoTrans removeFromSuperview];
         Check(commentTypoOK && commentGlassOffPreservesTypo && commentTypoRestored,
             @"comment panel harmonizes header/search/author/body/metadata/footer/composer typography cleanly alongside dark-glass ink and restores colors and fonts orthogonally");
+
+        // Repeatedly opening/closing comment panel with 15 hidden pooled cells, detached cell rebinding,
+        // YYLabel ignoreCommonProperties + setTextLayout: (20pt cached layout inside 21.5pt frame),
+        // CTFontRef attributes, and FQCShortVideoCommentReplyCell must NEVER revert to 20pt or clip glyphs:
+        HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@NO,@"panels.comment":@YES,@"panels.material":@"clear"},nil);
+        FQVTransitionView *poolTrans=[[FQVTransitionView alloc] initWithFrame:root.bounds];
+        poolTrans.backgroundColor=UIColor.blackColor;
+        [root addSubview:poolTrans];
+        FQCShortVideoCommentListViewController *poolPanel=[FQCShortVideoCommentListViewController_hmd_subfix_ new];
+        [host addChildViewController:poolPanel];[poolPanel loadViewIfNeeded];
+        poolPanel.view.frame=CGRectMake(0,root.bounds.size.height-440,root.bounds.size.width,440);
+        poolPanel.view.backgroundColor=UIColor.whiteColor;
+        UICollectionViewFlowLayout *poolFlow=[UICollectionViewFlowLayout new];
+        FQCShortVideoCommentListCollectionView *poolList=[[FQCShortVideoCommentListCollectionView alloc]
+            initWithFrame:poolPanel.view.bounds collectionViewLayout:poolFlow];
+        [poolPanel.view addSubview:poolList];
+        // Populate 15 hidden pooled cells (~45 subviews each = 675 hidden nodes) ahead of visible cells:
+        for(NSUInteger p=0;p<15;p++) {
+            FQCShortVideoCommentCell *pooled=[[FQCShortVideoCommentCell alloc] initWithFrame:CGRectMake(0,0,390,84)];
+            pooled.hidden=YES;
+            for(NSUInteger k=0;k<44;k++)[pooled.contentView addSubview:[[UIView alloc] initWithFrame:CGRectMake(0,0,10,10)]];
+            [poolList addSubview:pooled];
+        }
+        // Build visible primary cell ("实在貌美") & reply cell ("回复 用户名 : 一点不像") while detached (window == nil):
+        FQCShortVideoCommentCell *visCell=[[FQCShortVideoCommentCell alloc] initWithFrame:CGRectMake(0,84,390,84)];
+        SSCommunityUserInfoView *visUserInfo=[[SSCommunityUserInfoView alloc] initWithFrame:CGRectMake(52,8,180,22)];
+        YYLabel *visAuthor=[[YYLabel alloc] initWithFrame:visUserInfo.bounds];
+        visAuthor.font=[UIFont systemFontOfSize:16];
+        visAuthor.attributedText=[[NSAttributedString alloc] initWithString:@"无缘机"
+            attributes:@{NSForegroundColorAttributeName:[UIColor colorWithWhite:0.45 alpha:1]}];
+        [visUserInfo addSubview:visAuthor];
+        FQCShortVideoCommentContentLabel *visBody=[[FQCShortVideoCommentContentLabel alloc] initWithFrame:CGRectMake(52,32,290,21.5)];
+        visBody.font=[UIFont systemFontOfSize:20];
+        NSMutableParagraphStyle *tallPS=[NSMutableParagraphStyle new];
+        tallPS.minimumLineHeight=28.0;tallPS.maximumLineHeight=28.0;
+        CTFontRef ctFont20=CTFontCreateWithName(CFSTR("Helvetica"),20.0,NULL);
+        NSDictionary *layoutAttrs20=@{
+            @"CTFont":(__bridge id)ctFont20,
+            NSForegroundColorAttributeName:[UIColor colorWithWhite:0.10 alpha:1],
+            NSParagraphStyleAttributeName:tallPS
+        };
+        if(ctFont20)CFRelease(ctFont20);
+        NSAttributedString *attr20=[[NSAttributedString alloc] initWithString:@"实在貌美" attributes:layoutAttrs20];
+        HGATestYYTextLayout *cachedLayout20=[HGATestYYTextLayout new];
+        cachedLayout20.text=attr20;
+        visBody.ignoreCommonProperties=YES;
+        [visBody setTextLayout:cachedLayout20];
+        [visCell.contentView addSubview:visUserInfo];[visCell.contentView addSubview:visBody];
+
+        FQCShortVideoCommentReplyCell *visReply=[[FQCShortVideoCommentReplyCell alloc] initWithFrame:CGRectMake(0,172,390,76)];
+        FQCShortVideoCommentContentLabel *replyBody=[[FQCShortVideoCommentContentLabel alloc] initWithFrame:CGRectMake(52,28,290,21.5)];
+        replyBody.font=[UIFont systemFontOfSize:19.5];
+        NSMutableAttributedString *replyAttr=[[NSMutableAttributedString alloc] initWithString:@"回复 用户名42608007 : 一点不像"
+            attributes:@{NSForegroundColorAttributeName:[UIColor colorWithWhite:0.12 alpha:1]}];
+        [replyAttr addAttribute:NSForegroundColorAttributeName value:[UIColor colorWithWhite:0.50 alpha:1] range:NSMakeRange(3,11)];
+        replyBody.attributedText=replyAttr;
+        [visReply.contentView addSubview:replyBody];
+
+        BOOL allCyclesHarmonized=YES;
+        for(NSUInteger cycle=0;cycle<4;cycle++) {
+            // Simulate detached cell reuse & rebind before panel attaches to window:
+            [poolPanel.view removeFromSuperview];
+            visBody.ignoreCommonProperties=YES;
+            [visBody setTextLayout:cachedLayout20];
+            [visReply setModel:UIColor.whiteColor];
+            HGAppearanceProcessView(visCell);
+            HGAppearanceProcessView(visReply);
+            if(visCell.superview!=poolList)[poolList addSubview:visCell];
+            if(visReply.superview!=poolList)[poolList addSubview:visReply];
+            [poolTrans addSubview:poolPanel.view];
+            [poolPanel viewWillAppear:NO];[poolPanel viewDidAppear:NO];
+            // Simulate host configTheme: during/after trait update rewriting 20pt textLayout:
+            visBody.ignoreCommonProperties=YES;
+            [visBody setTextLayout:cachedLayout20];
+            [visCell configTheme:YES];
+            [poolPanel viewDidLayoutSubviews];
+
+            NSAttributedString *curVisText=visBody.textLayout.text ?: visBody.attributedText;
+            UIFont *curVisFont=[curVisText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+            NSParagraphStyle *curVisPS=[curVisText attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
+            UIFont *curAuthorFont=[visAuthor.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+            UIFont *curReplyFont=[replyBody.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+            BOOL cycleOK=!visBody.ignoreCommonProperties &&
+                curVisFont!=nil && fabs(curVisFont.pointSize-14.0)<0.01 &&
+                (!curVisPS || curVisPS.minimumLineHeight<=21.0) &&
+                curAuthorFont!=nil && fabs(curAuthorFont.pointSize-12.5)<0.01 &&
+                curReplyFont!=nil && fabs(curReplyFont.pointSize-14.0)<0.01 &&
+                CGColorGetAlpha(visReply.contentView.backgroundColor.CGColor)<0.05;
+            if(!cycleOK)allCyclesHarmonized=NO;
+        }
+        HGAppearanceSet(@"enabled",@NO,nil);
+        BOOL poolRestored=visBody.ignoreCommonProperties &&
+            fabs(replyBody.font.pointSize-19.5)<0.01;
+        [poolPanel.view removeFromSuperview];[poolPanel removeFromParentViewController];
+        [poolTrans removeFromSuperview];
+        Check(allCyclesHarmonized && poolRestored,
+            @"comment panel keeps 14pt/12.5pt typography and unclipped line height across repeated open/close cycles, 15 pooled hidden cells, YYLabel setTextLayout:/ignoreCommonProperties, CTFontRef runs, and reply cells");
     }@finally {
         [panel.view removeFromSuperview];[panel removeFromParentViewController];
         [transition removeFromSuperview];

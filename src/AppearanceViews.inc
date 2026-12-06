@@ -1052,10 +1052,13 @@ static void HGAApplyIcon(UIView *root,NSString *role,BOOL flat,BOOL sparkles,BOO
 @property(nonatomic,copy) NSAttributedString *richSource;
 @property(nonatomic,copy) NSAttributedString *richApplied;
 @property(nonatomic) BOOL harmonized;
+@property(nonatomic) BOOL hadIgnoreCommon;
 @end
 @implementation HGATextState @end
 static char HGATextKey, HGAPlayerNavTitleTagKey;
 static NSHashTable<UIView *> *HGATexts;
+static BOOL HGAIsCommentRow(UIView *view);
+static BOOL HGAIsCommentSurface(UIView *view);
 static BOOL HGAIsYYLabel(UIView *view) {
     Class yy=objc_lookUpClass("YYLabel");
     return yy && [view isKindOfClass:yy];
@@ -1064,6 +1067,31 @@ static BOOL HGAMethodHasEncoding(Class cls,SEL sel,const char *expected) {
     Method m=cls ? class_getInstanceMethod(cls,sel) : NULL;
     const char *enc=m ? method_getTypeEncoding(m) : NULL;
     return enc && !strcmp(enc,expected);
+}
+static BOOL HGAYYGetIgnoreCommonProperties(UIView *view) {
+    if(!HGAIsYYLabel(view))return NO;
+    BOOL val=NO;
+    return HGABoolGetter(view,@"ignoreCommonProperties",&val) && val;
+}
+static void HGAYYSetIgnoreCommonProperties(UIView *view,BOOL val) {
+    if(!HGAIsYYLabel(view))return;
+    SEL sel=sel_registerName("setIgnoreCommonProperties:");
+    Class cls=object_getClass(view);
+    if(HGAMethodHasEncoding(cls,sel,"v20@0:8B16") || HGAMethodHasEncoding(cls,sel,"v20@0:8c16"))
+        ((void(*)(id,SEL,BOOL))objc_msgSend)(view,sel,val);
+}
+static UIFont *HGAFontFromAttributeValue(id val) {
+    if(!val)return nil;
+    if([val isKindOfClass:UIFont.class])return (UIFont *)val;
+    if(CFGetTypeID((__bridge CFTypeRef)val)==CTFontGetTypeID()) {
+        CTFontRef ct=(__bridge CTFontRef)val;
+        CGFloat sz=CTFontGetSize(ct);
+        if(sz<=0)return nil;
+        NSString *psName=(__bridge_transfer NSString *)CTFontCopyPostScriptName(ct);
+        UIFont *f=psName.length ? [UIFont fontWithName:psName size:sz] : nil;
+        return f ?: [UIFont systemFontOfSize:sz];
+    }
+    return nil;
 }
 static UIFont *HGAGetFont(UIView *view) {
     if([view isKindOfClass:UILabel.class])return [(UILabel *)view font];
@@ -1079,9 +1107,15 @@ static NSAttributedString *HGAGetRichText(UIView *view) {
     if([view isKindOfClass:UILabel.class])return [(UILabel *)view attributedText];
     if([view isKindOfClass:UITextView.class])return [(UITextView *)view attributedText];
     if([view isKindOfClass:UITextField.class])return [(UITextField *)view attributedText];
-    if(HGAIsYYLabel(view) && HGAMethodHasEncoding(object_getClass(view),@selector(attributedText),"@16@0:8")) {
-        id t=((id(*)(id,SEL))objc_msgSend)(view,@selector(attributedText));
-        return [t isKindOfClass:NSAttributedString.class] ? t : nil;
+    if(HGAIsYYLabel(view)) {
+        if(HGAMethodHasEncoding(object_getClass(view),@selector(attributedText),"@16@0:8")) {
+            id t=((id(*)(id,SEL))objc_msgSend)(view,@selector(attributedText));
+            if([t isKindOfClass:NSAttributedString.class] && [(NSAttributedString *)t length]>0)
+                return (NSAttributedString *)t;
+        }
+        id layout=HGReadObjectGetter(view,"textLayout");
+        id lt=layout ? HGReadObjectGetter(layout,"text") : nil;
+        if([lt isKindOfClass:NSAttributedString.class])return (NSAttributedString *)lt;
     }
     return nil;
 }
@@ -1089,15 +1123,27 @@ static void HGAWriteFont(UIView *view,UIFont *font) {
     if([view isKindOfClass:UILabel.class])[(UILabel *)view setFont:font];
     else if([view isKindOfClass:UITextView.class])[(UITextView *)view setFont:font];
     else if([view isKindOfClass:UITextField.class])[(UITextField *)view setFont:font];
-    else if(HGAIsYYLabel(view) && HGAMethodHasEncoding(object_getClass(view),@selector(setFont:),"v24@0:8@16"))
+    else if(HGAIsYYLabel(view) && HGAMethodHasEncoding(object_getClass(view),@selector(setFont:),"v24@0:8@16")) {
+        if(HGAYYGetIgnoreCommonProperties(view)) {
+            HGATextState *s=objc_getAssociatedObject(view,&HGATextKey);
+            if(s)s.hadIgnoreCommon=YES;
+            HGAYYSetIgnoreCommonProperties(view,NO);
+        }
         ((void(*)(id,SEL,id))objc_msgSend)(view,@selector(setFont:),font);
+    }
 }
 static void HGAWriteRichText(UIView *view,NSAttributedString *text) {
     if([view isKindOfClass:UILabel.class])[(UILabel *)view setAttributedText:text];
     else if([view isKindOfClass:UITextView.class])[(UITextView *)view setAttributedText:text];
     else if([view isKindOfClass:UITextField.class])[(UITextField *)view setAttributedText:text];
-    else if(HGAIsYYLabel(view) && HGAMethodHasEncoding(object_getClass(view),@selector(setAttributedText:),"v24@0:8@16"))
+    else if(HGAIsYYLabel(view) && HGAMethodHasEncoding(object_getClass(view),@selector(setAttributedText:),"v24@0:8@16")) {
+        if(HGAYYGetIgnoreCommonProperties(view)) {
+            HGATextState *s=objc_getAssociatedObject(view,&HGATextKey);
+            if(s)s.hadIgnoreCommon=YES;
+            HGAYYSetIgnoreCommonProperties(view,NO);
+        }
         ((void(*)(id,SEL,id))objc_msgSend)(view,@selector(setAttributedText:),text);
+    }
 }
 static UIView *HGAIvarView(UIView *owner,const char *ivarName) {
     if(!owner || !ivarName)return nil;
@@ -1139,7 +1185,7 @@ static BOOL HGARichTextHasExplicitFont(NSAttributedString *text) {
     __block BOOL found=NO;
     [text enumerateAttributesInRange:NSMakeRange(0,text.length) options:0
         usingBlock:^(NSDictionary<NSAttributedStringKey,id> *attrs,__unused NSRange range,BOOL *stop) {
-            if([attrs[NSFontAttributeName] isKindOfClass:UIFont.class] || [attrs[@"CTFont"] isKindOfClass:UIFont.class]) {
+            if(HGAFontFromAttributeValue(attrs[NSFontAttributeName]) || HGAFontFromAttributeValue(attrs[@"CTFont"])) {
                 found=YES;*stop=YES;
             }
         }];
@@ -1202,8 +1248,7 @@ static CGFloat HGAFirstRichFontSize(NSAttributedString *text) {
     __block CGFloat size=0;
     [text enumerateAttributesInRange:NSMakeRange(0,text.length) options:0
         usingBlock:^(NSDictionary<NSAttributedStringKey,id> *attrs,__unused NSRange range,BOOL *stop) {
-            UIFont *f=[attrs[NSFontAttributeName] isKindOfClass:UIFont.class] ? attrs[NSFontAttributeName] :
-                ([attrs[@"CTFont"] isKindOfClass:UIFont.class] ? attrs[@"CTFont"] : nil);
+            UIFont *f=HGAFontFromAttributeValue(attrs[NSFontAttributeName]) ?: HGAFontFromAttributeValue(attrs[@"CTFont"]);
             if(f && f.pointSize>0){size=f.pointSize;*stop=YES;}
         }];
     return size;
@@ -1258,15 +1303,23 @@ static CGFloat HGACommentCellTargetSize(UIView *cell,UIView *view,BOOL inButton,
     static const char *const bodyIvars[]={"_contentLabel","_commentLabel","_commentContentLabel","_replyContentLabel"};
     static const char *const authorIvars[]={"_nameLabel","_nickNameLabel","_userNameLabel","_authorLabel","_authorNameLabel","_replyNameLabel"};
     static const char *const metaIvars[]={"_timeLabel","_dateLabel","_ipLabel","_timeAndIpLabel","_likeCountLabel","_diggCountLabel","_replyLabel","_replyBtn"};
-    if(HGAIsYYLabel(view) || [clsName containsString:@"ContentLabel"] || [clsName containsString:@"CommentLabel"] ||
+    if([clsName containsString:@"ContentLabel"] || [clsName containsString:@"CommentLabel"] ||
        HGAMatchesAnyIvar(cell,view,bodyIvars,sizeof(bodyIvars)/sizeof(bodyIvars[0]))) {
         return (sourceSize>0 && sourceSize<=12.5) ? 0 : 14.0;
     }
-    if(HGAMatchesAnyIvar(cell,view,authorIvars,sizeof(authorIvars)/sizeof(authorIvars[0]))) {
+    BOOL inUserInfo=NO;
+    for(UIView *p=view.superview;p && p!=cell;p=p.superview) {
+        NSString *pName=NSStringFromClass(p.class);
+        if([pName containsString:@"UserInfo"] || [pName containsString:@"Author"]){inUserInfo=YES;break;}
+    }
+    if(inUserInfo || HGAMatchesAnyIvar(cell,view,authorIvars,sizeof(authorIvars)/sizeof(authorIvars[0]))) {
         return (sourceSize>0 && sourceSize<=11.5) ? 0 : 12.5;
     }
     if(inButton || HGAMatchesAnyIvar(cell,view,metaIvars,sizeof(metaIvars)/sizeof(metaIvars[0]))) {
         return (sourceSize>0 && sourceSize<=11.5) ? 0 : 11.5;
+    }
+    if(HGAIsYYLabel(view)) {
+        return (sourceSize>0 && sourceSize<=12.5) ? 0 : 14.0;
     }
     NSInteger lines=[view isKindOfClass:UILabel.class] ? [(UILabel *)view numberOfLines] : 0;
     if(sourceSize>=15.5 || (lines!=1 && sourceSize>=14.0))return 14.0;
@@ -1482,6 +1535,7 @@ static void HGARestoreText(UIView *view) {
         } else if([HGAGetFont(view) isEqual:s.applied]) {
             HGAWriteFont(view,s.source);
         }
+        if(s.hadIgnoreCommon)HGAYYSetIgnoreCommonProperties(view,YES);
     } @finally {
         HGAApplying=wasApplying;
     }
@@ -1490,18 +1544,25 @@ static void HGARestoreText(UIView *view) {
 }
 static void HGAApplyTypography(UIView *root) {
     if(!root)return;
-    BOOL appEnabled=HGAppearanceEnabled() && root.window;
-    BOOL customEnabled=appEnabled && HGAppearanceFlag(@"fonts.enabled");
-    if(!appEnabled && !HGATexts.count)return;
+    BOOL masterEnabled=HGAppearanceEnabled();
+    BOOL mounted=(root.window!=nil);
+    BOOL customEnabled=masterEnabled && mounted && HGAppearanceFlag(@"fonts.enabled");
+    if(!masterEnabled) {
+        if(!HGATexts.count)return;
+        for(UIView *view in HGAPanelDescendants(root,960))
+            if(objc_getAssociatedObject(view,&HGATextKey))HGARestoreText(view);
+        return;
+    }
     NSUInteger limit=180;
     if([root isKindOfClass:objc_lookUpClass("FQVShortVideoPlayerCellView")])limit=420;
-    else if(HGAIsCommentTypographyController(HGAOwner(root)))limit=320;
-    for(UIView *view in HGADescendants(root,limit)) {
+    else if(HGAIsCommentTypographyController(HGAOwner(root)) || HGAIsCommentRow(root) || HGAIsCommentSurface(root))limit=960;
+    for(UIView *view in HGAPanelDescendants(root,limit)) {
         BOOL inComment=NO;
-        CGFloat targetSize=appEnabled ? HGAPlayerHarmonizedTargetSizeWithCommentFlag(view,&inComment) : 0;
+        CGFloat targetSize=HGAPlayerHarmonizedTargetSizeWithCommentFlag(view,&inComment);
+        if(!mounted && !(inComment && targetSize>0))continue;
         BOOL shouldApply=customEnabled || targetSize>0;
         if(!shouldApply) {
-            if(objc_getAssociatedObject(view,&HGATextKey))HGARestoreText(view);
+            if(mounted && objc_getAssociatedObject(view,&HGATextKey))HGARestoreText(view);
             continue;
         }
         UIFont *font=HGAGetFont(view);
@@ -1514,7 +1575,7 @@ static void HGAApplyTypography(UIView *root) {
         if(!font && HGAIsYYLabel(view) && rich.length) {
             id first=[rich attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] ?:
                 [rich attribute:@"CTFont" atIndex:0 effectiveRange:NULL];
-            font=[first isKindOfClass:UIFont.class] ? first : nil;
+            font=HGAFontFromAttributeValue(first);
         }
         if(!font)continue;
         BOOL multiRunRich=NO;
@@ -1523,10 +1584,10 @@ static void HGAApplyTypography(UIView *root) {
             [rich attributesAtIndex:0 effectiveRange:&firstRange];
             multiRunRich=(firstRange.length<rich.length);
         }
-        if(inComment && rich.length && !richHasFont && multiRunRich && !customEnabled)continue;
         if([view isKindOfClass:UITextField.class] && ([(UITextField *)view isSecureTextEntry] || view.isFirstResponder))continue;
         if([view isKindOfClass:UITextView.class] && ([(UITextView *)view isEditable] || view.isFirstResponder))continue;
         HGATextState *s=objc_getAssociatedObject(view,&HGATextKey);
+        BOOL hadIgnoreCommonNow=HGAYYGetIgnoreCommonProperties(view);
         BOOL useRich=rich.length>0 && (richHasFont || HGAIsYYLabel(view) || multiRunRich);
         if(s && !s.richApplied && [font isEqual:s.applied] && !HGAIsYYLabel(view) && !multiRunRich)
             useRich=NO;
@@ -1538,7 +1599,8 @@ static void HGAApplyTypography(UIView *root) {
                 } else {
                     id firstRich=[rich attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] ?:
                         [rich attribute:@"CTFont" atIndex:0 effectiveRange:NULL];
-                    if([firstRich isKindOfClass:UIFont.class])s.source=firstRich;
+                    UIFont *firstFont=HGAFontFromAttributeValue(firstRich);
+                    if(firstFont)s.source=firstFont;
                 }
             }
         } else if(s && ![font isEqual:s.applied]) {
@@ -1546,18 +1608,19 @@ static void HGAApplyTypography(UIView *root) {
         }
         if(!s){s=[HGATextState new];s.source=font;s.richSource=useRich ? rich : nil;
             objc_setAssociatedObject(view,&HGATextKey,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+        if(hadIgnoreCommonNow)s.hadIgnoreCommon=YES;
         s.harmonized=(targetSize>0);
         if(!HGATexts)HGATexts=[NSHashTable weakObjectsHashTable];[HGATexts addObject:view];
         if(useRich && s.richSource.length) {
             NSAttributedString *baseRich=[rich isEqual:s.richSource] ? s.richSource :
                 HGARichTextMergeAttributes(rich,s.richSource,HGAFontIgnoredKeys());
             NSMutableAttributedString *copy=[baseRich mutableCopy];
-            BOOL fillMissing=(targetSize>0 && !inComment) || (HGAIsYYLabel(view) && !inComment);
+            BOOL fillMissing=(targetSize>0) || HGAIsYYLabel(view);
             __block UIFont *primaryDerived=nil;
             [baseRich enumerateAttributesInRange:NSMakeRange(0,baseRich.length) options:0
                 usingBlock:^(NSDictionary<NSAttributedStringKey,id> *attrs,NSRange range,__unused BOOL *stop) {
-                    UIFont *explicitFont=[attrs[NSFontAttributeName] isKindOfClass:UIFont.class] ? attrs[NSFontAttributeName] :
-                        ([attrs[@"CTFont"] isKindOfClass:UIFont.class] ? attrs[@"CTFont"] : nil);
+                    UIFont *explicitFont=HGAFontFromAttributeValue(attrs[NSFontAttributeName]) ?:
+                        HGAFontFromAttributeValue(attrs[@"CTFont"]);
                     UIFont *runFont=explicitFont ?: (fillMissing ? s.source : nil);
                     if(!runFont)return;
                     UIFont *derived=HGADerivedTypographyFont(runFont,targetSize,customEnabled);
@@ -1570,15 +1633,23 @@ static void HGAApplyTypography(UIView *root) {
                        runFont.pointSize>0 && derived.pointSize>0 && fabs(derived.pointSize-runFont.pointSize)>0.5) {
                         CGFloat ratio=derived.pointSize/runFont.pointSize;
                         NSMutableParagraphStyle *mut=[ps mutableCopy];
-                        if(mut.minimumLineHeight>0)
-                            mut.minimumLineHeight=round(MAX(derived.pointSize*1.25,mut.minimumLineHeight*ratio)*2.0)/2.0;
-                        if(mut.maximumLineHeight>0)
-                            mut.maximumLineHeight=round(MAX(mut.minimumLineHeight>0 ? mut.minimumLineHeight : derived.pointSize*1.25,
+                        if(mut.minimumLineHeight>0) {
+                            CGFloat scaledMin=round(MAX(derived.pointSize*1.25,mut.minimumLineHeight*ratio)*2.0)/2.0;
+                            if(inComment && targetSize>0)
+                                scaledMin=MIN(scaledMin,round(derived.pointSize*1.35*2.0)/2.0);
+                            mut.minimumLineHeight=scaledMin;
+                        }
+                        if(mut.maximumLineHeight>0) {
+                            CGFloat scaledMax=round(MAX(mut.minimumLineHeight>0 ? mut.minimumLineHeight : derived.pointSize*1.25,
                                 mut.maximumLineHeight*ratio)*2.0)/2.0;
+                            if(inComment && targetSize>0 && mut.minimumLineHeight>0)
+                                scaledMax=MIN(scaledMax,MAX(mut.minimumLineHeight,round(derived.pointSize*1.40*2.0)/2.0));
+                            mut.maximumLineHeight=scaledMax;
+                        }
                         [copy addAttribute:NSParagraphStyleAttributeName value:mut range:range];
                     }
                 }];
-            if(![rich isEqual:copy])HGAWriteRichText(view,copy);
+            if(![rich isEqual:copy] || hadIgnoreCommonNow)HGAWriteRichText(view,copy);
             if(HGAIsYYLabel(view) && primaryDerived && HGAGetFont(view)) {
                 s.applied=primaryDerived;
                 if(![HGAGetFont(view) isEqual:primaryDerived])HGAWriteFont(view,primaryDerived);
@@ -1586,7 +1657,7 @@ static void HGAApplyTypography(UIView *root) {
             s.richApplied=[HGAGetRichText(view) copy] ?: copy;
         }else {
             s.richSource=nil;s.richApplied=nil;s.applied=HGADerivedTypographyFont(s.source,targetSize,customEnabled);
-            if(![font isEqual:s.applied])HGAWriteFont(view,s.applied);
+            if(![font isEqual:s.applied] || hadIgnoreCommonNow)HGAWriteFont(view,s.applied);
         }
     }
 }
@@ -2283,20 +2354,42 @@ static CGRect HGAPadLandscapeVideoRect(CGRect native,CGSize page,CGSize window) 
     return CGRectMake((page.width-fitted.width)*0.5,(page.height-fitted.height)*0.5,fitted.width,fitted.height);
 }
 
+static UIView *HGAPadEffectivePlayerPage(UIView *view,BOOL *outIsPlaceholder) {
+    if(outIsPlaceholder)*outIsPlaceholder=NO;
+    if(!view)return nil;
+    UIView *canvas=HGAPlayerCanvas(view);
+    if(canvas)return canvas;
+    Class playerCls=objc_lookUpClass("FQVPlayer");
+    UIView *media=(playerCls && [view isKindOfClass:playerCls]) ? view : view.superview;
+    UIView *placeholder=HGPlayerPlaceholderPage(media);
+    if(placeholder && placeholder.window && CGSizeEqualToSize(placeholder.bounds.size,placeholder.window.bounds.size)) {
+        if(outIsPlaceholder)*outIsPlaceholder=YES;
+        return placeholder;
+    }
+    return nil;
+}
+
 static CGRect HGAPadFeedPlayerRectWithSplitOption(UIView *view,CGRect native,BOOL allowSplitExpand) {
     if(native.size.width<120 || !NSThread.isMainThread) return native;
     CGSize window=view.window.bounds.size;
     if(window.height<600 || window.width<=window.height) return native;
-    UIView *canvas=HGAPlayerCanvas(view);
+    BOOL isPlaceholder=NO;
+    UIView *canvas=HGAPadEffectivePlayerPage(view,&isPlaceholder);
     if(!canvas)return native;
     UIViewController *owner=HGAOwner(canvas);
-    if(!HGAPadOwnerSupportsVideoLayout(owner) ||
-       HGAPadNativeListRotation(owner) || HGAppearancePlayerIsTransferring(view)) return native;
+    if(!isPlaceholder && !HGAPadOwnerSupportsVideoLayout(owner)) return native;
+    BOOL inRotation=!isPlaceholder && HGAPadNativeListRotation(owner);
+    BOOL transferring=HGAppearancePlayerIsTransferring(view);
     CGFloat splitW=0;
-    BOOL keepSplitFull=allowSplitExpand && HGAPadKeepFullscreenOnLandscapeSplit(canvas,&splitW);
+    BOOL keepSplitFull=allowSplitExpand && !isPlaceholder && !inRotation && !transferring &&
+        HGAPadKeepFullscreenOnLandscapeSplit(canvas,&splitW);
     if(!keepSplitFull && (native.size.width<300 || fabs(native.origin.x)>2)) return native;
     CGSize page=canvas.bounds.size;
     CGSize effectivePage=keepSplitFull ? CGSizeMake(window.width,page.height) : page;
+    if((inRotation || transferring) &&
+       !(HGAPadLandscapeCenteringActive() && native.size.width>native.size.height+1.0 &&
+         fabs(native.size.width-effectivePage.width)<=2.0))
+        return native;
     UIView *carrier=view;
     if([view isKindOfClass:objc_lookUpClass("TTPlayerView")]) {
         carrier=view.superview;
@@ -2311,11 +2404,12 @@ static CGRect HGAPadFeedPlayerRectWithSplitOption(UIView *view,CGRect native,BOO
     if(keepSplitFull) {
         corrected=HGAPadExpandSplitRect(corrected,splitW,effectivePage,window);
     }
-    if(corrected.size.width>=600 && fabs(corrected.size.width-window.height)<=1 &&
+    if(!inRotation && !transferring && !isPlaceholder &&
+       corrected.size.width>=600 && fabs(corrected.size.width-window.height)<=1 &&
        fabs(effectivePage.width-window.width)<=1 && fabs(corrected.origin.x)<=2) {
         corrected=HGAPadLandscapeVideoRect(corrected,effectivePage,window);
     }
-    CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(canvas,owner,effectivePage,window);
+    CGFloat targetH=isPlaceholder ? window.height : HGAPadLandscapeCenteredTargetHeight(canvas,owner,effectivePage,window);
     return HGAPadCenterLandscapeWideRect(corrected,effectivePage,window,targetH);
 }
 
@@ -2327,12 +2421,13 @@ static CGRect HGAPadMetalPictureRect(UIView *renderer,CGRect picture) {
     CGSize size=renderer.bounds.size;
     if(picture.size.width<120 || picture.size.height<=0 ||
        ![renderer isKindOfClass:objc_lookUpClass("TTPlayerView")] || renderer.layer.mask)return picture;
-    UIView *canvas=HGAPlayerCanvas(renderer);
+    BOOL isPlaceholder=NO;
+    UIView *canvas=HGAPadEffectivePlayerPage(renderer,&isPlaceholder);
     if(!canvas || !renderer.window)return picture;
     CGSize window=renderer.window.bounds.size;
     if(window.height<600 || window.width<=window.height)return picture;
     CGFloat splitW=0;
-    BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplit(canvas,&splitW);
+    BOOL keepSplitFull=!isPlaceholder && HGAPadKeepFullscreenOnLandscapeSplit(canvas,&splitW);
     if(!keepSplitFull && (picture.size.width<300 || fabs(picture.origin.x)>2))return picture;
     if(keepSplitFull && fabs(size.width-window.width)<=2.0) {
         CGRect expanded=HGAPadExpandSplitRect(picture,splitW,size,window);
@@ -2345,7 +2440,7 @@ static CGRect HGAPadMetalPictureRect(UIView *renderer,CGRect picture) {
             return expanded;
         }
     }
-    if(size.width>picture.size.width+1 && picture.size.width>=600 && fabs(picture.origin.x)<=2) {
+    if(!isPlaceholder && size.width>picture.size.width+1 && picture.size.width>=600 && fabs(picture.origin.x)<=2) {
         CGRect oldViewport=CGRectMake(0,0,picture.size.width,canvas.bounds.size.height);
         CGRect page=HGAPadFeedPlayerRect(renderer,oldViewport);
         if(fabs(page.size.width-size.width)<=1 && !CGRectEqualToRect(oldViewport,page)) {
@@ -2372,11 +2467,12 @@ static CGRect HGAPadMetalPictureRect(UIView *renderer,CGRect picture) {
     // Full-canvas TTPlayerView hosting a top-shifted wide TTMetalView subview.
     if(HGAPadLandscapeCenteringActive() && fabs(picture.origin.x)<=2 &&
        (fabs(size.width-canvas.bounds.size.width)<=2 || (keepSplitFull && fabs(size.width-window.width)<=2)) &&
-       fabs(size.height-canvas.bounds.size.height)<=2 && fabs(picture.size.width-size.width)<=2) {
+       (fabs(size.height-canvas.bounds.size.height)<=2 || (isPlaceholder && window.height-size.height>=-2 && window.height-size.height<=160)) &&
+       fabs(picture.size.width-size.width)<=2) {
         UIViewController *owner=HGAOwner(canvas);
-        if(HGAPadOwnerSupportsVideoLayout(owner) && !HGAPadNativeListRotation(owner) &&
-           !HGAppearancePlayerIsTransferring(renderer)) {
-            CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(canvas,owner,CGSizeMake(size.width,canvas.bounds.size.height),window);
+        if(isPlaceholder || HGAPadOwnerSupportsVideoLayout(owner)) {
+            CGFloat targetH=isPlaceholder ? window.height :
+                HGAPadLandscapeCenteredTargetHeight(canvas,owner,CGSizeMake(size.width,canvas.bounds.size.height),window);
             return HGAPadCenterLandscapeWideRect(picture,size,window,targetH);
         }
     }
@@ -2442,9 +2538,15 @@ static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
     }
     CGSize size=player.bounds.size;
     if(size.width<window.width*0.50 || size.width>window.width+2)return;
-    UIView *canvas=HGAPlayerCanvas(player);
+    BOOL isPlaceholder=NO;
+    UIView *canvas=HGAPadEffectivePlayerPage(player,&isPlaceholder);
+    if(!canvas)return;
+    UIViewController *owner=HGAOwner(canvas);
+    BOOL inRotation=!isPlaceholder && HGAPadNativeListRotation(owner);
+    BOOL transferring=HGAppearancePlayerIsTransferring(player);
     CGFloat splitW=0;
-    BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplit(canvas,&splitW);
+    BOOL keepSplitFull=!isPlaceholder && !inRotation && !transferring &&
+        HGAPadKeepFullscreenOnLandscapeSplit(canvas,&splitW);
     BOOL wantsCenter=HGAPadLandscapeCenteringActive();
     if(!attachment && CGSizeEqualToSize(state.checkedLandscapePage,size)) {
         BOOL hasRepairableChild=NO;
@@ -2455,7 +2557,7 @@ static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
                 hasRepairableChild=YES;break;
             }
             if(fabs(f.origin.x)>2)continue;
-            if(fabs(f.size.width-window.height)<=1) {hasRepairableChild=YES;break;}
+            if(!inRotation && !transferring && !isPlaceholder && fabs(f.size.width-window.height)<=1) {hasRepairableChild=YES;break;}
             if(wantsCenter && f.size.width>f.size.height+1.0 && fabs(f.size.width-size.width)<=2.0 &&
                f.size.height>=120.0 && f.size.height<window.height-4.0) {
                 hasRepairableChild=YES;break;
@@ -2463,26 +2565,25 @@ static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
         }
         if(!hasRepairableChild)return;
     }
-    UIViewController *owner=HGAOwner(canvas);
     BOOL sizeMatchesCanvas=CGSizeEqualToSize(canvas.bounds.size,size) ||
+        (isPlaceholder && fabs(size.width-window.width)<=2.0 &&
+         window.height-size.height>=-2.0 && window.height-size.height<=160.0) ||
         (keepSplitFull && fabs(size.width-window.width)<=2.0 && fabs(size.height-canvas.bounds.size.height)<=2.0);
-    if(!HGAPadOwnerSupportsVideoLayout(owner) ||
-       !sizeMatchesCanvas || HGAPadNativeListRotation(owner) ||
-       HGAppearancePlayerIsTransferring(player))return;
-    HGAPlayerState(player,YES).checkedLandscapePage=size;
+    if((!isPlaceholder && !HGAPadOwnerSupportsVideoLayout(owner)) || !sizeMatchesCanvas)return;
+    if((inRotation || transferring) && !wantsCenter)return;
+    if(!inRotation && !transferring)HGAPlayerState(player,YES).checkedLandscapePage=size;
     UIView *cover=HGReadObjectGetter(player,"coverImageView");
     Class rendererClass=objc_lookUpClass("TTPlayerView");
     __block CGRect updatedRendererFrame=CGRectNull;
-    [UIView performWithoutAnimation:^{
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
+    void (^applyRepair)(void) = ^{
         for(UIView *child in player.subviews) {
             CGRect current=child.frame;
             BOOL renderer=[child isKindOfClass:rendererClass];
             if(!CGAffineTransformIsIdentity(child.transform))continue;
             BOOL eligibleTarget=renderer || child==cover || [cover isDescendantOfView:child] ||
                 child==HGReadObjectGetter(player,"playerViewMaskView") || child==HGReadObjectGetter(player,"playerViewContainerView");
-            BOOL stalePortraitWidth=fabs(current.size.width-window.height)<=1 && fabs(current.origin.x)<=1;
+            BOOL stalePortraitWidth=!inRotation && !transferring && !isPlaceholder &&
+                fabs(current.size.width-window.height)<=1 && fabs(current.origin.x)<=1;
             BOOL splitCandidate=keepSplitFull && ((fabs(current.size.width-splitW)<=14 && fabs(current.origin.x)<=2) ||
                 (current.size.width<splitW-12 && fabs(CGRectGetMidX(current)-splitW*0.5)<=14));
             BOOL wideLandscapeCandidate=wantsCenter && current.size.width>current.size.height+1.0 &&
@@ -2491,10 +2592,10 @@ static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
                 CGRect target=HGAPadFeedPlayerRect(renderer ? child : player,current);
                 if(!CGRectEqualToRect(current,target)) {
                     BOOL posterFills=cover.superview==child && CGRectEqualToRect(cover.frame,child.bounds);
-                    HGAStripLayerGeometryAnimations(child.layer);
+                    if(!inRotation)HGAStripLayerGeometryAnimations(child.layer);
                     child.frame=target;
                     if(posterFills) {
-                        HGAStripLayerGeometryAnimations(cover.layer);
+                        if(!inRotation)HGAStripLayerGeometryAnimations(cover.layer);
                         cover.frame=child.bounds;
                     }
                     [child setNeedsLayout];
@@ -2506,28 +2607,43 @@ static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
                     if(!surface.layer.mask && CGAffineTransformIsIdentity(surface.transform)) {
                         CGRect old=surface.frame, fitted=HGAPadMetalPictureRect(child,old);
                         if(!CGRectEqualToRect(old,fitted)) {
-                            HGAStripLayerGeometryAnimations(surface.layer);
+                            if(!inRotation)HGAStripLayerGeometryAnimations(surface.layer);
                             surface.frame=fitted;
                         }
                     }
                 }
             }
         }
-        [CATransaction commit];
-    }];
-    if(!CGRectIsNull(updatedRendererFrame) && !keepSplitFull) {
+    };
+    if(inRotation) {
+        applyRepair();
+    } else {
+        [UIView performWithoutAnimation:^{
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            applyRepair();
+            [CATransaction commit];
+        }];
+    }
+    if(!CGRectIsNull(updatedRendererFrame) && !keepSplitFull && !isPlaceholder) {
         UIView *hud=HGAViewGetter(canvas,"vPlayerControlView",canvas);
         SEL setFrameSel=sel_registerName("setPlayerViewFrame:");
         if(hud && HGAMethodHasEncoding(object_getClass(hud),setFrameSel,"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")) {
-            [UIView performWithoutAnimation:^{
+            if(inRotation) {
                 ((void(*)(id,SEL,CGRect))objc_msgSend)(hud,setFrameSel,updatedRendererFrame);
-            }];
+            } else {
+                [UIView performWithoutAnimation:^{
+                    ((void(*)(id,SEL,CGRect))objc_msgSend)(hud,setFrameSel,updatedRendererFrame);
+                }];
+            }
         }
     }
 }
 
 static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
-    if(!cellOrCanvas || HGAPadNativeListRotation(HGAOwner(cellOrCanvas)))return NO;
+    if(!cellOrCanvas)return NO;
+    UIViewController *owner=HGAOwner(cellOrCanvas);
+    BOOL inRotation=HGAPadNativeListRotation(owner);
     Class cellViewCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
     Class playerCls=objc_lookUpClass("FQVPlayer");
     Class baseControlCls=objc_lookUpClass("FQVShortVideoVPlayerControlView");
@@ -2542,10 +2658,16 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
     CGRect targetBounds=cell ? cell.bounds : (canvas.superview ? canvas.superview.bounds : CGRectZero);
     CGFloat targetW=CGRectGetWidth(targetBounds),targetH=CGRectGetHeight(targetBounds);
     if(targetW<600.0 || targetH<500.0 || fabs(targetW-targetH)<=2.0)return NO;
+    if(inRotation) {
+        UIWindow *win=cellOrCanvas.window;
+        CGSize ws=win ? win.bounds.size : CGSizeZero;
+        if(MIN(ws.width,ws.height)<600.0 || fabs(ws.width-ws.height)<=2.0 ||
+           (targetW>targetH)!=(ws.width>ws.height) || fabs(targetW-ws.width)>2.0 ||
+           ws.height-targetH<-2.0 || ws.height-targetH>160.0)
+            return NO;
+    }
     __block BOOL changed=NO;
-    [UIView performWithoutAnimation:^{
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
+    void (^reconcileBlock)(void) = ^{
         if(cell && !CGRectEqualToRect(cell.contentView.frame,cell.bounds)) {
             cell.contentView.frame=cell.bounds;
             changed=YES;
@@ -2561,9 +2683,9 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
             CGRect cvBounds=sub.bounds;
             if(CGRectGetWidth(cvBounds)<600.0 || CGRectGetHeight(cvBounds)<500.0)continue;
             CGFloat splitW=0;
-            BOOL splitVisible=HGAPadSplitSecondaryInController(HGAOwner(sub),&splitW)!=nil;
-            BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplit(sub,&splitW);
-            HGAPadSyncSplitPlayerFrames(sub,cell,keepSplitFull,splitW);
+            BOOL splitVisible=!inRotation && HGAPadSplitSecondaryInController(HGAOwner(sub),&splitW)!=nil;
+            BOOL keepSplitFull=!inRotation && HGAPadKeepFullscreenOnLandscapeSplit(sub,&splitW);
+            if(!inRotation)HGAPadSyncSplitPlayerFrames(sub,cell,keepSplitFull,splitW);
             BOOL cellChildrenChanged=NO;
             for(UIView *child in sub.subviews) {
                 BOOL isControl=HGAIsBottomControl(child) || (baseControlCls && [child isKindOfClass:baseControlCls]);
@@ -2574,7 +2696,7 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                    fabs(child.frame.origin.x)<1.0 && fabs(child.frame.origin.y)<1.0 && CGRectGetWidth(child.frame)>=600.0 &&
                    (fabs(CGRectGetWidth(child.frame)-CGRectGetWidth(cvBounds))>2.0 ||
                     fabs(CGRectGetHeight(child.frame)-CGRectGetHeight(cvBounds))>2.0)) {
-                    HGAStripLayerGeometryAnimations(child.layer);
+                    if(!inRotation)HGAStripLayerGeometryAnimations(child.layer);
                     child.frame=cvBounds;
                     [child setNeedsLayout];
                     if(isControl)[child layoutIfNeeded];
@@ -2595,7 +2717,7 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                            fabs(grand.frame.origin.x)<1.0 && fabs(grand.frame.origin.y)<1.0 && CGRectGetWidth(grand.frame)>=600.0 &&
                            (fabs(CGRectGetWidth(grand.frame)-CGRectGetWidth(cvBounds))>2.0 ||
                             fabs(CGRectGetHeight(grand.frame)-CGRectGetHeight(cvBounds))>2.0)) {
-                            HGAStripLayerGeometryAnimations(grand.layer);
+                            if(!inRotation)HGAStripLayerGeometryAnimations(grand.layer);
                             grand.frame=cvBounds;
                             HGAPadInvokeVoidIfPresent(grand,"updatePlayerLayout");
                             HGAPadInvokeVoidIfPresent(grand,"refreshPlayerViewLayout");
@@ -2611,13 +2733,27 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                 HGAPadInvokeVoidIfPresent(sub,"updatePlayerSuperViewLayout");
                 HGAPadInvokeVoidIfPresent(sub,"layoutVideoView");
                 HGAPadInvokeVoidIfPresent(sub,"refreshCellViewLayoutForResizing");
-                HGAPadRepairCellPoster(sub);
+                if(!inRotation)HGAPadRepairCellPoster(sub);
+                if(HGAppearanceFlag(@"player.fullscreen") && sub.window && HGAPlayerLandscapeSize(sub.window.bounds.size)) {
+                    for(UIView *node in HGADescendants(sub,24))
+                        if([NSStringFromClass(node.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(node))
+                            HGAApplyFullScreen(node);
+                }
                 [sub setNeedsLayout];
                 changed=YES;
             }
         }
-        [CATransaction commit];
-    }];
+    };
+    if(inRotation) {
+        reconcileBlock();
+    } else {
+        [UIView performWithoutAnimation:^{
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            reconcileBlock();
+            [CATransaction commit];
+        }];
+    }
     return changed;
 }
 
@@ -2634,9 +2770,10 @@ static CGRect HGAPadInitialVideoRect(id component,CGRect native) {
         window=parent.viewIfLoaded.window;
     CGRect sceneRect=HGAPadEffectiveSceneBounds(window);
     CGSize scene=CGRectIsNull(sceneRect) ? window.bounds.size : sceneRect.size;
-    if(scene.height<600 || scene.width<=scene.height || HGAPadNativeListRotation(owner))return native;
+    if(scene.height<600 || scene.width<=scene.height)return native;
+    BOOL inRotation=HGAPadNativeListRotation(owner);
     CGFloat splitW=0;
-    BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplitForOwner(owner,window,&splitW);
+    BOOL keepSplitFull=!inRotation && HGAPadKeepFullscreenOnLandscapeSplitForOwner(owner,window,&splitW);
     if(!keepSplitFull && (native.size.width<300 || fabs(native.origin.x)>2))return native;
     id params=HGReadObjectGetter(component,"canvasParams");
     SEL sizeGetter=sel_registerName("videoSize");
@@ -2656,14 +2793,15 @@ static CGRect HGAPadInitialVideoRect(id component,CGRect native) {
         CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(nil,owner,fullPage,scene);
         return HGAPadCenterLandscapeWideRect(expanded,fullPage,scene,targetH);
     }
-    if(native.size.width>=600 && fabs(native.size.width-scene.height)<=1 &&
+    if(!inRotation && native.size.width>=600 && fabs(native.size.width-scene.height)<=1 &&
        hasMeasured && (fabs(measured.width-scene.width)<=1 || fabs(measured.width-scene.height)<=1)) {
         CGSize page=CGSizeMake(scene.width,HGAPadPageHeight(scene.width,scene.height,measured.height));
         CGRect corrected=HGAPadLandscapeVideoRect(native,page,scene);
         CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(nil,owner,page,scene);
         return HGAPadCenterLandscapeWideRect(corrected,page,scene,targetH);
     }
-    if(HGAPadLandscapeCenteringActive() && native.size.width>native.size.height+1.0) {
+    if(HGAPadLandscapeCenteringActive() && native.size.width>native.size.height+1.0 &&
+       (!inRotation || fabs(native.size.width-scene.width)<=2.0)) {
         CGSize rootSize=owner.viewIfLoaded ? owner.viewIfLoaded.bounds.size : CGSizeZero;
         CGFloat pageW=(rootSize.width>=scene.width*0.50 && rootSize.width<=scene.width+2.0) ? rootSize.width : scene.width;
         if(fabs(native.size.width-pageW)>2.0 && native.size.width>=scene.width*0.50 && native.size.width<=scene.width+2.0)
@@ -2693,11 +2831,12 @@ static CGRect HGAPadAvoidanceFrame(id component,CGRect defaultFrame,CGRect resul
         window=parent.viewIfLoaded.window;
     CGSize win=window ? window.bounds.size : CGSizeZero;
     if(win.height>=600.0 && win.width>win.height) {
-        if(HGAPadNativeListRotation(owner))return result;
+        BOOL inRotation=HGAPadNativeListRotation(owner);
         CGFloat splitW=0;
-        BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplitForOwner(owner,window,&splitW);
+        BOOL keepSplitFull=!inRotation && HGAPadKeepFullscreenOnLandscapeSplitForOwner(owner,window,&splitW);
         if(!keepSplitFull && !HGAPadLandscapeCenteringActive())return result;
         if(!keepSplitFull && (result.size.width<=result.size.height+1.0 || fabs(result.origin.x)>2.0))return result;
+        if(inRotation && fabs(result.size.width-win.width)>2.0)return result;
         CGSize rootSize=owner.viewIfLoaded ? owner.viewIfLoaded.bounds.size : win;
         CGFloat pageW=keepSplitFull ? win.width :
             ((result.size.width>=win.width*0.50 && result.size.width<=win.width+2.0) ? result.size.width : rootSize.width);

@@ -3201,4 +3201,171 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
          closedOnDramaEnter,closedAutoReopenOnPop,manualOpenPreserved,(unsigned long)homeCommentCloseCount]);
     exitWin.hidden=YES;exitWin.rootViewController=nil;exitWin.windowScene=nil;
     HGAppearanceApply(savedBeta11,nil);
+
+    // === 1.6.1beta2 regressions: full-series push/pop placeholder handoff & outer/inner rotation jumps ===
+    NSDictionary *saved161b2=[HGAppearanceValues() copy];
+    HGAPadSceneWindowFixture *jumpWin=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
+    jumpWin.mockSceneBounds=CGRectMake(0,0,1180,820);
+    SSTabBarController *jumpTab=[SSTabBarController new];
+    UINavigationController *jumpNav=[[UINavigationController alloc] initWithRootViewController:jumpTab];
+    jumpWin.rootViewController=jumpNav;jumpWin.hidden=NO;[jumpNav loadViewIfNeeded];[jumpTab loadViewIfNeeded];
+    jumpWin.frame=CGRectMake(0,0,1180,820);jumpNav.view.frame=jumpWin.bounds;jumpTab.view.frame=jumpWin.bounds;
+    [jumpTab.customTabBar removeFromSuperview];jumpTab.customTabBar=nil;
+    UIView *jumpBar=[[UIView alloc] initWithFrame:CGRectMake(0,766,1180,54)];jumpBar.userInteractionEnabled=NO;
+    [jumpTab.view addSubview:jumpBar];
+
+    HGAPadRotationListFixture *jumpHomeList=[HGAPadRotationListFixture new];
+    jumpHomeList.listPlayer=[HGAPadRotationPlayerFixture new];
+    FQVShortVideoListVCViewControllerComponent *jumpHomeRot=[FQVShortVideoListVCViewControllerComponent new];
+    jumpHomeRot.viewController=jumpHomeList;
+    jumpHomeList.listPlayer.vcComponent=jumpHomeRot;
+    [jumpTab addChildViewController:jumpHomeList];[jumpHomeList loadViewIfNeeded];
+    jumpHomeList.view.frame=jumpWin.bounds;
+    [jumpTab.view insertSubview:jumpHomeList.view belowSubview:jumpBar];
+    [jumpHomeList didMoveToParentViewController:jumpTab];
+
+    UICollectionViewFlowLayout *jumpHomeFlow=[UICollectionViewFlowLayout new];
+    jumpHomeFlow.itemSize=CGSizeMake(1180,766);
+    FQVCollectionView *jumpHomeFeed=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,1180,766) collectionViewLayout:jumpHomeFlow];
+    [jumpHomeList.view addSubview:jumpHomeFeed];
+    FQVShortVideoCell *jumpHomeCell=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,0,1180,766)];
+    jumpHomeCell.contentView.frame=jumpHomeCell.bounds;[jumpHomeFeed addSubview:jumpHomeCell];
+    FQVShortVideoPlayerCellView *jumpHomeCanvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:jumpHomeCell.bounds];
+    [jumpHomeCell.contentView addSubview:jumpHomeCanvas];
+    UIView *jumpHomeWrap=[[UIView alloc] initWithFrame:jumpHomeCanvas.bounds];
+    FQVPlayer *jumpMedia=[[FQVPlayer alloc] initWithFrame:jumpHomeWrap.bounds];
+    TTPlayerView *jumpRender=[[TTPlayerView alloc] initWithFrame:CGRectMake(0,35.625,1180,663.75)];
+    UIView *jumpMetal=jumpRender.subviews.firstObject;
+    jumpMetal.frame=jumpRender.bounds;
+    [jumpMedia addSubview:jumpRender];[jumpHomeWrap addSubview:jumpMedia];[jumpHomeCanvas addSubview:jumpHomeWrap];
+
+    HGAPadRotationListFixture *jumpInnerDrama=[HGAPadRotationListFixture new];
+    jumpInnerDrama.listPlayer=[HGAPadRotationPlayerFixture new];
+    FQVShortVideoListVCViewControllerComponent *jumpInnerRot=[FQVShortVideoListVCViewControllerComponent new];
+    jumpInnerRot.viewController=jumpInnerDrama;
+    jumpInnerDrama.listPlayer.vcComponent=jumpInnerRot;
+    [jumpNav pushViewController:jumpInnerDrama animated:NO];
+    [jumpInnerDrama loadViewIfNeeded];jumpInnerDrama.view.frame=jumpWin.bounds;
+    FQVShortVideoCell *jumpInnerCell=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,0,1180,820)];
+    jumpInnerCell.contentView.frame=jumpInnerCell.bounds;[jumpInnerDrama.view addSubview:jumpInnerCell];
+    FQVShortVideoPlayerCellView *jumpInnerCanvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:jumpInnerCell.bounds];
+    UIView *jumpInnerWrap=[[UIView alloc] initWithFrame:jumpInnerCanvas.bounds];
+    [jumpInnerCanvas addSubview:jumpInnerWrap];[jumpInnerCell.contentView addSubview:jumpInnerCanvas];
+
+    FQVShortVideoPlayerPlaceholderViewController *jumpPlaceholder=[FQVShortVideoPlayerPlaceholderViewController new];
+    [jumpInnerDrama addChildViewController:jumpPlaceholder];[jumpPlaceholder loadViewIfNeeded];
+    jumpPlaceholder.view.frame=CGRectMake(0,0,1180,820);
+    [jumpInnerDrama.view addSubview:jumpPlaceholder.view];[jumpPlaceholder didMoveToParentViewController:jumpInnerDrama];
+
+    // (1) Enter/Exit full series with player.fullscreen = OFF keeps y = 78.125pt across placeholder & cells:
+    HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@NO},nil);
+    jumpRender.frame=CGRectMake(0,35.625,1180,663.75);
+    BOOL homeStartCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5;
+    // Borrow FQVPlayer (still 1180x766!) into 1180x820 placeholder and rewrite top-shifted frame:
+    jumpPlaceholder.playerView=jumpMedia;
+    [jumpPlaceholder.view addSubview:jumpMedia];
+    jumpRender.frame=CGRectMake(0,36.9,1180,663.75);
+    BOOL pushPlaceholderCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5;
+    // Adopt into pushed drama cell (1180x820):
+    [jumpInnerWrap addSubview:jumpMedia];jumpMedia.frame=jumpInnerWrap.bounds;
+    jumpRender.frame=CGRectMake(0,36.9,1180,663.75);
+    BOOL innerDramaCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5;
+    // Pop back through placeholder -> Home cell (1180x766):
+    [jumpPlaceholder.view addSubview:jumpMedia];
+    jumpRender.frame=CGRectMake(0,36.9,1180,663.75);
+    BOOL popPlaceholderCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5;
+    [jumpHomeWrap addSubview:jumpMedia];jumpMedia.frame=jumpHomeWrap.bounds;
+    jumpRender.frame=CGRectMake(0,35.625,1180,663.75);
+    BOOL homeReturnCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5;
+
+    // (2) Enter/Exit full series with player.fullscreen = ON keeps 1.2354x fill across 1180x766 placeholder & resize lag:
+    HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@YES},nil);
+    jumpMetal.frame=jumpRender.bounds;
+    HGAppearanceProcessView(jumpRender);
+    CGFloat expectedZoom=820.0/663.75;
+    BOOL homeStartZoomed=fabs(jumpRender.layer.sublayerTransform.m11-expectedZoom)<0.02;
+    // Borrow 1180x766 FQVPlayer into 1180x820 placeholder:
+    jumpMedia.frame=CGRectMake(0,0,1180,766);
+    [jumpPlaceholder.view addSubview:jumpMedia];
+    BOOL pushPlaceholderZoomed=fabs(jumpRender.layer.sublayerTransform.m11-expectedZoom)<0.02;
+    // Adopt into inner drama with transient origin-aligned TTMetalView lag (1180x766 on 1180x663.75 render):
+    [jumpInnerWrap addSubview:jumpMedia];jumpMedia.frame=jumpInnerWrap.bounds;
+    jumpMetal.frame=CGRectMake(0,0,1180,766);
+    HGAppearanceProcessView(jumpRender);
+    BOOL innerLagZoomed=fabs(jumpRender.layer.sublayerTransform.m11-expectedZoom)<0.02;
+    jumpMetal.frame=jumpRender.bounds;
+    // Pop back via placeholder -> Home cell:
+    [jumpPlaceholder.view addSubview:jumpMedia];
+    BOOL popPlaceholderZoomed=fabs(jumpRender.layer.sublayerTransform.m11-expectedZoom)<0.02;
+    [jumpHomeWrap addSubview:jumpMedia];jumpMedia.frame=jumpHomeWrap.bounds;
+    BOOL homeReturnZoomed=fabs(jumpRender.layer.sublayerTransform.m11-expectedZoom)<0.02;
+    Check(homeStartCentered && pushPlaceholderCentered && innerDramaCentered && popPlaceholderCentered && homeReturnCentered &&
+          homeStartZoomed && pushPlaceholderZoomed && innerLagZoomed && popPlaceholderZoomed && homeReturnZoomed,
+        [NSString stringWithFormat:@"entering and exiting full series keeps landscape video continuous across placeholder handoff in both centered and fullscreen modes (off=%d/%d/%d/%d/%d on=%d/%d/%d/%d/%d)",
+         homeStartCentered,pushPlaceholderCentered,innerDramaCentered,popPlaceholderCentered,homeReturnCentered,
+         homeStartZoomed,pushPlaceholderZoomed,innerLagZoomed,popPlaceholderZoomed,homeReturnZoomed]);
+
+    // (3) Inner drama & Outer Home rotation (Portrait <-> Landscape) eliminates post-settlement jumps:
+    // 3a. Inner drama Portrait -> Landscape while isTransitioning=YES (player.fullscreen = OFF):
+    HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@NO},nil);
+    [jumpInnerWrap addSubview:jumpMedia];jumpMedia.frame=CGRectMake(0,0,1180,820);
+    jumpInnerRot.isTransitioning=YES;
+    FQVShortVideoListVCPlayerComponent *innerPlayerComp=[FQVShortVideoListVCPlayerComponent new];
+    innerPlayerComp.viewController=jumpInnerDrama;
+    innerPlayerComp.avoidanceResult=CGRectMake(0,36.9,1180,663.75);
+    CGRect innerRotAvoid=[innerPlayerComp horizontalVideoAvoidanceFrameFromDefaultFrame:CGRectMake(0,78.125,1180,663.75) model:nil];
+    jumpRender.frame=CGRectMake(0,36.9,1180,663.75);
+    BOOL innerRotCenteredImmediately=fabs(innerRotAvoid.origin.y-78.125)<0.5 && fabs(jumpRender.frame.origin.y-78.125)<0.5;
+    jumpInnerRot.isTransitioning=NO;
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,false);
+
+    // 3b. Rotation coordinator with non-identity targetTransform keeps player.fullscreen = ON zoomed during rotation:
+    HGAppearanceSet(@"player.fullscreen",@YES,nil);
+    HGPlaybackTransitionOwner *rotCoordOwner=[HGPlaybackTransitionOwner new];
+    [jumpInnerDrama addChildViewController:rotCoordOwner];[rotCoordOwner loadViewIfNeeded];
+    rotCoordOwner.view.frame=CGRectMake(0,0,1180,820);
+    [jumpInnerDrama.view addSubview:rotCoordOwner.view];[rotCoordOwner didMoveToParentViewController:jumpInnerDrama];
+    FQVShortVideoPlayerCellView *rotCoordCanvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:rotCoordOwner.view.bounds];
+    TTPlayerView *rotCoordRender=[[TTPlayerView alloc] initWithFrame:CGRectMake(0,78.125,1180,663.75)];
+    rotCoordRender.subviews.firstObject.frame=rotCoordRender.bounds;
+    [rotCoordCanvas addSubview:rotCoordRender];[rotCoordOwner.view addSubview:rotCoordCanvas];
+    HGPlaybackTransitionCoordinator *rotCoord=[HGPlaybackTransitionCoordinator new];
+    rotCoord.acceptsAnimations=YES;rotCoord.containerView=rotCoordOwner.view;
+    rotCoord.customTargetTransform=CGAffineTransformMakeRotation(M_PI_2);
+    rotCoordOwner.fixtureTransition=rotCoord;
+    Layout(rotCoordCanvas);Layout(rotCoordRender);
+    BOOL rotationKeptZoomFill=fabs(rotCoordRender.layer.sublayerTransform.m11-expectedZoom)<0.02;
+    rotCoordOwner.fixtureTransition=nil;[rotCoord finishCancelled:NO];
+    [rotCoordOwner willMoveToParentViewController:nil];[rotCoordOwner.view removeFromSuperview];[rotCoordOwner removeFromParentViewController];
+
+    // 3c. Outer Home feed Landscape -> Portrait while isTransitioning=YES & settlement pending:
+    // Host sets wrapper & FQVPlayer to 820x1180 inside 820x1126 cell; both must reconcile immediately
+    // before CFRunLoopRunInMode so TTPlayerView never lands 27pt low and jumps up 2 frames later!
+    HGAppearanceSet(@"player.fullscreen",@NO,nil);
+    [jumpNav popToRootViewControllerAnimated:NO];
+    [jumpHomeWrap addSubview:jumpMedia];
+    jumpHomeRot.isTransitioning=YES;
+    jumpWin.mockSceneBounds=CGRectMake(0,0,820,1180);
+    jumpWin.frame=CGRectMake(0,0,820,1180);
+    jumpNav.view.frame=jumpWin.bounds;jumpTab.view.frame=jumpWin.bounds;
+    jumpBar.frame=CGRectMake(0,1126,820,54);
+    jumpHomeList.view.frame=jumpWin.bounds;
+    jumpHomeFeed.frame=CGRectMake(0,0,820,1126);
+    jumpHomeCell.frame=CGRectMake(0,0,820,1126);
+    jumpHomeCell.contentView.frame=jumpHomeCell.bounds;
+    jumpHomeCanvas.frame=jumpHomeCell.bounds;
+    // Host writes full-window 820x1180 onto wrapper & FQVPlayer mid-rotation:
+    jumpHomeWrap.frame=CGRectMake(0,0,820,1180);
+    jumpMedia.frame=CGRectMake(0,0,820,1180);
+    [jumpHomeCanvas refreshCellViewLayoutForResizing];
+    BOOL outerPortraitClampedMidRotation=fabs(CGRectGetHeight(jumpHomeWrap.frame)-1126.0)<0.5 &&
+        fabs(CGRectGetHeight(jumpMedia.frame)-1126.0)<0.5;
+    jumpHomeRot.isTransitioning=NO;
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,false);
+    Check(innerRotCenteredImmediately && rotationKeptZoomFill && outerPortraitClampedMidRotation,
+        [NSString stringWithFormat:@"outer and inner rotation reconciles landscape centering, fullscreen zoom, and Home 1126pt player height during rotation without post-settlement jumps (innerOff=%d rotZoom=%d outerPort=%d)",
+         innerRotCenteredImmediately,rotationKeptZoomFill,outerPortraitClampedMidRotation]);
+
+    jumpWin.hidden=YES;jumpWin.rootViewController=nil;jumpWin.windowScene=nil;
+    HGAppearanceApply(saved161b2,nil);
 }

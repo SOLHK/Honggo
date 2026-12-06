@@ -4,6 +4,7 @@
 @interface HGPlaybackTransitionCoordinator : NSObject <UIViewControllerTransitionCoordinator>
 @property(nonatomic) BOOL acceptsAnimations;
 @property(nonatomic) BOOL transitionCancelled;
+@property(nonatomic) CGAffineTransform customTargetTransform;
 @property(nonatomic) NSUInteger registrations;
 @property(nonatomic,strong) UIView *containerView;
 @property(nonatomic,strong) NSMutableArray *completions;
@@ -11,7 +12,10 @@
 @end
 @implementation HGPlaybackTransitionCoordinator
 - (instancetype)init {
-    if((self=[super init]))_completions=[NSMutableArray array];
+    if((self=[super init])) {
+        _completions=[NSMutableArray array];
+        _customTargetTransform=CGAffineTransformIdentity;
+    }
     return self;
 }
 - (BOOL)isAnimated{return YES;}
@@ -24,7 +28,7 @@
 - (CGFloat)percentComplete{return 0.5;}
 - (CGFloat)completionVelocity{return 1;}
 - (UIViewAnimationCurve)completionCurve{return UIViewAnimationCurveEaseInOut;}
-- (CGAffineTransform)targetTransform{return CGAffineTransformIdentity;}
+- (CGAffineTransform)targetTransform{return self.customTargetTransform;}
 - (UIViewController *)viewControllerForKey:(UITransitionContextViewControllerKey)key{return nil;}
 - (UIView *)viewForKey:(UITransitionContextViewKey)key{return nil;}
 - (BOOL)animateAlongsideTransition:(void (^)(id<UIViewControllerTransitionCoordinatorContext>))animation
