@@ -2540,7 +2540,7 @@ static CGRect HGAPadCenterLandscapeWideRect(CGRect rect,CGSize page,CGSize windo
        page.height<window.height-160.0 || page.height>window.height+2.0)return rect;
     if(rect.size.width<=rect.size.height+1.0)return rect;
     if(fabs(rect.origin.x)>2.0 || fabs(rect.size.width-page.width)>2.0)return rect;
-    if(rect.size.height<120.0 || rect.size.height>=targetHeight-4.0)return rect;
+    if(rect.size.height<120.0 || rect.size.height>=MIN(page.height,targetHeight)-4.0)return rect;
     if(rect.origin.y<-2.0 || CGRectGetMaxY(rect)>targetHeight+2.0)return rect;
     CGFloat centeredY=(targetHeight-rect.size.height)*0.5;
     if(fabs(rect.origin.y-centeredY)<=0.5)return rect;

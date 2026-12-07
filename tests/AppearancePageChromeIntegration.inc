@@ -3424,15 +3424,17 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [fullCanvasPlaceholder.view removeFromSuperview];
     [fullCanvasPlaceholder removeFromParentViewController];
 
-    // Clipped Home full-canvas TTPlayerView (1180x766) must not push a 16:10 surface past its 766pt bottom edge:
+    // Clipped Home full-canvas TTPlayerView (1180x766) must stay at y=0 (not shifted +27pt)
+    // and must not push a 16:10 surface past its 766pt bottom edge when clipsToBounds is YES:
     FQVPlayer *clippedMedia=[[FQVPlayer alloc] initWithFrame:jumpHomeWrap.bounds];
     TTPlayerView *clippedRender=[[TTPlayerView alloc] initWithFrame:clippedMedia.bounds];
-    clippedRender.clipsToBounds=YES;
     UIView *clippedMetal=clippedRender.subviews.firstObject;
     [clippedMedia addSubview:clippedRender];
     [jumpHomeWrap addSubview:clippedMedia];
+    clippedRender.clipsToBounds=YES;
     clippedMetal.frame=CGRectMake(0,10.0,1180,737.5);
-    BOOL clippedHomeNoOverflow=CGRectGetMaxY(clippedMetal.frame)<=766.5 && fabs(clippedMetal.frame.origin.y-14.25)<0.5;
+    BOOL clippedHomeNoOverflow=fabs(clippedRender.frame.origin.y)<0.5 &&
+        CGRectGetMaxY(clippedMetal.frame)<=766.5 && fabs(clippedMetal.frame.origin.y-14.25)<0.5;
     [clippedMedia removeFromSuperview];
 
     // PiP container isolation: FQVPlayer/TTPlayerView/TTMetalView inside FQVPiPPlayerContainer are never rewritten:
@@ -3451,8 +3453,8 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         fabs(pipRender.frame.origin.y-20.0)<0.5 &&
         fabs(pipMetal.frame.origin.y)<0.5;
     Check(fullCanvasMetalCentered && clippedHomeNoOverflow && pipUntouched,
-        [NSString stringWithFormat:@"full-canvas metal centering, clipped Home no-clip guard, and PiP isolation hold (fullCanvas=%d noClip=%d pip=%d)",
-         fullCanvasMetalCentered,clippedHomeNoOverflow,pipUntouched]);
+        [NSString stringWithFormat:@"full-canvas metal centering, clipped Home no-clip guard, and PiP isolation hold (fullCanvas=%d noClip=%d(rendY=%.2f,metalY=%.2f,clips=%d) pip=%d)",
+         fullCanvasMetalCentered,clippedHomeNoOverflow,clippedRender.frame.origin.y,clippedMetal.frame.origin.y,clippedRender.clipsToBounds,pipUntouched]);
 
     // (3) Inner drama & Outer Home rotation (Portrait <-> Landscape) eliminates post-settlement jumps:
     // 3a. Inner drama Portrait -> Landscape while isTransitioning=YES (player.fullscreen = OFF):
