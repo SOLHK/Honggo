@@ -142,13 +142,22 @@ static void HGAFinishPlayerTransfer(UIView *view,SEL selector) {
     if(view.superview && view.window)state.transferFlags=0;
     if(!state.transferFlags)state.transferStartedAt=0;
 }
+static BOOL HGAIsKnownMetalSurface(UIView *view) {
+    if(!view)return NO;
+    Class metal=objc_lookUpClass("TTMetalView");
+    Class metalNew=objc_lookUpClass("TTMetalViewNew");
+    Class metalVP=objc_lookUpClass("TTMetalViewVP");
+    return (metal && [view isKindOfClass:metal]) ||
+        (metalNew && [view isKindOfClass:metalNew]) ||
+        (metalVP && [view isKindOfClass:metalVP]);
+}
 static BOOL HGAHasKnownPlayerSurface(UIView *render) {
     // This hierarchy is present in the supplied 7.4.3.33 scene. Do not zoom
     // unknown renderers, mixed overlays, a host-owned layer mask or a custom
     // compositor transform. Keeping native size is the safe compatibility path.
     if(render.subviews.count!=1 || render.layer.sublayers.count!=1 || render.layer.mask)return NO;
     UIView *surface=render.subviews.firstObject;
-    if(![NSStringFromClass(surface.class) isEqual:@"TTMetalView"] ||
+    if(!HGAIsKnownMetalSurface(surface) ||
        surface.layer!=render.layer.sublayers.firstObject || surface.hidden || surface.alpha<=0.01 ||
        !CGPointEqualToPoint(render.layer.anchorPoint,CGPointMake(0.5,0.5)))return NO;
     // The supplied R12/iPad scenes have up to ~0.65-point Metal overscan on edges.
@@ -231,7 +240,11 @@ static void HGAApplyFullScreen(UIView *render) {
     UIView *canvas=HGAPlayerCanvas(render);
     if(!canvas && render.window) {
         UIView *placeholder=HGPlayerPlaceholderPage(render.superview);
-        if(placeholder && CGSizeEqualToSize(placeholder.bounds.size,render.window.bounds.size) &&
+        CGSize winSize=render.window.bounds.size;
+        if(placeholder &&
+           fabs(CGRectGetWidth(placeholder.bounds)-winSize.width)<=2.0 &&
+           winSize.height-CGRectGetHeight(placeholder.bounds)>=-2.0 &&
+           winSize.height-CGRectGetHeight(placeholder.bounds)<=160.0 &&
            fabs(CGRectGetMinX(render.superview.frame))<=2.0 &&
            fabs(CGRectGetMinY(render.superview.frame))<=2.0 &&
            fabs(CGRectGetWidth(render.superview.frame)-CGRectGetWidth(placeholder.bounds))<=2.0 &&

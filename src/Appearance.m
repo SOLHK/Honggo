@@ -190,6 +190,7 @@ static NSError *HGAAssetError(NSString *message) {
 #include "AppearanceSelectionPill.inc"
 static char HGAPadNativeSettlementKey, HGAPadPreRotationWindowSizeKey;
 static CGRect HGAPadEffectiveSceneBounds(UIWindow *window);
+static BOOL HGAPadIsMainContentWindow(UIWindow *window);
 static BOOL HGAPadWindowHasNativeRotation(UIWindow *window);
 #include "AppearanceViews.inc"
 #include "AppearanceBottomLayout.inc"
@@ -255,7 +256,8 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
     BOOL firstPicture=playerCanvas && selector==sel_registerName("vPlayerReadyToDisPlay:");
     BOOL player=[className isEqual:@"TTPlayerView"] || [className isEqual:@"FQVShortVideoPlayerCellView"];
     BOOL mediaPlayer=[className isEqual:@"FQVPlayer"];
-    BOOL metalLayout=[className isEqual:@"TTMetalView"] && selector==@selector(layoutSubviews);
+    BOOL metalLayout=([className isEqual:@"TTMetalView"] || [className isEqual:@"TTMetalViewNew"] ||
+        [className isEqual:@"TTMetalViewVP"]) && selector==@selector(layoutSubviews);
     BOOL scrollComponent=[className isEqual:@"FQVShortVideoListVCScrollComponent"];
     BOOL categoryPager=[className isEqual:@"FQRJXCategoryListContainerView"];
     BOOL feedShareTap=[className isEqual:@"SSShortVideoRightInteractionShareViewManager"] &&
@@ -339,7 +341,8 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                !strcmp(encoding,"{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8")) {
         replacement=imp_implementationWithBlock(^CGRect(UIView *view) {
             CGRect native=((CGRect(*)(id,SEL))original)(view,selector);
-            return HGAPadFeedPlayerRect(view,native);
+            return view.window ? HGAPadFeedPlayerRect(view,native) :
+                (mediaPlayer ? HGAPadDetachedLandscapePlayerFrame(view,native) : native);
         });
     } else if (!strcmp(encoding,"{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16") &&
                (selector==sel_registerName("convertSeriesNameFrameToView:") ||
@@ -784,7 +787,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 return;
             }
             if(player && selector==@selector(didAddSubview:)) {
-                if([argument isKindOfClass:objc_lookUpClass("TTMetalView")]) {
+                if(HGAIsKnownMetalSurface(argument)) {
                     if([(UIView *)object window] && !HGAppearancePlayerIsTransferring(object) && !HGAApplying)
                         HGAApplyFullScreen(object);
                     HGRefreshVideoBackdropForPlayer(object);
@@ -1479,49 +1482,57 @@ void HGInstallAppearance(void) {
         if (class_getInstanceMethod(commentPanel,sel_registerName("setupTabItems")))
             HGAHook(commentPanel,sel_registerName("setupTabItems"),"v16@0:8",YES);
         HGAInstallCommentMovement();
-        Class metal=objc_lookUpClass("TTMetalView");
-        if([metal isSubclassOfClass:UIView.class]) {
+        static NSMutableDictionary<NSString *,NSValue *> *originalMetalFrames;
+        if (!originalMetalFrames) originalMetalFrames=[NSMutableDictionary dictionary];
+        for (NSString *metalName in @[@"TTMetalView",@"TTMetalViewNew",@"TTMetalViewVP"]) {
+            Class metal=objc_lookUpClass(metalName.UTF8String);
+            if (![metal isSubclassOfClass:UIView.class]) continue;
             HGAHook(metal,@selector(layoutSubviews),"v16@0:8",NO);
             // The player can attach first, then set its aspect-fill frame without
             // another feed layout. Re-evaluate only the feed owning that surface.
-            static IMP originalMetalFrame;
-            if (!originalMetalFrame) {
-                IMP update=imp_implementationWithBlock(^(UIView *surface,CGRect frame) {
-                    CGRect previous=surface.frame;
-                    CGRect target=frame;
-                    BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplit(HGAPlayerCanvas(surface.superview),NULL);
-                    if((frame.size.width>=300 || (keepSplitFull && frame.size.width>=120)) &&
-                       !surface.layer.mask && CGAffineTransformIsIdentity(surface.transform) &&
-                       HGAPadRendererHasOnlyMetalSubviews(surface.superview) &&
-                       (keepSplitFull || surface.superview.bounds.size.width>frame.size.width+1 || HGAPadLandscapeCenteringActive()))
-                        target=HGAPadMetalPictureRect(surface.superview,frame);
-                    BOOL isPlaceholder=NO;
-                    UIView *mPage=HGAPadEffectivePlayerPage(surface.superview,&isPlaceholder);
-                    UIWindow *mWin=surface.window;
-                    BOOL inRotation=(mWin && HGAPadWindowHasNativeRotation(mWin)) ||
-                        (!isPlaceholder && HGAPadNativeListRotation(HGAOwner(mPage)));
-                    BOOL disableAnim=!inRotation && (!CGRectEqualToRect(target,frame) ||
-                        HGAPadShouldDisableFrameAnimation(surface,previous,target));
-                    if(disableAnim) {
-                        [UIView performWithoutAnimation:^{
-                            [CATransaction begin];[CATransaction setDisableActions:YES];
-                            HGAStripLayerGeometryAnimations(surface.layer);
-                            ((void (*)(id,SEL,CGRect))originalMetalFrame)(surface,@selector(setFrame:),target);
-                            HGAStripLayerGeometryAnimations(surface.layer);
-                            [CATransaction commit];
-                        }];
-                    } else {
+            if (originalMetalFrames[metalName]) continue;
+            Method frameM=class_getInstanceMethod(metal,@selector(setFrame:));
+            __block IMP originalMetalFrame=frameM ? method_getImplementation(frameM) : NULL;
+            IMP update=imp_implementationWithBlock(^(UIView *surface,CGRect frame) {
+                CGRect previous=surface.frame;
+                CGRect target=frame;
+                BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplit(HGAPlayerCanvas(surface.superview),NULL);
+                if((frame.size.width>=300 || (keepSplitFull && frame.size.width>=120)) &&
+                   !surface.layer.mask && CGAffineTransformIsIdentity(surface.transform) &&
+                   HGAPadRendererHasOnlyMetalSubviews(surface.superview) &&
+                   (keepSplitFull || surface.superview.bounds.size.width>frame.size.width+1 || HGAPadLandscapeCenteringActive()))
+                    target=HGAPadMetalPictureRect(surface.superview,frame);
+                BOOL isPlaceholder=NO;
+                UIView *mPage=HGAPadEffectivePlayerPage(surface.superview,&isPlaceholder);
+                UIWindow *mWin=surface.window;
+                BOOL inRotation=(mWin && HGAPadWindowHasNativeRotation(mWin)) ||
+                    (!isPlaceholder && HGAPadNativeListRotation(HGAOwner(mPage)));
+                BOOL disableAnim=!inRotation && (!CGRectEqualToRect(target,frame) ||
+                    HGAPadShouldDisableFrameAnimation(surface,previous,target));
+                if(disableAnim) {
+                    [UIView performWithoutAnimation:^{
+                        [CATransaction begin];[CATransaction setDisableActions:YES];
+                        HGAStripLayerGeometryAnimations(surface.layer);
                         ((void (*)(id,SEL,CGRect))originalMetalFrame)(surface,@selector(setFrame:),target);
-                    }
-                    if (surface.window && !CGRectEqualToRect(previous,surface.frame) &&
-                        [surface.superview isKindOfClass:objc_lookUpClass("TTPlayerView")]) {
-                        if (!HGAppearancePlayerIsTransferring(surface.superview) && !HGAApplying)
-                            HGAApplyFullScreen(surface.superview);
-                        HGRefreshVideoBackdropForPlayer(surface.superview);
-                    }
-                });
-                originalMetalFrame=HGInstallVerifiedHook(metal,@selector(setFrame:),"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",update,@"appearance");
-                if (!originalMetalFrame) imp_removeBlock(update);
+                        HGAStripLayerGeometryAnimations(surface.layer);
+                        [CATransaction commit];
+                    }];
+                } else {
+                    ((void (*)(id,SEL,CGRect))originalMetalFrame)(surface,@selector(setFrame:),target);
+                }
+                if (surface.window && !CGRectEqualToRect(previous,surface.frame) &&
+                    [surface.superview isKindOfClass:objc_lookUpClass("TTPlayerView")]) {
+                    if (!HGAppearancePlayerIsTransferring(surface.superview) && !HGAApplying)
+                        HGAApplyFullScreen(surface.superview);
+                    HGRefreshVideoBackdropForPlayer(surface.superview);
+                }
+            });
+            IMP installed=HGInstallVerifiedHook(metal,@selector(setFrame:),"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",update,@"appearance");
+            if (installed) {
+                originalMetalFrame=installed;
+                originalMetalFrames[metalName]=[NSValue valueWithPointer:installed];
+            } else {
+                imp_removeBlock(update);
             }
         }
         NSUInteger found=0;
@@ -1749,7 +1760,9 @@ void HGInstallAppearance(void) {
                 if (!originalRendererFrame) {
                     IMP update=imp_implementationWithBlock(^(UIView *renderer,CGRect frame) {
                         CGRect previous=renderer.frame;
-                        CGRect target=HGAPadFeedPlayerRect(renderer,frame);
+                        CGRect target=renderer.window ? HGAPadFeedPlayerRect(renderer,frame) :
+                            ([renderer.superview isKindOfClass:objc_lookUpClass("FQVPlayer")] ?
+                                HGAPadDetachedLandscapePlayerFrame(renderer.superview,frame) : frame);
                         BOOL isPlaceholder=NO;
                         UIView *rPage=HGAPadEffectivePlayerPage(renderer,&isPlaceholder);
                         UIWindow *rWin=renderer.window;
@@ -1813,6 +1826,13 @@ void HGInstallAppearance(void) {
                                fabs(frame.size.width-ws.width)<=2.0 && fabs(frame.size.height-ws.height)<=2.0) {
                                 target=CGRectMake(0,0,cvW,cvH);
                             }
+                        } else if(!canvas && CGRectIsEmpty(frame) && !media.translatesAutoresizingMaskIntoConstraints) {
+                            UIView *placeholder=HGPlayerPlaceholderPage(media);
+                            if(placeholder && CGRectGetWidth(placeholder.bounds)>=500.0 &&
+                               CGRectGetHeight(placeholder.bounds)>=500.0 &&
+                               !HGAPadSuperviewHasConstraintsForView(placeholder,media)) {
+                                target=placeholder.bounds;
+                            }
                         }
                         BOOL inRotation=(media.window && HGAPadWindowHasNativeRotation(media.window)) ||
                             HGAPadNativeListRotation(canvasOwner);
@@ -1848,6 +1868,39 @@ void HGInstallAppearance(void) {
             if([name isEqual:@"FQVPlayer"]) {
                 for(NSString *key in @[@"playerViewFrame",@"containerViewFrame"])
                     HGAHook(cls,NSSelectorFromString(key),"{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8",NO);
+                static NSMutableDictionary<NSString *,NSValue *> *originalPlayerFrameSetters;
+                if(!originalPlayerFrameSetters)originalPlayerFrameSetters=[NSMutableDictionary dictionary];
+                for(NSString *setterName in @[@"setPlayerViewFrame:",@"setContainerViewFrame:"]) {
+                    SEL setterSel=NSSelectorFromString(setterName);
+                    Method setterM=class_getInstanceMethod(cls,setterSel);
+                    if(originalPlayerFrameSetters[setterName] || !setterM)continue;
+                    __block IMP originalSetter=method_getImplementation(setterM);
+                    IMP update=imp_implementationWithBlock(^(UIView *media,CGRect frame) {
+                        CGRect target=media.window ? HGAPadFeedPlayerRect(media,frame) :
+                            HGAPadDetachedLandscapePlayerFrame(media,frame);
+                        BOOL isPlaceholder=NO;
+                        UIView *page=HGAPadEffectivePlayerPage(media,&isPlaceholder);
+                        UIWindow *win=media.window;
+                        BOOL inRotation=(win && HGAPadWindowHasNativeRotation(win)) ||
+                            (!isPlaceholder && HGAPadNativeListRotation(HGAOwner(page)));
+                        if(!inRotation && !CGRectEqualToRect(target,frame)) {
+                            [UIView performWithoutAnimation:^{
+                                [CATransaction begin];[CATransaction setDisableActions:YES];
+                                ((void(*)(id,SEL,CGRect))originalSetter)(media,setterSel,target);
+                                [CATransaction commit];
+                            }];
+                        } else {
+                            ((void(*)(id,SEL,CGRect))originalSetter)(media,setterSel,target);
+                        }
+                    });
+                    IMP installed=HGInstallVerifiedHook(cls,setterSel,"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",update,@"appearance");
+                    if(installed) {
+                        originalSetter=installed;
+                        originalPlayerFrameSetters[setterName]=[NSValue valueWithPointer:installed];
+                    } else {
+                        imp_removeBlock(update);
+                    }
+                }
             }
             if([name isEqual:@"FQVShortVideoPlayerCellView"]) {
                 HGAHook(cls,sel_registerName("getPlayerViewFrame"),"{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8",NO);
@@ -2055,6 +2108,43 @@ void HGInstallAppearance(void) {
             HGAHook(splitSecondary,@selector(viewWillDisappear:),"v20@0:8B16",YES);
             HGAHook(splitSecondary,@selector(viewDidDisappear:),"v20@0:8B16",YES);
             HGAHook(splitSecondary,@selector(viewDidLayoutSubviews),"v16@0:8",YES);
+        }
+        Class placeholderVC=NSClassFromString(@"FQVShortVideoPlayerPlaceholderViewController");
+        if([placeholderVC isSubclassOfClass:UIViewController.class]) {
+            static BOOL placeholderHooksInstalled;
+            if(!placeholderHooksInstalled) {
+                Method didLoadM=class_getInstanceMethod(placeholderVC,@selector(viewDidLoad));
+                if(didLoadM) {
+                    __block IMP origDidLoad=method_getImplementation(didLoadM);
+                    IMP imp=imp_implementationWithBlock(^(UIViewController *vc) {
+                        ((void(*)(id,SEL))origDidLoad)(vc,@selector(viewDidLoad));
+                        HGAPadSyncPlaceholderController(vc);
+                    });
+                    IMP installed=HGInstallVerifiedHook(placeholderVC,@selector(viewDidLoad),"v16@0:8",imp,@"appearance");
+                    if(installed)origDidLoad=installed; else imp_removeBlock(imp);
+                }
+                Method willAppearM=class_getInstanceMethod(placeholderVC,@selector(viewWillAppear:));
+                if(willAppearM) {
+                    __block IMP origWillAppear=method_getImplementation(willAppearM);
+                    IMP imp=imp_implementationWithBlock(^(UIViewController *vc,BOOL animated) {
+                        ((void(*)(id,SEL,BOOL))origWillAppear)(vc,@selector(viewWillAppear:),animated);
+                        HGAPadSyncPlaceholderController(vc);
+                    });
+                    IMP installed=HGInstallVerifiedHook(placeholderVC,@selector(viewWillAppear:),"v20@0:8B16",imp,@"appearance");
+                    if(installed)origWillAppear=installed; else imp_removeBlock(imp);
+                }
+                Method didLayoutM=class_getInstanceMethod(placeholderVC,@selector(viewDidLayoutSubviews));
+                if(didLayoutM) {
+                    __block IMP origDidLayout=method_getImplementation(didLayoutM);
+                    IMP imp=imp_implementationWithBlock(^(UIViewController *vc) {
+                        ((void(*)(id,SEL))origDidLayout)(vc,@selector(viewDidLayoutSubviews));
+                        HGAPadSyncPlaceholderController(vc);
+                    });
+                    IMP installed=HGInstallVerifiedHook(placeholderVC,@selector(viewDidLayoutSubviews),"v16@0:8",imp,@"appearance");
+                    if(installed)origDidLayout=installed; else imp_removeBlock(imp);
+                }
+                placeholderHooksInstalled=YES;
+            }
         }
         HGAPadInstallWindowSceneReconciler();
         HGAInstallLandscapeHomeIndicatorGuard();

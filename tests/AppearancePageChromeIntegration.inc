@@ -3312,6 +3312,81 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
          homeStartCentered,pushPlaceholderCentered,innerDramaCentered,popPlaceholderCentered,homeReturnCentered,
          homeStartZoomed,pushPlaceholderZoomed,innerLagZoomed,popPlaceholderZoomed,homeReturnZoomed]);
 
+    // (2b) 1.6.1beta6 regressions: detached detailListVC viewDidLoad (window==nil),
+    // FQVPlayer setPlayerViewFrame:/setContainerViewFrame:, Masonry AutoLayout
+    // translatesAutoresizingMaskIntoConstraints=NO zero-collapse in PlaceholderVC,
+    // and TTMetalViewNew surface support.
+    HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@NO},nil);
+    HGAPadRotationListFixture *detachedDetail=[HGAPadRotationListFixture new];
+    detachedDetail.listPlayer=[HGAPadRotationPlayerFixture new];
+    FQVShortVideoListVCPlayerComponent *detachedComp=[FQVShortVideoListVCPlayerComponent new];
+    detachedComp.viewController=detachedDetail;
+    detachedComp.startupFrame=CGRectMake(0,38.125,1180,663.75);
+    detachedComp.avoidanceResult=CGRectMake(0,38.125,1180,663.75);
+    CGRect detachedInitial=[detachedComp videoPlayerViewFrameWithModel:nil sourcePlayer:nil inheritedOriginY:nil];
+    CGRect detachedAvoid=[detachedComp horizontalVideoAvoidanceFrameFromDefaultFrame:CGRectMake(0,78.125,1180,663.75) model:nil];
+    BOOL detachedDetailCentered=fabs(detachedInitial.origin.y-78.125)<0.5 && fabs(detachedAvoid.origin.y-78.125)<0.5;
+
+    // Portrait detached controller must NOT be rewritten using an active landscape window:
+    HGAPadRotationListFixture *detachedPortrait=[HGAPadRotationListFixture new];
+    [detachedPortrait loadViewIfNeeded];
+    detachedPortrait.view.frame=CGRectMake(0,0,820,1180);
+    FQVShortVideoListVCPlayerComponent *detachedPortraitComp=[FQVShortVideoListVCPlayerComponent new];
+    detachedPortraitComp.viewController=detachedPortrait;
+    detachedPortraitComp.startupFrame=CGRectMake(0,180.0,820,461.25);
+    CGRect detachedPortraitRect=[detachedPortraitComp videoPlayerViewFrameWithModel:nil sourcePlayer:nil inheritedOriginY:nil];
+    BOOL detachedPortraitUntouched=fabs(detachedPortraitRect.origin.y-180.0)<0.5;
+
+    // Detached FQVPlayer setters & TTPlayerView+TTMetalViewNew pre-mount centering:
+    FQVPlayer *coldMedia=[[FQVPlayer alloc] initWithFrame:CGRectMake(0,0,1180,766)];
+    TTPlayerView *coldRender=[[TTPlayerView alloc] initWithFrame:CGRectMake(0,38.125,1180,663.75)];
+    for(UIView *sub in coldRender.subviews.copy)[sub removeFromSuperview];
+    TTMetalViewNew *coldMetalNew=[[TTMetalViewNew alloc] initWithFrame:coldRender.bounds];
+    [coldRender addSubview:coldMetalNew];
+    [coldMedia addSubview:coldRender];
+    coldMedia.playerViewFrame=CGRectMake(0,38.125,1180,663.75);
+    coldMedia.containerViewFrame=CGRectMake(0,38.125,1180,663.75);
+    coldRender.frame=CGRectMake(0,38.125,1180,663.75);
+    BOOL detachedSettersCentered=fabs(coldMedia.playerViewFrame.origin.y-78.125)<0.5 &&
+        fabs(coldMedia.containerViewFrame.origin.y-78.125)<0.5 &&
+        fabs(coldRender.frame.origin.y-78.125)<0.5;
+
+    // PlaceholderVC viewDidLoad/viewDidLayoutSubviews rescues Masonry translatesAutoresizingMaskIntoConstraints=NO
+    // and prevents AutoLayout CGRectZero collapse while zooming TTMetalViewNew in fullscreen mode:
+    FQVShortVideoPlayerPlaceholderViewController *coldPlaceholder=[FQVShortVideoPlayerPlaceholderViewController new];
+    [coldPlaceholder loadViewIfNeeded];
+    coldPlaceholder.view.frame=CGRectMake(0,0,1180,820);
+    coldPlaceholder.playerView=coldMedia;
+    coldMedia.translatesAutoresizingMaskIntoConstraints=NO;
+    coldMedia.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    [coldPlaceholder.view addSubview:coldMedia];
+    // Guard against AutoLayout CGRectZero write before viewDidLayoutSubviews runs:
+    coldMedia.frame=CGRectZero;
+    BOOL zeroCollapseBlocked=fabs(CGRectGetWidth(coldMedia.frame)-1180.0)<0.5 &&
+        fabs(CGRectGetHeight(coldMedia.frame)-820.0)<0.5;
+    [coldPlaceholder viewDidLayoutSubviews];
+    BOOL autoresizingRestored=coldMedia.translatesAutoresizingMaskIntoConstraints &&
+        fabs(CGRectGetHeight(coldMedia.frame)-820.0)<0.5 &&
+        fabs(coldRender.frame.origin.y-78.125)<0.5;
+    [jumpTab addChildViewController:coldPlaceholder];
+    [jumpTab.view addSubview:coldPlaceholder.view];
+    [coldPlaceholder didMoveToParentViewController:jumpTab];
+    [coldPlaceholder viewWillAppear:NO];
+    [coldPlaceholder viewDidLayoutSubviews];
+    BOOL mountedPlaceholderCentered=fabs(coldRender.frame.origin.y-78.125)<0.5;
+    HGAppearanceSet(@"player.fullscreen",@YES,nil);
+    coldMetalNew.frame=coldRender.bounds;
+    [coldPlaceholder viewDidLayoutSubviews];
+    BOOL metalNewPlaceholderZoomed=fabs(coldRender.layer.sublayerTransform.m11-expectedZoom)<0.02;
+    [coldPlaceholder willMoveToParentViewController:nil];
+    [coldPlaceholder.view removeFromSuperview];
+    [coldPlaceholder removeFromParentViewController];
+    Check(detachedDetailCentered && detachedPortraitUntouched && detachedSettersCentered &&
+          zeroCollapseBlocked && autoresizingRestored && mountedPlaceholderCentered && metalNewPlaceholderZoomed,
+        [NSString stringWithFormat:@"detached detailListVC viewDidLoad, FQVPlayer frame setters, PlaceholderVC Masonry guard and TTMetalViewNew prevent push/pop jumps (detail=%d portrait=%d setters=%d zero=%d auto=%d mounted=%d metalNew=%d)",
+         detachedDetailCentered,detachedPortraitUntouched,detachedSettersCentered,
+         zeroCollapseBlocked,autoresizingRestored,mountedPlaceholderCentered,metalNewPlaceholderZoomed]);
+
     // (3) Inner drama & Outer Home rotation (Portrait <-> Landscape) eliminates post-settlement jumps:
     // 3a. Inner drama Portrait -> Landscape while isTransitioning=YES (player.fullscreen = OFF):
     HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@NO},nil);

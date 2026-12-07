@@ -124,6 +124,8 @@
 @end
 @interface TTMetalView : UIView @end
 @implementation TTMetalView @end
+@interface TTMetalViewNew : UIView @end
+@implementation TTMetalViewNew @end
 @interface HGPlaybackRenderLayer : CALayer
 @property(nonatomic) NSUInteger fillWrites;
 @end
