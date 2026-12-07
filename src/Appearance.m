@@ -1479,7 +1479,7 @@ void HGInstallAppearance(void) {
         HGAInstallMineOffscreenQuiescence();
         HGAInstallFinderShortcutHook();
         HGAInstallHomeEpisodeSwipeGate();
-        HGAInstallRightEpisodeRoute();
+        HGAInstallLandscapeEpisodeRoute();
         HGAInstallNativeShareRoute();
         HGAInstallRightHitArea();
         Class commentRail=objc_lookUpClass("SSShortVideoRightInteractionCommentViewManager");

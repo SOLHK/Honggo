@@ -616,7 +616,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         if([key isEqual:@"chrome.hideMessageRedDot"])
             cell.detailTextLabel.text=@"隐藏消息、评论通知，以及「我的」菜单和游戏入口的红点。消息仍可正常查看。";
         if([key isEqual:@"gestures.landscapeRightEpisode"])
-            cell.detailTextLabel.text=@"横屏时，在首页视频画面内从左向右滑动，打开当前视频的全集或合集。";
+            cell.detailTextLabel.text=@"横屏时，在首页视频画面内从右向左滑动，打开当前视频的全集或合集。";
         if([key isEqual:@"player.fullscreen"])
             cell.detailTextLabel.text=@"横屏播放宽画幅视频时铺满；关闭时画面垂直居中显示。竖屏短剧已默认等比铺满。";
         if([key isEqual:@"player.disableAutoEnterSeries"])

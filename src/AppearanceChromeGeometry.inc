@@ -898,7 +898,7 @@ static BOOL HGAIsHorizontalHostPushPan(UIGestureRecognizer *other,UIScrollView *
         [other isKindOfClass:UIScreenEdgePanGestureRecognizer.class] ||
         [other isKindOfClass:HGAFixedChannelPan.class]) return NO;
     if([other.delegate isKindOfClass:HGAPlayerGestures.class] &&
-       [(HGAPlayerGestures *)other.delegate rightEpisode]==other)return NO;
+       [(HGAPlayerGestures *)other.delegate landscapeEpisode]==other)return NO;
     if ([other.view isKindOfClass:UIScrollView.class] &&
         ((UIScrollView *)other.view).panGestureRecognizer==other) return NO;
     if ([other.view.accessibilityIdentifier hasPrefix:@"honggo.appearance."]) return NO;
@@ -1024,6 +1024,40 @@ static NSHashTable *HGAAllFixedChannelPagers;
         HGARefreshHeaderChannelLine(categories,YES);
 }
 @end
+
+static BOOL HGAHomePagerCanPageLeft(UIView *player) {
+    UIWindow *win=player.window;
+    if (!player || !win) return NO;
+    for (UIView *node=player.superview; node && node!=win; node=node.superview) {
+        if (![node isKindOfClass:UIScrollView.class]) continue;
+        UIScrollView *scroll=(UIScrollView *)node;
+        BOOL filtered=NO;
+        for (UIGestureRecognizer *recognizer in scroll.gestureRecognizers) {
+            if (![recognizer isKindOfClass:HGAFixedChannelPan.class]) continue;
+            HGAFixedChannelPager *pager=(id)recognizer.delegate;
+            if ([pager isFiltering]) {
+                filtered=YES;
+                if ([pager nextVisibleChannelForTravel:-1]!=NSNotFound) return YES;
+            }
+        }
+        if (filtered) {
+            if (scroll.isDecelerating) return YES;
+            continue;
+        }
+        if (scroll.scrollEnabled && scroll.panGestureRecognizer.enabled &&
+            scroll.contentSize.width>CGRectGetWidth(scroll.bounds)+1.0) {
+            if (scroll.isDecelerating) return YES;
+            CGFloat maxOffsetX=scroll.contentSize.width+scroll.adjustedContentInset.right-CGRectGetWidth(scroll.bounds);
+            if (scroll.contentOffset.x<maxOffsetX-1.0) return YES;
+        }
+    }
+    for (HGAFixedChannelPager *pager in HGAAllFixedChannelPagers.allObjects) {
+        UIView *scroll=pager.pan.view;
+        if (scroll.window==win && [player isDescendantOfView:scroll] &&
+            [pager isFiltering] && [pager nextVisibleChannelForTravel:-1]!=NSNotFound) return YES;
+    }
+    return NO;
+}
 
 static BOOL HGAHomePagerHandlesEpisodeSwipe(UIViewController *owner) {
     if (![owner isKindOfClass:UIViewController.class]) return NO;

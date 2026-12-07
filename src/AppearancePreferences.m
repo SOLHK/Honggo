@@ -243,8 +243,8 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
         flag(@"player.highestQuality",@"player",@"默认使用最高可用清晰度");
         visibility(@"player.hideNowPlayingIsland",@"player",@"前台播放时显示红果灵动岛播放信息");
         visibility(@"player.disableEpisodeSwipe",@"player",@"左滑进入全集");
-        [a addObject:HGADef(@"gestures.landscapeRightEpisode",@"player",@"横屏右滑进入全集",@"bool",@YES,
-            @{@"keywords":@"手势 首页 推荐 完整剧集 合集 向右滑动"})];
+        [a addObject:HGADef(@"gestures.landscapeRightEpisode",@"player",@"横屏左滑进入全集",@"bool",@YES,
+            @{@"keywords":@"手势 首页 推荐 完整剧集 合集 向左滑动 左滑 横屏"})];
         visibility(@"player.disableAutoEnterSeries",@"drama",@"观看中自动进入全集");
         [a addObject:HGADef(@"player.hideExitCollectPopup",@"drama",@"隐藏短剧退出收藏弹窗",@"bool",@NO,
             @{@"keywords":@"退出 收藏 弹窗 挽留 追剧 退出收藏 exit retention collect popup"})];

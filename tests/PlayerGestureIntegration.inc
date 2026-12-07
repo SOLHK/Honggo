@@ -23,13 +23,15 @@
 - (void)configDistributionView:(id)config {}
 - (void)distributionViewDidClick {self.opens++;}
 @end
-@interface HGARightEpisodePanFixture : UIPanGestureRecognizer
+@interface HGALandscapeEpisodePanFixture : UIPanGestureRecognizer
 @property(nonatomic) UIGestureRecognizerState phase;
 @property(nonatomic) CGPoint travel;
+@property(nonatomic) CGPoint vel;
 @end
-@implementation HGARightEpisodePanFixture
+@implementation HGALandscapeEpisodePanFixture
 - (UIGestureRecognizerState)state {return self.phase;}
 - (CGPoint)translationInView:(UIView *)view {return self.travel;}
+- (CGPoint)velocityInView:(UIView *)view {return self.vel;}
 @end
 @interface HGAGestureCommentFixture : SSShortVideoRightInteractionCommentView
 @property(nonatomic) NSUInteger opens;
@@ -41,9 +43,11 @@
 @end
 @interface HGAGestureTouchFixture : UITouch
 @property(nonatomic,weak) UIView *hit;
+@property(nonatomic) CGPoint point;
 @end
 @implementation HGAGestureTouchFixture
 - (UIView *)view {return self.hit;}
+- (CGPoint)locationInView:(UIView *)view {return self.point;}
 @end
 @interface HGAGesturePinchFixture : UIPinchGestureRecognizer
 @property(nonatomic) UIGestureRecognizerState phase;
@@ -63,16 +67,20 @@
 @protocol HGAGestureFixtureActions <UIGestureRecognizerDelegate>
 - (void)pinched:(UIPinchGestureRecognizer *)pinch;
 - (void)tapped:(UITapGestureRecognizer *)tap;
-- (void)swipedRight:(UIPanGestureRecognizer *)pan;
+- (void)swipedLeft:(UIPanGestureRecognizer *)pan;
 @end
 static void HGACheckLandscapeEpisodeAndTray(void) {
     NSDictionary *saved=HGAppearanceValues();
-    HGAppearanceApply(@{@"enabled":@YES,@"gestures.landscapeRightEpisode":@YES,@"fonts.enabled":@NO},nil);
+    HGAppearanceApply(@{@"enabled":@YES,@"gestures.landscapeRightEpisode":@YES,@"player.disableEpisodeSwipe":@NO,@"fonts.enabled":@NO},nil);
     CGRect landscape=CGRectMake(0,0,1180,820),portrait=CGRectMake(0,0,820,1180);
     UIWindow *window=[[UIWindow alloc] initWithFrame:landscape];
     window.rootViewController=[UIViewController new];window.hidden=NO;window.bounds=landscape;
-    HGAGesturePlayerFixture *player=[[HGAGesturePlayerFixture alloc] initWithFrame:landscape];
-    [window.rootViewController.view addSubview:player];
+    UIScrollView *pager=[[UIScrollView alloc] initWithFrame:landscape];
+    pager.contentSize=CGSizeMake(landscape.size.width*4,landscape.size.height);
+    pager.contentOffset=CGPointMake(landscape.size.width*3,0);
+    [window.rootViewController.view addSubview:pager];
+    HGAGesturePlayerFixture *player=[[HGAGesturePlayerFixture alloc] initWithFrame:CGRectMake(landscape.size.width*3,0,landscape.size.width,landscape.size.height)];
+    [pager addSubview:player];
     UIView *entry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(100,700,282,36)];
     [player addSubview:entry];
     SSShortVideoAboveProgressViewManager *manager=[SSShortVideoAboveProgressViewManager new];
@@ -80,18 +88,53 @@ static void HGACheckLandscapeEpisodeAndTray(void) {
     [manager configDistributionView:nil];HGAppearanceProcessView(player);
     UIPanGestureRecognizer *installed=nil;
     for(UIGestureRecognizer *gesture in player.gestureRecognizers)
-        if([gesture.name isEqual:@"Honggo.LandscapeRightEpisode"])installed=(id)gesture;
-    id<HGAGestureFixtureActions> driver=(id)installed.delegate;
-    HGARightEpisodePanFixture *pan=[HGARightEpisodePanFixture new];
+        if([gesture.name isEqual:@"Honggo.LandscapeLeftEpisode"])installed=(id)gesture;
+    __block id<HGAGestureFixtureActions> driver=(id)installed.delegate;
+    HGALandscapeEpisodePanFixture *pan=[HGALandscapeEpisodePanFixture new];
     void (^swipe)(CGFloat,CGFloat)=^(CGFloat x,CGFloat y){
-        pan.phase=UIGestureRecognizerStateBegan;[driver swipedRight:pan];
-        pan.travel=CGPointMake(x,y);pan.phase=UIGestureRecognizerStateEnded;[driver swipedRight:pan];
+        pan.phase=UIGestureRecognizerStateBegan;[driver swipedLeft:pan];
+        pan.travel=CGPointMake(x,y);pan.phase=UIGestureRecognizerStateEnded;[driver swipedLeft:pan];
     };
-    swipe(-80,2);swipe(12,92);swipe(20,2);swipe(84,4);
-    Check(installed && manager.opens==1,@"only a deliberate landscape right swipe opens the mounted native series entry");
-    manager.currentPlayModel=nil;swipe(84,4);manager.currentPlayModel=player;
-    entry.hidden=YES;swipe(84,4);entry.hidden=NO;manager.isSeriesEntryVisible=NO;swipe(84,4);
-    Check(manager.opens==1,@"hidden, non-episode, and recycled entries cannot handle a right swipe");
+    swipe(84,4);swipe(-12,92);swipe(-20,2);swipe(-84,4);
+    Check(installed && manager.opens==1,@"only a deliberate landscape left swipe opens the mounted native series entry");
+    HGAGestureTouchFixture *touch=[HGAGestureTouchFixture new];
+    touch.hit=player;touch.point=CGPointMake(600,360);
+    [(NSObject *)driver setValue:pan forKey:@"landscapeEpisode"];
+    BOOL receivesRightmost=[driver gestureRecognizer:pan shouldReceiveTouch:touch];
+    BOOL blocksPagerAtRightmost=[driver gestureRecognizer:pan shouldBeRequiredToFailByGestureRecognizer:pager.panGestureRecognizer];
+    pan.vel=CGPointMake(-260,10);pan.travel=CGPointMake(-20,1);
+    BOOL beginsLeft=[driver gestureRecognizerShouldBegin:pan];
+    pan.vel=CGPointMake(260,10);pan.travel=CGPointMake(20,1);
+    BOOL beginsRight=[driver gestureRecognizerShouldBegin:pan];
+    pan.vel=CGPointMake(-10,-260);pan.travel=CGPointMake(-1,-20);
+    BOOL beginsVertical=[driver gestureRecognizerShouldBegin:pan];
+    pager.contentOffset=CGPointMake(landscape.size.width,0);
+    pan.vel=CGPointMake(-260,10);pan.travel=CGPointMake(-20,1);
+    BOOL yieldsToNextChannel=![driver gestureRecognizer:pan shouldReceiveTouch:touch] &&
+        ![driver gestureRecognizer:pan shouldBeRequiredToFailByGestureRecognizer:pager.panGestureRecognizer] &&
+        ![driver gestureRecognizerShouldBegin:pan];
+    swipe(-84,4);
+    pager.contentOffset=CGPointMake(landscape.size.width*3,0);
+    [(NSObject *)driver setValue:installed forKey:@"landscapeEpisode"];
+    Check(receivesRightmost && blocksPagerAtRightmost && beginsLeft && !beginsRight && !beginsVertical &&
+        yieldsToNextChannel && manager.opens==1,
+        @"landscape left episode swipe begins only on leftward drags at the rightmost channel and yields to channel paging when a right channel exists");
+    HGAppearanceSet(@"player.disableEpisodeSwipe",@YES,nil);
+    HGAppearanceProcessView(player);
+    swipe(-84,4);
+    BOOL blockedByMasterSwipeOff=![player.gestureRecognizers containsObject:installed] && manager.opens==1;
+    HGAppearanceSet(@"player.disableEpisodeSwipe",@NO,nil);
+    HGAppearanceProcessView(player);
+    installed=nil;
+    for(UIGestureRecognizer *gesture in player.gestureRecognizers)
+        if([gesture.name isEqual:@"Honggo.LandscapeLeftEpisode"])installed=(id)gesture;
+    driver=(id)installed.delegate;
+    swipe(-84,4);
+    Check(blockedByMasterSwipeOff && installed!=nil && manager.opens==2,
+        @"disabling the master left-swipe switch removes and blocks the landscape left episode gesture and re-enabling restores it");
+    manager.currentPlayModel=nil;swipe(-84,4);manager.currentPlayModel=player;
+    entry.hidden=YES;swipe(-84,4);entry.hidden=NO;manager.isSeriesEntryVisible=NO;swipe(-84,4);
+    Check(manager.opens==2,@"hidden, non-episode, and recycled entries cannot handle a left swipe");
     HGAPadTrayFixture *tray=[[HGAPadTrayFixture alloc] initWithFrame:CGRectMake(0,650,1180,80)];
     [player addSubview:tray];
     tray.resolutionButton=[UIButton buttonWithType:UIButtonTypeCustom];
@@ -148,11 +191,11 @@ static void HGACheckLandscapeEpisodeAndTray(void) {
     HGAppearanceSet(@"enabled",@YES,nil);
     Check(previewEnabledWithAppearance && previewDisabledWithoutAppearance && restoredTrayFonts,
         @"FQVShortVideoListUIConfig enables scrub thumbnail preview when appearance is active and disabling restores native preview and tray fonts");
-    window.bounds=portrait;manager.isSeriesEntryVisible=YES;swipe(84,4);
+    window.bounds=portrait;manager.isSeriesEntryVisible=YES;swipe(-84,4);
     HGAppearanceProcessView(player);HGAppearanceProcessView(tray);
-    Check(manager.opens==1 && ![player.gestureRecognizers containsObject:installed] &&
+    Check(manager.opens==2 && ![player.gestureRecognizers containsObject:installed] &&
         fabs(labels[0].font.pointSize-13.5)<0.01 && fabs(labels[1].font.pointSize-13.5)<0.01 && fabs(labels[2].font.pointSize-13.5)<0.01,
-        @"portrait matches landscape 13.5pt tray captions and removes the right episode gesture");
+        @"portrait matches landscape 13.5pt tray captions and removes the landscape left episode gesture");
     window.hidden=YES;HGAppearanceApply(saved,nil);
 }
 static BOOL HGAGestureChromeCovered(UIView *view) {

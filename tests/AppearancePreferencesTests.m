@@ -184,8 +184,10 @@ int main(void) {@autoreleasepool {
         [[HGAppearanceSearch(@"player.controlsGlass") valueForKey:@"key"] isEqual:@[@"player.controlsGlass"]],
         @"legacy glass-control names open the unified master and the precise playback key still finds its own setting");
     Check([HGAppearanceSearch(@"双指清屏").firstObject[@"key"] isEqual:@"gestures.pinchClean"] &&
-        [HGAppearanceSearch(@"双击评论").firstObject[@"key"] isEqual:@"gestures.doubleTapComments"],
-        @"global search recognizes the commonly used gesture names");
+        [HGAppearanceSearch(@"双击评论").firstObject[@"key"] isEqual:@"gestures.doubleTapComments"] &&
+        [HGAppearanceSearch(@"横屏左滑").firstObject[@"key"] isEqual:@"gestures.landscapeRightEpisode"] &&
+        [HGAppearanceSearch(@"横屏左滑").firstObject[@"title"] isEqual:@"横屏左滑进入全集"],
+        @"global search recognizes the commonly used gesture names including landscape left episode swipe");
     Check(!HGAppearanceFlag(@"gestures.pinchCleanKeepDanmaku") &&
         HGAppearanceSet(@"gestures.pinchCleanKeepDanmaku",@YES,nil) &&
         HGAppearanceFlag(@"gestures.pinchCleanKeepDanmaku") &&
