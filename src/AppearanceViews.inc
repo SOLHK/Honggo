@@ -2623,7 +2623,7 @@ static UIWindow *HGAPadResolveOwnerWindow(UIViewController *owner,BOOL *outDetac
 }
 
 static CGRect HGAPadDetachedLandscapePlayerFrame(UIView *player,CGRect frame) {
-    if(!player || !NSThread.isMainThread || !HGAPadLandscapeCenteringActive())return frame;
+    if(!player || !NSThread.isMainThread || !HGAPadLandscapeCenteringActive() || HGAPadViewIsInPiP(player))return frame;
     if(frame.size.width<=frame.size.height+1.0 || fabs(frame.origin.x)>2.0 || frame.size.height<120.0)return frame;
     UIWindow *window=HGAPadResolveActiveMainWindow(CGSizeZero,YES,frame.size.width);
     if(!window || HGAPadWindowHasNativeRotation(window))return frame;
@@ -2652,7 +2652,7 @@ static UIView *HGAPadEffectivePlayerPage(UIView *view,BOOL *outIsPlaceholder) {
 }
 
 static CGRect HGAPadFeedPlayerRectWithSplitOption(UIView *view,CGRect native,BOOL allowSplitExpand) {
-    if(native.size.width<120 || !NSThread.isMainThread) return native;
+    if(native.size.width<120 || !NSThread.isMainThread || HGAPadViewIsInPiP(view)) return native;
     CGSize window=view.window.bounds.size;
     if(window.height>=900.0 && window.width<window.height) {
         if(native.size.width>native.size.height+1.0 && native.size.height>=120.0 && fabs(native.origin.x)<=2.0) {
@@ -2723,9 +2723,26 @@ static CGRect HGAPadFeedPlayerRect(UIView *view,CGRect native) {
     return HGAPadFeedPlayerRectWithSplitOption(view,native,YES);
 }
 
+static CGRect HGAPadCenterMetalInFullRenderer(UIView *renderer,CGRect picture,UIView *canvas,
+                                              BOOL isPlaceholder,CGSize window,CGFloat targetWidth) {
+    CGSize size=renderer.bounds.size;
+    // Only center a shorter wide metal surface inside a top-anchored full-canvas
+    // TTPlayerView. When TTPlayerView is already vertically positioned or sized
+    // to the video itself, offsetting TTMetalView double-shifts and clips it.
+    if(fabs(renderer.frame.origin.y)>2.0 || picture.size.height>=size.height-4.0)return picture;
+    UIViewController *owner=HGAOwner(canvas);
+    if(!isPlaceholder && !HGAPadOwnerSupportsVideoLayout(owner))return picture;
+    CGFloat targetH=isPlaceholder ? window.height :
+        HGAPadLandscapeCenteredTargetHeight(canvas,owner,CGSizeMake(targetWidth,canvas.bounds.size.height),window);
+    CGRect centered=HGAPadCenterLandscapeWideRect(picture,size,window,targetH);
+    if(renderer.clipsToBounds && CGRectGetMaxY(centered)>size.height+1.0)
+        centered=HGAPadCenterLandscapeWideRect(picture,size,window,size.height);
+    return centered;
+}
+
 static CGRect HGAPadMetalPictureRect(UIView *renderer,CGRect picture) {
     CGSize size=renderer.bounds.size;
-    if(picture.size.width<120 || picture.size.height<=0 ||
+    if(picture.size.width<120 || picture.size.height<=0 || HGAPadViewIsInPiP(renderer) ||
        ![renderer isKindOfClass:objc_lookUpClass("TTPlayerView")] || renderer.layer.mask)return picture;
     BOOL isPlaceholder=NO;
     UIView *canvas=HGAPadEffectivePlayerPage(renderer,&isPlaceholder);
@@ -2738,11 +2755,8 @@ static CGRect HGAPadMetalPictureRect(UIView *renderer,CGRect picture) {
     if(keepSplitFull && fabs(size.width-window.width)<=2.0) {
         CGRect expanded=HGAPadExpandSplitRect(picture,splitW,size,window);
         if(!CGRectEqualToRect(expanded,picture)) {
-            UIViewController *owner=HGAOwner(canvas);
-            if(fabs(size.height-canvas.bounds.size.height)<=2 && HGAPadOwnerSupportsVideoLayout(owner)) {
-                CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(canvas,owner,CGSizeMake(window.width,canvas.bounds.size.height),window);
-                return HGAPadCenterLandscapeWideRect(expanded,size,window,targetH);
-            }
+            if(fabs(size.height-canvas.bounds.size.height)<=2)
+                return HGAPadCenterMetalInFullRenderer(renderer,expanded,canvas,NO,window,window.width);
             return expanded;
         }
     }
@@ -2761,26 +2775,20 @@ static CGRect HGAPadMetalPictureRect(UIView *renderer,CGRect picture) {
                 if(picture.origin.y>1)scale=MIN(scale,size.height/picture.size.height);
                 CGSize fitted=CGSizeMake(picture.size.width*scale,picture.size.height*scale);
                 CGRect scaled=CGRectMake((size.width-fitted.width)/2,(size.height-fitted.height)/2,fitted.width,fitted.height);
-                UIViewController *owner=HGAOwner(canvas);
-                if(fabs(size.height-canvas.bounds.size.height)<=2 && HGAPadOwnerSupportsVideoLayout(owner)) {
-                    CGFloat targetH=HGAPadLandscapeCenteredTargetHeight(canvas,owner,CGSizeMake(size.width,canvas.bounds.size.height),window);
-                    return HGAPadCenterLandscapeWideRect(scaled,size,window,targetH);
-                }
+                if(fabs(size.height-canvas.bounds.size.height)<=2)
+                    return HGAPadCenterMetalInFullRenderer(renderer,scaled,canvas,NO,window,size.width);
                 return scaled;
             }
         }
     }
     // Full-canvas TTPlayerView hosting a top-shifted wide TTMetalView subview.
     if(HGAPadLandscapeCenteringActive() && fabs(picture.origin.x)<=2 &&
+       fabs(renderer.frame.origin.y)<=2 &&
+       picture.size.height<size.height-4.0 &&
        (fabs(size.width-canvas.bounds.size.width)<=2 || (keepSplitFull && fabs(size.width-window.width)<=2)) &&
-       (fabs(size.height-canvas.bounds.size.height)<=2 || (isPlaceholder && window.height-size.height>=-2 && window.height-size.height<=160)) &&
+       (fabs(size.height-canvas.bounds.size.height)<=2 || (isPlaceholder && window.height-size.height>=-2 && window.height-size.height<=100)) &&
        fabs(picture.size.width-size.width)<=2) {
-        UIViewController *owner=HGAOwner(canvas);
-        if(isPlaceholder || HGAPadOwnerSupportsVideoLayout(owner)) {
-            CGFloat targetH=isPlaceholder ? window.height :
-                HGAPadLandscapeCenteredTargetHeight(canvas,owner,CGSizeMake(size.width,canvas.bounds.size.height),window);
-            return HGAPadCenterLandscapeWideRect(picture,size,window,targetH);
-        }
+        return HGAPadCenterMetalInFullRenderer(renderer,picture,canvas,isPlaceholder,window,size.width);
     }
     return picture;
 }
@@ -2833,7 +2841,7 @@ static void HGAPadRepairCellPoster(UIView *canvas) {
 }
 
 static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
-    if(!NSThread.isMainThread)return;
+    if(!NSThread.isMainThread || HGAPadViewIsInPiP(player))return;
     CGSize window=player.window.bounds.size;
     if(MIN(window.width,window.height)<600)return;
     HGAPlayerFillState *state=HGAPlayerState(player,NO);
@@ -2883,7 +2891,7 @@ static void HGAPadRepairMountedMedia(UIView *player,BOOL attachment) {
     }
     BOOL sizeMatchesCanvas=CGSizeEqualToSize(canvas.bounds.size,size) ||
         (isPlaceholder && fabs(size.width-window.width)<=2.0 &&
-         window.height-size.height>=-2.0 && window.height-size.height<=160.0) ||
+         window.height-size.height>=-2.0 && window.height-size.height<=100.0) ||
         (keepSplitFull && fabs(size.width-window.width)<=2.0 && fabs(size.height-canvas.bounds.size.height)<=2.0);
     if((!isPlaceholder && !HGAPadOwnerSupportsVideoLayout(owner)) || !sizeMatchesCanvas)return;
     if((inRotation || transferring) && !wantsCenter)return;
@@ -2967,7 +2975,7 @@ static void HGAPadSyncPlaceholderController(UIViewController *controller) {
     UIView *root=controller.view;
     UIView *player=HGReadObjectGetter(controller,"playerView");
     Class playerCls=objc_lookUpClass("FQVPlayer");
-    if(!playerCls || ![player isKindOfClass:playerCls] || player.superview!=root)return;
+    if(!playerCls || ![player isKindOfClass:playerCls] || player.superview!=root || HGAPadViewIsInPiP(player))return;
     // 7.4.7's bindPlayer: leaves translatesAutoresizingMaskIntoConstraints=NO
     // via Masonry while PlaceholderVC relies on autoresizingMask+frame. Restore
     // autoresizing translation when PlaceholderVC owns no constraints on it so
@@ -3010,6 +3018,21 @@ static void HGAPadSyncPlaceholderController(UIViewController *controller) {
                     HGAStripLayerGeometryAnimations(sub.layer);
                     sub.frame=centered;
                     HGAStripLayerGeometryAnimations(sub.layer);
+                }
+                if(HGAPadRendererHasOnlyMetalSubviews(sub) && fabs(sub.frame.origin.y)<=2.0 &&
+                   fabs(sub.bounds.size.width-root.bounds.size.width)<=2.0 &&
+                   fabs(sub.bounds.size.height-root.bounds.size.height)<=2.0) {
+                    for(UIView *surface in sub.subviews) {
+                        if(surface.layer.mask || !CGAffineTransformIsIdentity(surface.transform))continue;
+                        CGRect old=surface.frame;
+                        if(old.size.height>=sub.bounds.size.height-4.0)continue;
+                        CGRect fitted=HGAPadDetachedLandscapePlayerFrame(player,old);
+                        if(!CGRectEqualToRect(old,fitted)) {
+                            HGAStripLayerGeometryAnimations(surface.layer);
+                            surface.frame=fitted;
+                            HGAStripLayerGeometryAnimations(surface.layer);
+                        }
+                    }
                 }
             }
             [CATransaction commit];

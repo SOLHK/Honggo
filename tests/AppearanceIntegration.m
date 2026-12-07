@@ -126,6 +126,8 @@
 @implementation TTMetalView @end
 @interface TTMetalViewNew : UIView @end
 @implementation TTMetalViewNew @end
+@interface FQVPiPPlayerContainer : UIView @end
+@implementation FQVPiPPlayerContainer @end
 @interface HGPlaybackRenderLayer : CALayer
 @property(nonatomic) NSUInteger fillWrites;
 @end

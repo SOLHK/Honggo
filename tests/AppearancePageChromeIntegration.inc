@@ -3267,23 +3267,32 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     // (1) Enter/Exit full series with player.fullscreen = OFF keeps y = 78.125pt across placeholder & cells:
     HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@NO},nil);
     jumpRender.frame=CGRectMake(0,35.625,1180,663.75);
-    BOOL homeStartCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5;
+    jumpMetal.frame=jumpRender.bounds;
+    BOOL homeStartCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5 && fabs(jumpMetal.frame.origin.y)<0.5;
     // Borrow FQVPlayer (still 1180x766!) into 1180x820 placeholder and rewrite top-shifted frame:
     jumpPlaceholder.playerView=jumpMedia;
     [jumpPlaceholder.view addSubview:jumpMedia];
     jumpRender.frame=CGRectMake(0,36.9,1180,663.75);
-    BOOL pushPlaceholderCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5;
+    jumpMetal.frame=jumpRender.bounds;
+    CGRect pushMetalInWin=[jumpMetal convertRect:jumpMetal.bounds toView:jumpWin];
+    BOOL pushPlaceholderCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5 &&
+        fabs(jumpMetal.frame.origin.y)<0.5 && fabs(pushMetalInWin.origin.y-78.125)<0.5;
     // Adopt into pushed drama cell (1180x820):
     [jumpInnerWrap addSubview:jumpMedia];jumpMedia.frame=jumpInnerWrap.bounds;
     jumpRender.frame=CGRectMake(0,36.9,1180,663.75);
-    BOOL innerDramaCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5;
+    jumpMetal.frame=jumpRender.bounds;
+    BOOL innerDramaCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5 && fabs(jumpMetal.frame.origin.y)<0.5;
     // Pop back through placeholder -> Home cell (1180x766):
     [jumpPlaceholder.view addSubview:jumpMedia];
     jumpRender.frame=CGRectMake(0,36.9,1180,663.75);
-    BOOL popPlaceholderCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5;
+    jumpMetal.frame=jumpRender.bounds;
+    CGRect popMetalInWin=[jumpMetal convertRect:jumpMetal.bounds toView:jumpWin];
+    BOOL popPlaceholderCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5 &&
+        fabs(jumpMetal.frame.origin.y)<0.5 && fabs(popMetalInWin.origin.y-78.125)<0.5;
     [jumpHomeWrap addSubview:jumpMedia];jumpMedia.frame=jumpHomeWrap.bounds;
     jumpRender.frame=CGRectMake(0,35.625,1180,663.75);
-    BOOL homeReturnCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5;
+    jumpMetal.frame=jumpRender.bounds;
+    BOOL homeReturnCentered=fabs(jumpRender.frame.origin.y-78.125)<0.5 && fabs(jumpMetal.frame.origin.y)<0.5;
 
     // (2) Enter/Exit full series with player.fullscreen = ON keeps 1.2354x fill across 1180x766 placeholder & resize lag:
     HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@YES},nil);
@@ -3373,7 +3382,12 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [coldPlaceholder didMoveToParentViewController:jumpTab];
     [coldPlaceholder viewWillAppear:NO];
     [coldPlaceholder viewDidLayoutSubviews];
-    BOOL mountedPlaceholderCentered=fabs(coldRender.frame.origin.y-78.125)<0.5;
+    // 1.6.1beta7 regression: TTMetalViewNew inside an already-centered 16:9 TTPlayerView (1180x663.75)
+    // must stay at y=0 (window y=78.125), NEVER double-shifted by +78.125pt to window y=156.25.
+    coldMetalNew.frame=coldRender.bounds;
+    CGRect coldMetalInWin=[coldMetalNew convertRect:coldMetalNew.bounds toView:jumpWin];
+    BOOL mountedPlaceholderCentered=fabs(coldRender.frame.origin.y-78.125)<0.5 &&
+        fabs(coldMetalNew.frame.origin.y)<0.5 && fabs(coldMetalInWin.origin.y-78.125)<0.5;
     HGAppearanceSet(@"player.fullscreen",@YES,nil);
     coldMetalNew.frame=coldRender.bounds;
     [coldPlaceholder viewDidLayoutSubviews];
@@ -3383,9 +3397,62 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [coldPlaceholder removeFromParentViewController];
     Check(detachedDetailCentered && detachedPortraitUntouched && detachedSettersCentered &&
           zeroCollapseBlocked && autoresizingRestored && mountedPlaceholderCentered && metalNewPlaceholderZoomed,
-        [NSString stringWithFormat:@"detached detailListVC viewDidLoad, FQVPlayer frame setters, PlaceholderVC Masonry guard and TTMetalViewNew prevent push/pop jumps (detail=%d portrait=%d setters=%d zero=%d auto=%d mounted=%d metalNew=%d)",
+        [NSString stringWithFormat:@"detached detailListVC viewDidLoad, FQVPlayer frame setters, PlaceholderVC Masonry guard and TTMetalViewNew prevent push/pop jumps (detail=%d portrait=%d setters=%d zero=%d auto=%d mounted=%d metalY=%.2f winY=%.2f metalNew=%d)",
          detachedDetailCentered,detachedPortraitUntouched,detachedSettersCentered,
-         zeroCollapseBlocked,autoresizingRestored,mountedPlaceholderCentered,metalNewPlaceholderZoomed]);
+         zeroCollapseBlocked,autoresizingRestored,mountedPlaceholderCentered,
+         coldMetalNew.frame.origin.y,coldMetalInWin.origin.y,metalNewPlaceholderZoomed]);
+
+    // (2c) 1.6.1beta7 regressions: full-canvas TTPlayerView metal centering, clipped Home no-clip guard, and PiP isolation:
+    HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@NO},nil);
+    FQVShortVideoPlayerPlaceholderViewController *fullCanvasPlaceholder=[FQVShortVideoPlayerPlaceholderViewController new];
+    [jumpTab addChildViewController:fullCanvasPlaceholder];[fullCanvasPlaceholder loadViewIfNeeded];
+    fullCanvasPlaceholder.view.frame=CGRectMake(0,0,1180,820);
+    FQVPlayer *fullCanvasMedia=[[FQVPlayer alloc] initWithFrame:fullCanvasPlaceholder.view.bounds];
+    TTPlayerView *fullCanvasRender=[[TTPlayerView alloc] initWithFrame:fullCanvasMedia.bounds];
+    UIView *fullCanvasMetal=fullCanvasRender.subviews.firstObject;
+    fullCanvasMetal.frame=CGRectMake(0,40.0,1180,663.75);
+    [fullCanvasMedia addSubview:fullCanvasRender];
+    fullCanvasPlaceholder.playerView=fullCanvasMedia;
+    [fullCanvasPlaceholder.view addSubview:fullCanvasMedia];
+    [jumpTab.view addSubview:fullCanvasPlaceholder.view];
+    [fullCanvasPlaceholder didMoveToParentViewController:jumpTab];
+    [fullCanvasPlaceholder viewDidLayoutSubviews];
+    fullCanvasMetal.frame=CGRectMake(0,40.0,1180,663.75);
+    BOOL fullCanvasMetalCentered=fabs(fullCanvasRender.frame.origin.y)<0.5 &&
+        fabs(fullCanvasMetal.frame.origin.y-78.125)<0.5;
+    [fullCanvasPlaceholder willMoveToParentViewController:nil];
+    [fullCanvasPlaceholder.view removeFromSuperview];
+    [fullCanvasPlaceholder removeFromParentViewController];
+
+    // Clipped Home full-canvas TTPlayerView (1180x766) must not push a 16:10 surface past its 766pt bottom edge:
+    FQVPlayer *clippedMedia=[[FQVPlayer alloc] initWithFrame:jumpHomeWrap.bounds];
+    TTPlayerView *clippedRender=[[TTPlayerView alloc] initWithFrame:clippedMedia.bounds];
+    clippedRender.clipsToBounds=YES;
+    UIView *clippedMetal=clippedRender.subviews.firstObject;
+    [clippedMedia addSubview:clippedRender];
+    [jumpHomeWrap addSubview:clippedMedia];
+    clippedMetal.frame=CGRectMake(0,10.0,1180,737.5);
+    BOOL clippedHomeNoOverflow=CGRectGetMaxY(clippedMetal.frame)<=766.5 && fabs(clippedMetal.frame.origin.y-14.25)<0.5;
+    [clippedMedia removeFromSuperview];
+
+    // PiP container isolation: FQVPlayer/TTPlayerView/TTMetalView inside FQVPiPPlayerContainer are never rewritten:
+    FQVPiPPlayerContainer *pipContainer=[[FQVPiPPlayerContainer alloc] initWithFrame:CGRectMake(0,0,1180,663.75)];
+    FQVPlayer *pipMedia=[[FQVPlayer alloc] initWithFrame:CGRectMake(0,0,1180,663.75)];
+    TTPlayerView *pipRender=[[TTPlayerView alloc] initWithFrame:CGRectMake(0,20.0,1180,663.75)];
+    UIView *pipMetal=pipRender.subviews.firstObject;
+    [pipMedia addSubview:pipRender];
+    [pipContainer addSubview:pipMedia];
+    pipMedia.playerViewFrame=CGRectMake(0,20.0,1180,663.75);
+    pipMedia.containerViewFrame=CGRectMake(0,20.0,1180,663.75);
+    pipRender.frame=CGRectMake(0,20.0,1180,663.75);
+    pipMetal.frame=CGRectMake(0,0,1180,663.75);
+    BOOL pipUntouched=fabs(pipMedia.playerViewFrame.origin.y-20.0)<0.5 &&
+        fabs(pipMedia.containerViewFrame.origin.y-20.0)<0.5 &&
+        fabs(pipRender.frame.origin.y-20.0)<0.5 &&
+        fabs(pipMetal.frame.origin.y)<0.5;
+    Check(fullCanvasMetalCentered && clippedHomeNoOverflow && pipUntouched,
+        [NSString stringWithFormat:@"full-canvas metal centering, clipped Home no-clip guard, and PiP isolation hold (fullCanvas=%d noClip=%d pip=%d)",
+         fullCanvasMetalCentered,clippedHomeNoOverflow,pipUntouched]);
 
     // (3) Inner drama & Outer Home rotation (Portrait <-> Landscape) eliminates post-settlement jumps:
     // 3a. Inner drama Portrait -> Landscape while isTransitioning=YES (player.fullscreen = OFF):

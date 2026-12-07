@@ -777,7 +777,13 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                     Class mediaClass=objc_lookUpClass("FQVPlayer");
                     UIView *media=[argument isKindOfClass:mediaClass] ? argument : HGAViewGetter(object,"vPlayer",object);
                     UIView *target=[media isKindOfClass:mediaClass] && [media isDescendantOfView:object] ? media : object;
-                    if(HGAppearanceFlag(@"player.fullscreen") && HGAPlayerLandscapeSize([(UIView *)object window].bounds.size)) {
+                    UIWindow *bindWin=[(UIView *)object window];
+                    if(target==media && !HGAPadViewIsInPiP(media) &&
+                       MIN(bindWin.bounds.size.width,bindWin.bounds.size.height)>=600.0 &&
+                       bindWin.bounds.size.width>bindWin.bounds.size.height) {
+                        HGAPadRepairMountedMedia(media,YES);
+                    }
+                    if(HGAppearanceFlag(@"player.fullscreen") && HGAPlayerLandscapeSize(bindWin.bounds.size)) {
                         for(UIView *sub in HGADescendants(target,16))
                             if([NSStringFromClass(sub.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(sub))
                                 HGAApplyFullScreen(sub);
@@ -1126,6 +1132,13 @@ static void HGAPadSetTransitioning(id component,SEL selector,BOOL transitioning)
     });
 }
 
+static BOOL HGAPadWindowSceneAllowsReconcile(UIWindow *window) {
+    if (!HGAPadIsMainContentWindow(window) || HGAPadWindowHasNativeRotation(window)) return NO;
+    UIWindowScene *scene = window.windowScene;
+    if (scene && scene.activationState == UISceneActivationStateBackground) return NO;
+    return YES;
+}
+
 static BOOL HGAPadRectNeedsSceneReconcile(CGRect candidate, CGRect curBounds, CGRect sceneBounds) {
     if (CGRectIsNull(sceneBounds)) return NO;
     CGFloat sceneW = sceneBounds.size.width, sceneH = sceneBounds.size.height;
@@ -1170,7 +1183,7 @@ static void HGAPadInstallWindowSceneReconciler(void) {
                     NSValue *scheduledVal = objc_getAssociatedObject(w, &scheduledRefreshKey);
                     objc_setAssociatedObject(w, &scheduledRefreshKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                     CGRect liveScene = HGAPadEffectiveSceneBounds(w);
-                    if (!w.hidden && scheduledVal && !HGAPadWindowHasNativeRotation(w) &&
+                    if (!w.hidden && scheduledVal && HGAPadWindowSceneAllowsReconcile(w) &&
                         !objc_getAssociatedObject(w, &HGAPadWindowAwaitingSceneSizeKey) &&
                         CGSizeEqualToSize(w.bounds.size, scheduledVal.CGSizeValue) &&
                         (CGRectIsNull(liveScene) || CGSizeEqualToSize(liveScene.size, scheduledVal.CGSizeValue))) {
@@ -1212,7 +1225,7 @@ static void HGAPadInstallWindowSceneReconciler(void) {
         };
 
         IMP frameHook = imp_implementationWithBlock(^(UIWindow *win, CGRect frame) {
-            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win) && !HGAPadWindowHasNativeRotation(win)) {
+            if (NSThread.isMainThread && !reconciling && HGAPadWindowSceneAllowsReconcile(win)) {
                 CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
                 if (HGAPadRectNeedsSceneReconcile(frame, win.bounds, sceneBounds)) {
                     reconcileWindowNow(win, sceneBounds);
@@ -1226,7 +1239,7 @@ static void HGAPadInstallWindowSceneReconciler(void) {
         if (!origSetFrame) imp_removeBlock(frameHook);
 
         IMP boundsHook = imp_implementationWithBlock(^(UIWindow *win, CGRect bounds) {
-            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win) && !HGAPadWindowHasNativeRotation(win)) {
+            if (NSThread.isMainThread && !reconciling && HGAPadWindowSceneAllowsReconcile(win)) {
                 CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
                 if (HGAPadRectNeedsSceneReconcile(win.frame, bounds, sceneBounds)) {
                     reconcileWindowNow(win, sceneBounds);
@@ -1241,7 +1254,7 @@ static void HGAPadInstallWindowSceneReconciler(void) {
 
         IMP centerHook = imp_implementationWithBlock(^(UIWindow *win, CGPoint center) {
             if (origSetCenter) ((void (*)(id, SEL, CGPoint))origSetCenter)(win, @selector(setCenter:), center);
-            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win) && !HGAPadWindowHasNativeRotation(win)) {
+            if (NSThread.isMainThread && !reconciling && HGAPadWindowSceneAllowsReconcile(win)) {
                 CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
                 if (HGAPadRectNeedsSceneReconcile(win.frame, win.bounds, sceneBounds)) {
                     reconcileWindowNow(win, sceneBounds);
@@ -1253,7 +1266,7 @@ static void HGAPadInstallWindowSceneReconciler(void) {
         if (!origSetCenter) imp_removeBlock(centerHook);
 
         IMP layoutHook = imp_implementationWithBlock(^(UIWindow *win) {
-            if (NSThread.isMainThread && !reconciling && HGAPadIsMainContentWindow(win) && !HGAPadWindowHasNativeRotation(win)) {
+            if (NSThread.isMainThread && !reconciling && HGAPadWindowSceneAllowsReconcile(win)) {
                 CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
                 if (HGAPadRectNeedsSceneReconcile(win.frame, win.bounds, sceneBounds)) {
                     reconcileWindowNow(win, sceneBounds);
@@ -1496,12 +1509,14 @@ void HGInstallAppearance(void) {
             IMP update=imp_implementationWithBlock(^(UIView *surface,CGRect frame) {
                 CGRect previous=surface.frame;
                 CGRect target=frame;
-                BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplit(HGAPlayerCanvas(surface.superview),NULL);
-                if((frame.size.width>=300 || (keepSplitFull && frame.size.width>=120)) &&
-                   !surface.layer.mask && CGAffineTransformIsIdentity(surface.transform) &&
-                   HGAPadRendererHasOnlyMetalSubviews(surface.superview) &&
-                   (keepSplitFull || surface.superview.bounds.size.width>frame.size.width+1 || HGAPadLandscapeCenteringActive()))
-                    target=HGAPadMetalPictureRect(surface.superview,frame);
+                if(!HGAPadViewIsInPiP(surface)) {
+                    BOOL keepSplitFull=HGAPadKeepFullscreenOnLandscapeSplit(HGAPlayerCanvas(surface.superview),NULL);
+                    if((frame.size.width>=300 || (keepSplitFull && frame.size.width>=120)) &&
+                       !surface.layer.mask && CGAffineTransformIsIdentity(surface.transform) &&
+                       HGAPadRendererHasOnlyMetalSubviews(surface.superview) &&
+                       (keepSplitFull || surface.superview.bounds.size.width>frame.size.width+1 || HGAPadLandscapeCenteringActive()))
+                        target=HGAPadMetalPictureRect(surface.superview,frame);
+                }
                 BOOL isPlaceholder=NO;
                 UIView *mPage=HGAPadEffectivePlayerPage(surface.superview,&isPlaceholder);
                 UIWindow *mWin=surface.window;
@@ -1760,9 +1775,10 @@ void HGInstallAppearance(void) {
                 if (!originalRendererFrame) {
                     IMP update=imp_implementationWithBlock(^(UIView *renderer,CGRect frame) {
                         CGRect previous=renderer.frame;
-                        CGRect target=renderer.window ? HGAPadFeedPlayerRect(renderer,frame) :
-                            ([renderer.superview isKindOfClass:objc_lookUpClass("FQVPlayer")] ?
-                                HGAPadDetachedLandscapePlayerFrame(renderer.superview,frame) : frame);
+                        CGRect target=HGAPadViewIsInPiP(renderer) ? frame :
+                            (renderer.window ? HGAPadFeedPlayerRect(renderer,frame) :
+                                ([renderer.superview isKindOfClass:objc_lookUpClass("FQVPlayer")] ?
+                                    HGAPadDetachedLandscapePlayerFrame(renderer.superview,frame) : frame));
                         BOOL isPlaceholder=NO;
                         UIView *rPage=HGAPadEffectivePlayerPage(renderer,&isPlaceholder);
                         UIWindow *rWin=renderer.window;
@@ -1801,6 +1817,10 @@ void HGInstallAppearance(void) {
                     IMP update=imp_implementationWithBlock(^(UIView *media,CGRect frame) {
                         CGRect previous=media.frame;
                         CGRect target=frame;
+                        if(HGAPadViewIsInPiP(media)) {
+                            ((void (*)(id,SEL,CGRect))originalMediaFrame)(media,@selector(setFrame:),frame);
+                            return;
+                        }
                         UIView *canvas=HGAPlayerCanvas(media);
                         UIViewController *canvasOwner=HGAOwner(canvas);
                         CGFloat splitW=0;
@@ -1876,8 +1896,9 @@ void HGInstallAppearance(void) {
                     if(originalPlayerFrameSetters[setterName] || !setterM)continue;
                     __block IMP originalSetter=method_getImplementation(setterM);
                     IMP update=imp_implementationWithBlock(^(UIView *media,CGRect frame) {
-                        CGRect target=media.window ? HGAPadFeedPlayerRect(media,frame) :
-                            HGAPadDetachedLandscapePlayerFrame(media,frame);
+                        CGRect target=HGAPadViewIsInPiP(media) ? frame :
+                            (media.window ? HGAPadFeedPlayerRect(media,frame) :
+                                HGAPadDetachedLandscapePlayerFrame(media,frame));
                         BOOL isPlaceholder=NO;
                         UIView *page=HGAPadEffectivePlayerPage(media,&isPlaceholder);
                         UIWindow *win=media.window;

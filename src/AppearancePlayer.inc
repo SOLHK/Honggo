@@ -38,6 +38,24 @@ static UIView *HGAPlayerCanvas(UIView *view) {
         if ([view isKindOfClass:canvasClass]) return view;
     return nil;
 }
+static BOOL HGAPadViewIsInPiP(UIView *view) {
+    if(!view)return NO;
+    UIWindow *win=view.window;
+    if(win) {
+        NSString *winCls=NSStringFromClass(win.class);
+        if([winCls containsString:@"PGHosted"] || [winCls containsString:@"PiP"] ||
+           [winCls containsString:@"PictureInPicture"])return YES;
+    }
+    Class pipContainerCls=objc_lookUpClass("FQVPiPPlayerContainer");
+    for(UIView *node=view;node;node=node.superview) {
+        if(pipContainerCls && [node isKindOfClass:pipContainerCls])return YES;
+        if(!pipContainerCls) {
+            NSString *cls=NSStringFromClass(node.class);
+            if([cls containsString:@"PiPPlayerContainer"])return YES;
+        }
+    }
+    return NO;
+}
 static BOOL HGAPruneStaleTransfer(UIView *view) {
     HGAPlayerFillState *state=HGAPlayerState(view,NO);
     if(!state || !state.transferFlags)return NO;
@@ -259,7 +277,7 @@ static void HGAApplyFullScreen(UIView *render) {
     if(!HGAppearanceEnabled() || !HGAppearanceFlag(@"player.fullscreen")) {
         HGARestorePlayerFill(render);state.yieldedToHost=NO;return;
     }
-    if(!render.window || state.transferFlags) {
+    if(!render.window || state.transferFlags || HGAPadViewIsInPiP(render)) {
         HGARestorePlayerFill(render);return;
     }
     // Window, playback canvas and known native video geometry must all agree.
