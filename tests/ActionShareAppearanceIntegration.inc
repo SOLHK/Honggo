@@ -892,6 +892,101 @@ static void RunActionIconChoices(UIView *root) {
     for(UIView *control in controls)[control removeFromSuperview];
     HGAppearanceApply(saved,nil);
 }
+static void RunRightRailSizing(UIView *root) {
+    NSDictionary *saved=HGAppearanceValues();
+    NSArray<NSString *> *roles=@[@"collect",@"comment",@"like",@"share"];
+    NSArray *classes=@[SSShortVideoRightInteractionCollectView.class,SSShortVideoRightInteractionCommentView.class,
+        SSShortVideoRightInteractionLikeView.class,SSShortVideoRightInteractionShareView.class];
+    NSMutableArray<FQVShortVideoPlayerCellView *> *canvases=[NSMutableArray array];
+    NSMutableArray<SSShortVideoRightInteractionView *> *rails=[NSMutableArray array];
+    NSMutableArray<NSArray<HGAActionFixture *> *> *groups=[NSMutableArray array];
+    SSShortVideoOutterSeriesLeftContainerView *metadata=nil;
+    UIView *homeInfo=nil;
+    for(NSUInteger page=0;page<2;page++) {
+        FQVShortVideoPlayerCellView *canvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:CGRectMake(0,84,402,700)];
+        [root addSubview:canvas];[canvases addObject:canvas];
+        UIView *info=[[NSClassFromString(page==0 ? @"SSShortVideoOutterSeriesInfoView" : @"FQVShortVideoBaseInfoView") alloc]
+            initWithFrame:canvas.bounds];
+        [canvas addSubview:info];
+        if(page==0) {
+            homeInfo=info;
+            metadata=[[SSShortVideoOutterSeriesLeftContainerView alloc] initWithFrame:CGRectMake(16,490,274,80)];
+            [info addSubview:metadata];
+        }
+        SSShortVideoRightInteractionView *rail=[[SSShortVideoRightInteractionView alloc]
+            initWithFrame:CGRectMake(344,240+45*page,46,284)];
+        [info addSubview:rail];[rails addObject:rail];
+        NSMutableArray<HGAActionFixture *> *actions=[NSMutableArray array];
+        for(NSUInteger j=0;j<classes.count;j++) {
+            CGFloat width=page==0 ? 46 : 38;
+            HGAActionFixture *action=[[classes[j] alloc] initWithFrame:CGRectMake(0,74*j,width,62)];
+            if([action isKindOfClass:SSShortVideoRightInteractionLikeView.class])
+                ((SSShortVideoRightInteractionLikeView *)action).model=[SSShortVideoRightInteractionLikeModel new];
+            action.iconImageView.frame=CGRectMake((width-30)/2,4,30,30);
+            [rail addSubview:action];[actions addObject:action];
+        }
+        [groups addObject:actions];
+    }
+    @try {
+        BOOL consistent=YES;
+        for(NSString *style in @[@"glass",@"flat"]) {
+            for(NSNumber *setting in @[@(1-0.35*(50-39)/49),@1.4]) {
+                NSMutableDictionary *patch=[@{@"enabled":@YES,@"glass.enabled":@YES,@"player.rightGlass":@YES,@"player.actionStyle":style,
+                    @"player.collectGlyph":@"star",@"layout.info.x":@(-22),@"layout.info.y":@19,@"layout.info.scale":@0.8}
+                    mutableCopy];
+                for(NSString *role in roles) {
+                    NSString *prefix=[@"layout." stringByAppendingString:role];
+                    patch[[prefix stringByAppendingString:@".x"]]=@12.8;
+                    patch[[prefix stringByAppendingString:@".y"]]=@0;
+                    patch[[prefix stringByAppendingString:@".scale"]]=setting;
+                    patch[[prefix stringByAppendingString:@".hidden"]]=@NO;
+                }
+                consistent &= HGAppearanceApply(patch,nil);
+                Layout(homeInfo);Layout(metadata);
+                for(NSUInteger page=0;page<groups.count;page++) {
+                    Layout(rails[page]);
+                    for(HGAActionFixture *action in groups[page]) {
+                        Layout(action);
+                        CGAffineTransform expected=action.transform;
+                        Layout(action);
+                        UIView *disc=Find(action,@"honggo.appearance.material");
+                        if(!disc){consistent=NO;continue;}
+                        CGRect plate=[disc convertRect:disc.bounds toView:canvases[page]];
+                        CGFloat right=CGRectGetMaxX(canvases[page].bounds)-canvases[page].safeAreaInsets.right;
+                        consistent &= fabs(CGRectGetWidth(plate)-44*setting.doubleValue)<0.05 &&
+                            CGRectGetMaxX(plate)<=right-12+0.05 &&
+                            CGAffineTransformEqualToTransform(action.transform,expected);
+                    }
+                }
+                consistent &= CGAffineTransformIsIdentity(homeInfo.transform) &&
+                    fabs(metadata.transform.a-0.8)<0.01 && fabs(metadata.transform.tx+22)<0.01;
+            }
+        }
+        Check(consistent,@"Home and full-series action sizes agree at both settings and leave room at the right edge");
+        BOOL nativeTaps=YES;
+        for(NSUInteger page=0;page<groups.count;page++) {
+            for(NSUInteger j=0;j<roles.count;j++) {
+                HGAppearanceSet([NSString stringWithFormat:@"layout.%@.x",roles[j]],@(-30),nil);
+                HGAActionFixture *action=groups[page][j];
+                Layout(action);
+                CGPoint tap=[action convertPoint:CGPointMake(2,20) toView:rails[page]];
+                UIView *hit=[rails[page] hitTest:tap withEvent:nil];
+                nativeTaps &= tap.x<0 && hit && (hit==action || [hit isDescendantOfView:action]);
+            }
+        }
+        Check(nativeTaps,@"offset rail actions still hit their native control or native subview");
+        HGAppearanceSet(@"enabled",@NO,nil);
+        BOOL restored=CGAffineTransformIsIdentity(metadata.transform);
+        for(NSArray<HGAActionFixture *> *actions in groups)
+            for(HGAActionFixture *action in actions)
+                restored &= CGAffineTransformIsIdentity(action.transform);
+        Check(restored,@"disabling appearance returns both action rails and the Home metadata to native geometry");
+    }@finally {
+        for(UIView *canvas in canvases)[canvas removeFromSuperview];
+        HGAppearanceApply(saved,nil);
+    }
+}
+
 static void RunActionShareAppearanceChecks(SSTabBarController *host) {
     UIView *root=host.view;
     NSDictionary *before=HGAppearanceValues();
@@ -960,6 +1055,7 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         [share removeFromSuperview];HGAppearanceSet(@"player.actionStyle",@"flat",nil);
     }
     RunActionIconChoices(root);
+    RunRightRailSizing(root);
     Check(HGASaveActionPreview(root),@"controlled UIKit right-action preview renders to PNG for visual review");
 
     FQVShortVideoSettingsViewController_hmd_subfix_ *panel=[FQVShortVideoSettingsViewController_hmd_subfix_ new];

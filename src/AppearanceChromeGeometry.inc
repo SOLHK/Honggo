@@ -2051,10 +2051,11 @@ static void HGAApplyHeaderSeparatedGlass(UIView *header,BOOL enabled,BOOL layout
         state=[HGAHeaderInsetState new];
         objc_setAssociatedObject(header,&HGAHeaderInsetKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if(HGFlatTopStyle())style=@"flat";
+    BOOL liquid=HGAppearanceGlassEnabled();
+    if(HGFlatTopStyle() || !liquid)style=@"flat";
     else if(HGAUsesNativeGlass(style))style=HGALiquidButtonMaterial();
     HGASelectionColorMode headerSelectionColor=HGASelectionColorModeForKey(@"player.headerSelectionColor");
-    BOOL glassSelection=HGNativeGlassConfigured() && !UIAccessibilityIsReduceTransparencyEnabled() &&
+    BOOL glassSelection=liquid && HGNativeGlassConfigured() && !UIAccessibilityIsReduceTransparencyEnabled() &&
         [HGAppearanceString(@"player.headerSelectionStyle") isEqual:@"glass"];
     BOOL tracksChannels=state.channelControl && [state.channelStyle isEqual:style] &&
         state.glassSelection==glassSelection && state.headerSelectionColor==headerSelectionColor &&

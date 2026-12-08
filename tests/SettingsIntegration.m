@@ -355,12 +355,29 @@ static NSArray<UIView *> *HGFindMenus(UIView *view) {
     [self check:[logsEntry.textLabel.text isEqual:@"诊断日志"] && HGEnhancedDiagnostics()
         name:@"the settings homepage exposes diagnostics directly"];
 
-    UITableViewController *appearancePage=[(UITableViewController *)[subpageClass alloc] initWithStyle:UITableViewStyleInsetGrouped];
-    [appearancePage setValue:@"appearance" forKey:@"pageID"];
+    NSDictionary *appearanceEntry=[settings valueForKey:@"rootCategories"][6];
+    Class appearanceClass=NSClassFromString(@"HGAAppearanceController");
+    UITableViewController *appearancePage=[(UITableViewController *)[appearanceClass alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    [appearancePage setValue:appearanceEntry[@"group"] forKey:@"group"];
     [appearancePage loadViewIfNeeded];
-    [self check:[[appearancePage valueForKey:@"rows"] count]==3 &&
-        [[[[appearancePage valueForKey:@"rows"] firstObject] objectForKey:@"group"] isEqual:@"general"]
-        name:@"appearance offers one master destination alongside fonts and panel material"];
+    NSIndexPath *glassPath=[NSIndexPath indexPathForRow:1 inSection:0];
+    UITableViewCell *glass=[appearancePage tableView:appearancePage.tableView cellForRowAtIndexPath:glassPath];
+    UISwitch *glassToggle=(UISwitch *)glass.accessoryView;
+    [self check:[appearanceEntry[@"kind"] isEqual:@"appearance"] && [appearanceEntry[@"group"] isEqual:@"general"] &&
+        [appearancePage.title isEqual:@"外观"] && [appearancePage.tableView numberOfRowsInSection:0]==2 &&
+        [glass.accessibilityIdentifier isEqual:@"honggo.appearance.setting.glass.enabled"] &&
+        [glassToggle isKindOfClass:UISwitch.class] && [glassToggle.accessibilityLabel isEqual:@"液态玻璃总开关"] &&
+        [appearancePage.tableView numberOfRowsInSection:1]==2
+        name:@"the home Appearance category opens the master glass switch directly at level two"];
+    NSDictionary *beforeGlassToggle=HGAppearanceValues();
+    glassToggle.on=YES;
+    [glassToggle sendActionsForControlEvents:UIControlEventValueChanged];
+    BOOL switchedOn=HGAppearanceGlassEnabled();
+    glassToggle.on=NO;
+    [glassToggle sendActionsForControlEvents:UIControlEventValueChanged];
+    [self check:switchedOn && !HGAppearanceGlassEnabled() && HGAppearanceEnabled()
+        name:@"the master switch saves both states without disabling appearance customization"];
+    HGAppearanceApply(beforeGlassToggle,nil);
     UITableViewController *backupPage = [(UITableViewController *)[subpageClass alloc] initWithStyle:UITableViewStyleInsetGrouped];
     [backupPage setValue:@"backup" forKey:@"pageID"];
     [backupPage setValue:settings forKey:@"rootSettings"];
@@ -770,8 +787,8 @@ static NSArray<UIView *> *HGFindMenus(UIView *view) {
 
     [self filterSettings:settings text:@"gLaSs cOnTrOlS"];
     [self check:[settings.tableView numberOfRowsInSection:0] == 0 && [settings.tableView numberOfRowsInSection:4] == 1 &&
-        [[self settingsCell:settings section:4 row:0].accessibilityIdentifier isEqual:@"honggo.appearance.setting.enabled"]
-        name:@"old English glass aliases find only the unified appearance master"];
+        [[self settingsCell:settings section:4 row:0].accessibilityIdentifier isEqual:@"honggo.appearance.setting.glass.enabled"]
+        name:@"old English glass aliases find only the unified glass switch"];
 
     [self filterSettings:settings text:@"日志"];
     [self check:[settings.tableView numberOfRowsInSection:1] == 2 &&

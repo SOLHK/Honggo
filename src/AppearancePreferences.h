@@ -28,5 +28,6 @@ NSDictionary *HGAppearanceValues(void);
 NSDictionary *HGAppearancePreset(NSString *name);
 void HGAppearanceReset(void);
 BOOL HGAppearanceEnabled(void);
+BOOL HGAppearanceGlassEnabled(void);
 NSData *HGAppearanceExport(NSError **error);
 NSDictionary *HGAppearanceParse(NSData *data, NSError **error);

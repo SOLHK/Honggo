@@ -852,6 +852,13 @@ static BOOL HGAHasRoleAncestor(UIView *view,NSString *role) {
         if([HGARole(parent) isEqual:role])return YES;
     return NO;
 }
+static UIView *HGAOuterSeriesMetadata(UIView *view) {
+    if(![view isKindOfClass:objc_lookUpClass("SSShortVideoOutterSeriesInfoView")])return nil;
+    Class leftClass=objc_lookUpClass("SSShortVideoOutterSeriesLeftContainerView");
+    for(UIView *child in view.subviews)
+        if([child isKindOfClass:leftClass])return child;
+    return nil;
+}
 #include "AppearanceEpisode.inc"
 
 @interface HGAIconState : NSObject
@@ -912,30 +919,30 @@ static UIImageView *HGAFindIcon(UIView *root) {
         if(result)return nil;result=(id)view;
     }return result;
 }
+static const CGFloat HGAActionStandardDiameter=44.0;
 static CGFloat HGAActionGlassDiameter(UIView *root) {
-    return MIN(44,MIN(CGRectGetWidth(root.bounds),CGRectGetHeight(root.bounds)));
+    return MIN(HGAActionStandardDiameter,MIN(CGRectGetWidth(root.bounds),CGRectGetHeight(root.bounds)));
+}
+static BOOL HGAIsRightRailAction(NSString *role) {
+    return [role isEqual:@"like"] || [role isEqual:@"collect"] || [role isEqual:@"comment"] || [role isEqual:@"share"];
 }
 
 static BOOL (*HGARightNativePointInside)(UIView *,SEL,CGPoint,UIEvent *);
 static BOOL HGARightPointInside(UIView *rail,SEL cmd,CGPoint point,UIEvent *event) {
     if (HGARightNativePointInside(rail,cmd,point,event)) return YES;
-    // A customized heart can be visible outside the host's 46pt rail. Let
-    // UIKit descend into the original likeIcon and arbitrate its recognizer.
+    // Offsets and larger sizes can draw outside the narrow host rail. Keep
+    // UIKit's original control/recognizer hit test in charge.
     if (rail.clipsToBounds || !rail.window) return NO;
     for (UIView *child in rail.subviews) {
-        if (![child isKindOfClass:objc_lookUpClass("SSShortVideoRightInteractionLikeView")]) continue;
-        HGAViewState *state=HGAState(child,NO);
-        if (!state.geometry || child.hidden || child.alpha<=0.01 || !child.userInteractionEnabled) continue;
-        UIView *icon=HGAViewGetter(child,"likeIcon",child);
-        if (icon && [icon hitTest:[rail convertPoint:point toView:icon] withEvent:event]) return YES;
+        if (!HGAIsRightRailAction(HGARole(child)) || !HGAState(child,NO).geometry) continue;
+        if ([child hitTest:[rail convertPoint:point toView:child] withEvent:event]) return YES;
     }
     return NO;
 }
 static void HGAInstallRightHitArea(void) {
     if (HGARightNativePointInside) return;
     Class rail=objc_lookUpClass("SSShortVideoRightInteractionView");
-    Method getter=class_getInstanceMethod(objc_lookUpClass("SSShortVideoRightInteractionLikeView"),sel_registerName("likeIcon"));
-    if (rail && getter && !strcmp(method_getTypeEncoding(getter),"@16@0:8"))
+    if (rail)
         HGARightNativePointInside=(void *)HGInstallVerifiedHook(rail,@selector(pointInside:withEvent:),
             "B40@0:8{CGPoint=dd}16@32",(IMP)HGARightPointInside,@"appearance");
 }
@@ -974,7 +981,7 @@ static id HGACollectIdentity(id model) {
 }
 
 static void HGAApplyIcon(UIView *root,NSString *role,BOOL flat,BOOL sparkles,BOOL animateSparkles) {
-    if(![@[@"like",@"collect",@"comment",@"share"] containsObject:role])return;
+    if(!HGAIsRightRailAction(role))return;
     if(!HGAppearanceEnabled() || (!flat && !sparkles) || !root.window) {HGARestoreIcon(root);return;}
     BOOL selected=NO;
     BOOL collect=[role isEqual:@"collect"];
@@ -996,7 +1003,7 @@ static void HGAApplyIcon(UIView *root,NSString *role,BOOL flat,BOOL sparkles,BOO
     UIImageView *icon=HGAFindIcon(root);
     HGAIconState *state=objc_getAssociatedObject(root,&HGAIconKey);
     if(state.imageView!=icon){HGARestoreIcon(root);state=nil;}
-    CGFloat requested=MIN(28 * 0.94,HGAActionGlassDiameter(root)*0.64);
+    CGFloat requested=(28 * 0.94)*HGAActionGlassDiameter(root)/HGAActionStandardDiameter;
     BOOL heart=flat && [role isEqual:@"like"];
     if (!icon || (heart && requested<=0)) { HGARestoreIcon(root); return; }
     UIImage *image=sparkles ? HGASparkleImage(selected)
@@ -3590,6 +3597,29 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
     }];
 }
 
+static void HGASetRightActionGeometry(UIView *action,CGFloat x,CGFloat y,CGFloat scale) {
+    UIView *rail=action.superview;
+    if([rail isKindOfClass:objc_lookUpClass("SSShortVideoRightInteractionView")]) {
+        UIView *canvas=HGAPlayerCanvas(rail);
+        CGFloat diameter=HGAActionGlassDiameter(action);
+        if(canvas && !CGRectIsEmpty(canvas.bounds) && diameter>0) {
+            scale*=HGAActionStandardDiameter/diameter;
+            HGAViewState *state=HGAState(action,NO);
+            CGAffineTransform native=(state.geometry && CGAffineTransformEqualToTransform(action.transform,state.appliedTransform))
+                ? state.sourceTransform : action.transform;
+            CGSize size=action.bounds.size;
+            CGPoint anchor=action.layer.anchorPoint;
+            CGRect footprint=CGRectMake(-size.width*anchor.x,-size.height*anchor.y,size.width,size.height);
+            footprint=CGRectApplyAffineTransform(footprint,CGAffineTransformScale(native,scale,scale));
+            CGRect safe=UIEdgeInsetsInsetRect(canvas.bounds,canvas.safeAreaInsets);
+            safe.size.width=MAX(0,CGRectGetWidth(safe)-12.0);
+            CGFloat trailing=CGRectGetMaxX([rail convertRect:safe fromView:canvas]);
+            x=MIN(x,trailing-action.center.x-CGRectGetMaxX(footprint));
+        }
+    }
+    HGASetGeometry(action,x,y,scale);
+}
+
 void HGAppearanceProcessView(UIView *view) {
     HGAProcessView(view,NO);
 }
@@ -3737,11 +3767,19 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
         BOOL header=HGAIsHeaderView(view);
         BOOL headerShowsFinder=header && HGAApplyHeaderChrome(view,enabled);
         if([view isKindOfClass:objc_lookUpClass("SSShortVideoRightInteractionView")]) {
-            // A reused rail may reposition a hidden avatar without resizing
-            // it. Reconcile its visibility after the parent's native layout.
-            for(UIView *child in view.subviews)
+            // Native layout can move the rail or its items without resizing
+            // their bounds. Reconcile clearance and avatar visibility here.
+            for(UIView *child in view.subviews) {
                 if([child isKindOfClass:objc_lookUpClass("SSShortVideoRightInteractionAvatarView")])
                     HGAApplyRailAvatarVisibility(child,enabled);
+                NSString *childRole=HGARole(child);
+                if(enabled && HGAIsRightRailAction(childRole)) {
+                    NSString *prefix=[@"layout." stringByAppendingString:childRole];
+                    HGASetRightActionGeometry(child,HGAppearanceNumber([prefix stringByAppendingString:@".x"]),
+                        HGAppearanceNumber([prefix stringByAppendingString:@".y"]),
+                        HGAppearanceNumber([prefix stringByAppendingString:@".scale"]));
+                }
+            }
         }
         if(!role){
             if([view isKindOfClass:objc_lookUpClass("FQVShortVideoLandscapeBottomRightView")] ||
@@ -3757,9 +3795,15 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
             (header && !headerShowsFinder && HGAAllTopControlsHidden())));
         if([role isEqual:@"progress"])HGAUpdateFeedProgressWidth(view);
         else {
-            CGFloat roleX=enabled && outer?HGAppearanceNumber([prefix stringByAppendingString:@".x"]):0;
-            CGFloat roleY=enabled && outer?HGAppearanceNumber([prefix stringByAppendingString:@".y"]):0;
-            CGFloat roleScale=enabled && outer?HGAppearanceNumber([prefix stringByAppendingString:@".scale"]):1;
+            BOOL geometryOwner=outer;
+            if([role isEqual:@"info"]) {
+                // The Home info view also owns the native action rail. Move
+                // only its metadata so actions use the same units as full series.
+                geometryOwner=(outer && !HGAOuterSeriesMetadata(view)) || HGAOuterSeriesMetadata(view.superview)==view;
+            }
+            CGFloat roleX=enabled && geometryOwner?HGAppearanceNumber([prefix stringByAppendingString:@".x"]):0;
+            CGFloat roleY=enabled && geometryOwner?HGAppearanceNumber([prefix stringByAppendingString:@".y"]):0;
+            CGFloat roleScale=enabled && geometryOwner?HGAppearanceNumber([prefix stringByAppendingString:@".scale"]):1;
             if(header && enabled && outer && !headerShowsFinder && view.window) {
                 CGSize winSize=view.window.bounds.size;
                 BOOL padHeader=UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPad ||
@@ -3772,7 +3816,9 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
                     if(hostMinY>=18.0 && hostMinY<32.0)roleY+=(32.0-hostMinY);
                 }
             }
-            HGASetGeometry(view,roleX,roleY,roleScale);
+            if(enabled && geometryOwner && HGAIsRightRailAction(role))
+                HGASetRightActionGeometry(view,roleX,roleY,roleScale);
+            else HGASetGeometry(view,roleX,roleY,roleScale);
         }
         if(avatar)HGAApplyRailAvatarVisibility(view,enabled && outer);
         BOOL action=[@[@"avatar",@"collect",@"comment",@"like",@"share",@"more"] containsObject:role];

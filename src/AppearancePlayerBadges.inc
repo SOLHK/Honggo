@@ -79,7 +79,7 @@ static void HGAApplyPlayerBadge(UIView *badge,BOOL tag) {
     HGAPlayerBadgeState *state=objc_getAssociatedObject(badge,&HGAPlayerBadgeKey);
     BOOL hide=key && HGAppearanceFlag(key);
     HGASetHidden(badge,hide);
-    if(!key || hide || CGRectIsEmpty(badge.bounds)) {
+    if(!key || hide || !HGAppearanceGlassEnabled() || CGRectIsEmpty(badge.bounds)) {
         if(state) {
             [state.leading detach];[state.arrow detach];
             HGASetHidden(state.paint,NO);

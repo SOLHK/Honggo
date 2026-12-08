@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       version: ${{ steps.version.outputs.value }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,6 +34,8 @@ jobs:
         run: |
           version=$(python3 tools/version.py --check --base "$VERSION_BASE" --channel "$RELEASE_CHANNEL")
           printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          release_tag=$(python3 tools/version.py --tag --channel "$RELEASE_CHANNEL")
+          printf 'release_tag=%s\n' "$release_tag" >> "$GITHUB_OUTPUT"
       - name: Check IPA preparation and version rules
         run: python3 -B -m unittest discover -s tests -v
       - name: Check glass tab bar in UIKit with a simulated host
@@ -196,6 +199,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PLUGIN_VERSION: ${{ needs.tabbar.outputs.version }}
+          RELEASE_TAG: ${{ needs.tabbar.outputs.release_tag }}
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF_NAME" = main ]; then
@@ -204,12 +208,12 @@ jobs:
             release_title="Honggo ${PLUGIN_VERSION}"
             release_description="Honggo ${PLUGIN_VERSION} stable release."
           else
-            [[ "$PLUGIN_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-R|beta)[1-9][0-9]*$ ]]
+            [[ "$PLUGIN_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)((-R|beta)[1-9][0-9]*)?$ ]]
             release_args=(--prerelease)
-            release_title="Honggo ${PLUGIN_VERSION} beta · iOS 27.2"
+            release_title="Honggo ${PLUGIN_VERSION} 测试版 · iOS 27.2"
             release_description="Honggo ${PLUGIN_VERSION} testing build."
           fi
-          tag="v${PLUGIN_VERSION}"
+          tag="$RELEASE_TAG"
           released_commit=$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/${tag}" \
             --jq ".[] | select(.ref == \"refs/tags/${tag}\") | .object.sha")
           if [ -n "$released_commit" ] && [ "$released_commit" != "$GITHUB_SHA" ]; then

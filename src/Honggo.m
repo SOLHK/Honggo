@@ -10,10 +10,13 @@ static BOOL HGStartupGlassOverride;
 void HGPrepareNativeGlass(void) {
     // Called from the version-checked constructor, before any UIKit work.
     // UIKit caches this preference during startup. Keep it process-local so
-    // disabling appearance customization (or removing this dylib) restores the
+    // disabling plugin glass (or removing this dylib) restores the
     // host's own configuration on the next launch without preference cleanup.
     if (HGStartupGlassOverride || NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26 ||
         !HGAppearanceEnabled()) return;
+    if (!HGAppearanceGlassEnabled() && !HGAppearanceFlag(@"panels.comment") &&
+        !HGAppearanceFlag(@"panels.share") && !HGAppearanceFlag(@"panels.episodes") &&
+        !HGAppearanceFlag(@"panels.longpress") && !HGAppearanceFlag(@"panels.speed")) return;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSMutableDictionary *arguments = [[defaults volatileDomainForName:NSArgumentDomain] mutableCopy];
     if (!arguments) arguments = [NSMutableDictionary dictionary];

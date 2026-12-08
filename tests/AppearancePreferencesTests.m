@@ -151,7 +151,7 @@ int main(void) {@autoreleasepool {
     HGAppearanceReset();
     [NSUserDefaults.standardUserDefaults setObject:@"preserve" forKey:@"host.fixture"];
     NSMutableSet *keys=[NSMutableSet set];
-    NSMutableSet *defaultOnKeys=[NSMutableSet setWithArray:@[@"dock.enabled",@"player.finderGlass",@"player.finderSearch",@"player.finderRecognition",@"player.finderAI",@"player.mineGlass",@"player.episodeGlass",
+    NSMutableSet *defaultOnKeys=[NSMutableSet setWithArray:@[@"glass.enabled",@"dock.enabled",@"player.finderGlass",@"player.finderSearch",@"player.finderRecognition",@"player.finderAI",@"player.mineGlass",@"player.episodeGlass",
         @"player.controlsGlass",@"player.commentMovesVideo",@"player.landscapeSplitMovesVideo",@"panels.episodes",@"panels.commentFloatingBar",
         @"panels.commentDetachedInput",@"mine.show.publish",@"mine.show.theme",@"player.homePreviewRepair",
         @"gestures.landscapeRightEpisode"]];
@@ -179,10 +179,33 @@ int main(void) {@autoreleasepool {
         [HGAppearanceParse(HGAppearanceExport(nil),nil)[@"player.homePreviewRepair"] isEqual:@NO],
         @"an explicit preview opt-out survives appearance presets and configuration export");
     HGAppearanceSet(@"player.homePreviewRepair",@YES,nil);
-    Check([[HGAppearanceSearch(@" GLAss  conTROLS ") valueForKey:@"key"] isEqual:@[@"enabled"]] &&
-        [[HGAppearanceSearch(@"glassControls") valueForKey:@"key"] isEqual:@[@"enabled"]] &&
-        [[HGAppearanceSearch(@"player.controlsGlass") valueForKey:@"key"] isEqual:@[@"player.controlsGlass"]],
-        @"legacy glass-control names open the unified master and the precise playback key still finds its own setting");
+    for(NSString *alias in @[@" GLAss  conTROLS ",@"glassControls",@"player.controlsGlass",@"找剧搜索与快捷入口玻璃"]) {
+        Check([[HGAppearanceSearch(alias) valueForKey:@"key"] isEqual:@[@"glass.enabled"]],
+            @"shared glass aliases find the single glass switch");
+    }
+    NSArray *sharedSurfaces=@[@"player.headerGlass",@"player.rightGlass",@"player.finderGlass",
+        @"player.mineGlass",@"player.episodeGlass",@"player.controlsGlass"];
+    HGAppearanceApply(@{@"panels.comment":@YES,@"panels.share":@NO,@"layout.like.scale":@0.82,
+        @"fonts.enabled":@YES},nil);
+    Check(!HGAppearanceGlassEnabled() && HGAppearanceSet(@"glass.enabled",@YES,nil) && HGAppearanceGlassEnabled() &&
+        [HGAppearanceString(@"player.headerStyle") isEqual:@"glass"],
+        @"the glass switch enables appearance and activates the ordinary glass surfaces");
+    for(NSString *key in sharedSurfaces) Check(HGAppearanceFlag(key),@"the master activates each shared surface");
+    HGAppearanceSet(@"glass.enabled",@NO,nil);
+    for(NSString *key in sharedSurfaces) Check(!HGAppearanceFlag(key),@"the master suppresses each shared surface");
+    Check(HGAppearanceEnabled() && !HGAppearanceGlassEnabled() && HGFlatDockStyle() &&
+        HGAppearanceFlag(@"dock.enabled") && HGAppearanceFlag(@"panels.comment") && !HGAppearanceFlag(@"panels.share") &&
+        HGAppearanceFlag(@"fonts.enabled") && HGAppearanceNumber(@"layout.like.scale")==0.82,
+        @"switching off glass preserves the Dock layout, separate panels, fonts and action geometry");
+    NSDictionary *glassOffBackup=HGAppearanceParse(HGAppearanceExport(nil),nil);
+    HGAppearanceSet(@"glass.enabled",@YES,nil);
+    Check(HGAppearanceApply(glassOffBackup,nil) && !HGAppearanceGlassEnabled() &&
+        [glassOffBackup[@"player.rightGlass"] boolValue] && HGAppearanceFlag(@"panels.comment"),
+        @"backup restores the glass master and independent settings without dropping old surface values");
+    HGAppearanceApply(@{@"player.headerStyle":@"flat",@"player.actionStyle":@"flat",@"dock.material":@"blur"},nil);
+    Check(HGAppearanceFlag(@"player.headerGlass") && HGAppearanceFlag(@"player.rightGlass") && !HGFlatDockStyle(),
+        @"the master leaves explicitly configured flat controls and classic Dock blur available");
+    HGAppearanceReset();
     Check([HGAppearanceSearch(@"双指清屏").firstObject[@"key"] isEqual:@"gestures.pinchClean"] &&
         [HGAppearanceSearch(@"双击评论").firstObject[@"key"] isEqual:@"gestures.doubleTapComments"] &&
         [HGAppearanceSearch(@"横屏左滑").firstObject[@"key"] isEqual:@"gestures.landscapeRightEpisode"] &&

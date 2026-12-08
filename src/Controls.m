@@ -212,13 +212,13 @@ static void HGRefreshControls(id owner, NSArray<NSString *> *getters) {
 void HGInstallControls(void) {
     static dispatch_once_t observe;
     dispatch_once(&observe, ^{
-        __block BOOL previous=HGAppearanceEnabled();
+        __block BOOL previous=HGAppearanceGlassEnabled();
         [NSNotificationCenter.defaultCenter addObserverForName:HGAppearanceDidChangeNotification object:nil
             queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                BOOL enabled=HGAppearanceEnabled();
+                HGPrepareNativeGlass();
+                BOOL enabled=HGAppearanceGlassEnabled();
                 if (previous==enabled) return;
                 previous=enabled;
-                if (enabled) HGPrepareNativeGlass();
                 for (UIView *control in HGKnownControls.allObjects) HGStyleControl(control);
             }];
     });

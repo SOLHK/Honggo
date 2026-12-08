@@ -26,7 +26,7 @@ static NSObject *HGALock(void) { static NSObject *lock; static dispatch_once_t o
             }];
     }); return lock; }
 NSArray *HGAppearanceGroups(void) { return @[@"general",@"dock",@"chrome",@"mine",@"player",@"gestures",@"panels",@"fonts",@"drama"]; }
-NSArray *HGAppearanceGroupTitles(void) { return @[@"外观总开关",@"悬浮底栏 Dock",@"顶部导航与找剧",@"我的页面",@"播放布局与控件",@"播放手势",@"弹出面板",@"字体与字号",@"短剧"]; }
+NSArray *HGAppearanceGroupTitles(void) { return @[@"外观",@"悬浮底栏 Dock",@"顶部导航与找剧",@"我的页面",@"播放布局与控件",@"播放手势",@"弹出面板",@"字体与字号",@"短剧"]; }
 NSArray *HGAppearanceRoles(void) { return @[@"avatar", @"collect", @"comment", @"like", @"share", @"more", @"channels", @"info", @"tags", @"progress", @"danmaku", @"episodes", @"notice"]; }
 NSArray *HGAppearanceRoleTitles(void) { return @[@"作者头像", @"收藏", @"评论", @"点赞", @"分享", @"更多", @"顶部频道", @"作者与剧集信息", @"分类标签", @"进度条", @"弹幕入口", @"观看全集入口", @"内容声明"]; }
 NSArray<NSDictionary *> *HGMineDrawerEntries(void) {
@@ -87,6 +87,15 @@ static NSDictionary *HGADef(NSString *key, NSString *group, NSString *title, NSS
     NSMutableDictionary *d = [@{@"key":key, @"group":group, @"title":title, @"kind":kind, @"default":value} mutableCopy];
     if (extra) [d addEntriesFromDictionary:extra]; return d.copy;
 }
+static NSArray<NSString *> *HGACommonGlassKeys(void) {
+    static NSArray<NSString *> *keys;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        keys=@[@"player.headerGlass",@"player.rightGlass",@"player.finderGlass",
+            @"player.mineGlass",@"player.episodeGlass",@"player.controlsGlass"];
+    });
+    return keys;
+}
 NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
     static NSArray *catalog; static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -103,7 +112,8 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
             [a addObject:HGADef(key,group,title,@"choice",initial,
                 @{@"choices":@[@"flat",@"glass"], @"labels":@[@"平面",@"液态玻璃"]})];
         };
-        [a addObject:HGADef(@"enabled",@"general",@"启用外观定制",@"bool",@NO,
+        flag(@"enabled",@"general",@"启用外观定制");
+        [a addObject:HGADef(@"glass.enabled",@"general",@"液态玻璃总开关",@"bool",@YES,
             @{@"keywords":@"系统玻璃与兼容 液态玻璃底栏 原生液态玻璃按钮 原生控件 glass controls tab bar"})];
         [a addObject:HGADef(@"dock.enabled",@"dock",@"使用可定制悬浮底栏",@"bool",@YES,nil)];
         buttonStyle(@"dock.style",@"dock",@"底栏按钮风格",@"glass");
@@ -234,7 +244,7 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
             @{@"keywords":@"评论 画面 上移 评论区上移 视频上移"})];
         [a addObject:HGADef(@"player.landscapeSplitMovesVideo",@"panels",@"横屏打开评论／选集／详情时左移视频",@"bool",@YES,
             @{@"keywords":@"横屏 评论 选集 剧名 详情 左移 全屏 不左移 分屏 iPad 视频左移"})];
-        [a addObject:HGADef(@"panels.episodes",@"panels",@"选集面板与选集按钮玻璃",@"bool",@YES,nil)];
+        [a addObject:HGADef(@"panels.episodes",@"panels",@"选集面板玻璃",@"bool",@YES,nil)];
         visibility(@"player.hideFeedAuthor",@"player",@"显示视频作者名称");
         visibility(@"player.hideFeedDescription",@"player",@"显示视频描述／剧集标题");
         choice(@"player.fullscreenEntry",@"player",@"全屏观看入口",@[@"show",@"invisible",@"hide"],
@@ -303,11 +313,11 @@ NSArray<NSDictionary *> *HGAppearanceSearch(NSString *query) {
     NSMutableArray<NSString *> *words=[NSMutableArray array];
     for(NSString *word in [query componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet])
         if(word.length)[words addObject:word.lowercaseString];
-    // The retired glassControls switch now lives on the appearance master.
-    // Its full name takes priority over the words embedded in player.controlsGlass.
+    // Keep the retired controls search aliases directed to the one switch.
     if([words isEqualToArray:@[@"glass",@"controls"]] || [words isEqualToArray:@[@"glasscontrols"]])
-        return @[HGADefinition(@"enabled")];
+        return @[HGADefinition(@"glass.enabled")];
     NSArray *groups=HGAppearanceGroups(), *titles=HGAppearanceGroupTitles();
+    NSArray *commonGlassKeys=HGACommonGlassKeys();
     NSMutableArray *matches=[NSMutableArray array];
     for(NSDictionary *entry in HGAppearanceCatalog()) {
         NSString *key=entry[@"key"];
@@ -321,7 +331,10 @@ NSArray<NSDictionary *> *HGAppearanceSearch(NSString *query) {
                 break;
             }
         }
-        if(matched)[matches addObject:entry];
+        if(matched) {
+            NSDictionary *result=[commonGlassKeys containsObject:key] ? HGADefinition(@"glass.enabled") : entry;
+            if(![matches containsObject:result])[matches addObject:result];
+        }
     }
     return matches;
 }
@@ -379,6 +392,7 @@ NSDictionary *HGAppearanceValues(void) {
             if ([defaults boolForKey:@"HongguoGlass.glass"] || [defaults boolForKey:@"HongguoGlass.glassControls"]) {
                 NSMutableDictionary *updated=stored.mutableCopy ?: [NSMutableDictionary dictionary];
                 updated[@"enabled"]=@YES;
+                updated[@"glass.enabled"]=@YES;
                 if ([defaults boolForKey:@"HongguoGlass.glass"]) updated[@"dock.enabled"]=@YES;
                 [defaults setObject:updated forKey:HGAStore];
                 stored=updated;
@@ -472,7 +486,16 @@ id HGAppearanceValue(NSString *key) {
     NSDictionary *def=HGADefinition(key); if(!def) return nil;
     return HGAppearanceValues()[key];
 }
-BOOL HGAppearanceFlag(NSString *key){ return [HGAppearanceValue(key) boolValue]; }
+BOOL HGAppearanceFlag(NSString *key) {
+    if (!key) return NO;
+    NSDictionary *values=HGAppearanceValues();
+    BOOL enabled=[values[key] boolValue];
+    if (!enabled || [values[@"glass.enabled"] boolValue] || ![key hasSuffix:@"Glass"] ||
+        ![HGACommonGlassKeys() containsObject:key]) return enabled;
+    // These two older flags also own their explicitly selected flat styles.
+    return ([key isEqual:@"player.headerGlass"] && [values[@"player.headerStyle"] isEqual:@"flat"]) ||
+        ([key isEqual:@"player.rightGlass"] && [values[@"player.actionStyle"] isEqual:@"flat"]);
+}
 double HGAppearanceNumber(NSString *key){ return [HGAppearanceValue(key) doubleValue]; }
 NSString *HGAppearanceString(NSString *key){ id v=HGAppearanceValue(key); return [v isKindOfClass:NSString.class]?v:@""; }
 // Liquid buttons share the Dock's chosen optical material. A non-glass Dock
@@ -484,7 +507,12 @@ NSString *HGALiquidButtonMaterial(void) {
 }
 
 NSArray<NSString *> *HGVideoBlockedKeywords(void) { return HGAppearanceValue(@"video.blockedKeywords"); }
-BOOL HGFlatDockStyle(void) { return [HGAppearanceString(@"dock.style") isEqual:@"flat"]; }
+BOOL HGFlatDockStyle(void) {
+    if ([HGAppearanceString(@"dock.style") isEqual:@"flat"]) return YES;
+    if (HGAppearanceFlag(@"glass.enabled")) return NO;
+    NSString *material=HGAppearanceString(@"dock.material");
+    return [material isEqual:@"regular"] || [material isEqual:@"clear"];
+}
 BOOL HGFlatTopStyle(void) { return [HGAppearanceString(@"player.headerStyle") isEqual:@"flat"]; }
 BOOL HGFlatPlayerStyle(void) { return [HGAppearanceString(@"player.actionStyle") isEqual:@"flat"]; }
 static BOOL HGAError(NSError **error,NSString *message) { if(error)*error=[NSError errorWithDomain:@"Honggo.Appearance" code:1 userInfo:@{NSLocalizedDescriptionKey:message}]; return NO; }
@@ -531,9 +559,27 @@ BOOL HGAppearanceApply(NSDictionary *values,NSError **error) {
     if(NSThread.isMainThread) notify(); else dispatch_async(dispatch_get_main_queue(),notify);
     return YES;
 }
-BOOL HGAppearanceSet(NSString *key,id value,NSError **error) { if(!key || !value)return HGAError(error,@"设置不能为空。"); return HGAppearanceApply(@{key:value},error); }
+BOOL HGAppearanceSet(NSString *key,id value,NSError **error) {
+    if(!key || !value)return HGAError(error,@"设置不能为空。");
+    if ([key isEqual:@"glass.enabled"] && HGAValid(HGADefinition(key),value) && [value boolValue]) {
+        // A deliberate switch-on enables every shared surface. Imports use Apply
+        // to restore the exact stored choices, including legacy per-surface settings.
+        NSMutableDictionary *change=[@{@"enabled":@YES,key:value} mutableCopy];
+        for(NSString *surface in HGACommonGlassKeys())change[surface]=@YES;
+        if (![HGAppearanceValue(@"player.headerGlass") boolValue]) {
+            change[@"player.headerStyle"]=@"glass";
+            change[@"player.headerSelectionStyle"]=@"glass";
+        }
+        return HGAppearanceApply(change,error);
+    }
+    return HGAppearanceApply(@{key:value},error);
+}
 void HGAppearanceReset(void) { NSMutableDictionary *d=[NSMutableDictionary dictionary]; for(NSDictionary *def in HGAppearanceCatalog()) d[def[@"key"]]=def[@"default"]; HGAppearanceApply(d,nil); }
 BOOL HGAppearanceEnabled(void){return HGAppearanceFlag(@"enabled");}
+BOOL HGAppearanceGlassEnabled(void) {
+    NSDictionary *values=HGAppearanceValues();
+    return [values[@"enabled"] boolValue] && [values[@"glass.enabled"] boolValue];
+}
 NSDictionary *HGAppearancePreset(NSString *name) {
     NSMutableDictionary *d=[NSMutableDictionary dictionary]; for(NSDictionary *def in HGAppearanceCatalog()) d[def[@"key"]]=def[@"default"];
     d[@"video.blockedKeywords"]=HGVideoBlockedKeywords();
@@ -575,5 +621,6 @@ NSDictionary *HGAppearanceParse(NSData *data,NSError **error) {
         if(!value){HGAError(error,@"文件包含未知或无效的外观参数。");return nil;}
         d[key]=value;
     }
+    if (!d[@"glass.enabled"] && [d[@"enabled"] boolValue])d[@"glass.enabled"]=@YES;
     return d.copy;
 }

@@ -204,7 +204,7 @@ static NSString *HGAGroupDisplayTitle(NSString *group) {
     if(!group.length)return @"外观";
     if([group hasPrefix:@"setting."])return HGAGroupDisplayTitle(HGACatalogDef([group substringFromIndex:8])[@"group"]);
     NSDictionary<NSString *,NSString *> *titles=@{
-        @"general":@"外观总开关",
+        @"general":@"外观",
         @"dock":@"底栏 Dock",
         @"dock.icons":@"底栏按钮图标",
         @"dock.geometry":@"底栏尺寸与圆角",
@@ -387,7 +387,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         if(!self.group && HGCommunityMatchesQuery(query))
             [rows addObject:HGATool(@"@community",@"TG 更新频道 · @Naloiafeed")];
     } else if(!self.group.length) {
-        HGAAddDefs(rows, @[@"enabled"]);
+        HGAAddDefs(rows, @[@"enabled",@"glass.enabled"]);
         section(@"界面与播放");
         [rows addObject:HGASubpage(@"@group.dock",@"底栏 Dock",HGAppearanceFlag(@"dock.enabled")?@"已开启":@"默认")];
         [rows addObject:HGASubpage(@"@group.chrome",@"页面与导航",@"频道、搜索与快捷入口")];
@@ -401,10 +401,13 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     } else if([self.group hasPrefix:@"setting."]) {
         HGAAddDefs(rows,@[[self.group substringFromIndex:8]]);
     } else if([self.group isEqual:@"general"]) {
-        HGAAddDefs(rows,@[@"enabled"]);
+        HGAAddDefs(rows,@[@"enabled",@"glass.enabled"]);
+        section(@"样式");
+        [rows addObject:HGASubpage(@"@group.fonts",@"字体与字号",nil)];
+        [rows addObject:HGASubpage(@"@group.panelMaterial",@"面板材质",nil)];
     } else if([self.group isEqual:@"dock"]) {
         HGAAddDefs(rows,@[@"dock.enabled",@"dock.style",@"dock.selectionStyle",@"dock.selectionColor"]);
-        if(!HGFlatDockStyle())HGAAddDefs(rows,@[@"dock.material"]);
+        if(![HGAppearanceString(@"dock.style") isEqual:@"flat"])HGAAddDefs(rows,@[@"dock.material"]);
         HGAAddDefs(rows,@[@"dock.content",@"dock.haptics"]);
         section(@"布局与交互");
         BOOL anyCustomDockIcon=NO;
@@ -446,13 +449,13 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     } else if([self.group isEqual:@"chrome"]) {
         HGAAddDefs(rows,@[@"chrome.hideStatusBar",@"chrome.hideMessageRedDot"]);
         section(@"顶部导航");
-        HGAAddDefs(rows,@[@"player.headerGlass",@"player.headerStyle",@"player.headerSelectionStyle",@"player.headerSelectionColor",@"player.hideFollowRecommendUsers"]);
+        HGAAddDefs(rows,@[@"player.headerStyle",@"player.headerSelectionStyle",@"player.headerSelectionColor",@"player.hideFollowRecommendUsers"]);
         [rows addObject:HGASubpage(@"@group.chrome.hide",@"顶部按钮与频道显示",@"菜单、频道与搜索")];
         section(@"找剧");
-        HGAAddDefs(rows,@[@"player.finderGlass",@"player.finderSearch",@"player.finderRecognition",@"player.finderAI"]);
+        HGAAddDefs(rows,@[@"player.finderSearch",@"player.finderRecognition",@"player.finderAI"]);
         [rows addObject:HGASubpage(@"@group.chrome.finder.hide",@"找剧频道与快捷入口",@"选择要显示的频道、筛选等入口")];
     } else if([self.group isEqual:@"mine"] || [self.group isEqual:@"chrome.mine.hide"]) {
-        HGAAddDefs(rows,@[@"player.mineGlass",@"mine.show.publish",@"mine.show.theme"]);
+        HGAAddDefs(rows,@[@"mine.show.publish",@"mine.show.theme"]);
         section(@"我的快捷入口");
         HGAAddDefs(rows,@[@"mine.hide.shortcut.row",@"mine.hide.shortcut.store",@"mine.hide.shortcut.messages",
             @"mine.hide.shortcut.games",@"mine.hide.shortcut.updates",@"mine.hide.shortcut.more"]);
@@ -487,7 +490,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         section(@"播放控件");
         [rows addObject:HGASubpage(@"@group.player.visibility",@"画面控件显隐",@"顶部频道、全屏观看、右侧按钮与底部信息")];
         [rows addObject:HGASubpage(@"@group.rightButtons",@"右侧按钮",@"头像、收藏、评论、点赞、分享、更多")];
-        HGAAddDefs(rows,@[@"player.rightGlass",@"player.actionStyle",@"player.collectGlyph",@"player.material",@"player.controlsGlass"]);
+        HGAAddDefs(rows,@[@"player.actionStyle",@"player.collectGlyph",@"player.material"]);
         section(@"位置与大小");
         for (NSString *role in @[@"channels",@"info",@"tags",@"progress",@"danmaku",@"notice"])
             [rows addObject:HGARoleEntry(role)];
@@ -517,7 +520,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         HGAAddDefs(rows,@[@"video.blockedKeywords",@"player.hideFollowRecommendUsers"]);
         section(@"全集入口");
         HGAAddDefs(rows,@[@"player.homePreviewRepair",@"player.disableAutoEnterSeries",@"player.hideExitCollectPopup"]);
-        HGAAddDefs(rows,@[@"player.episodeGlass",@"player.episodeDockWidth",@"player.separateProgress",@"fonts.episodeSize"]);
+        HGAAddDefs(rows,@[@"player.episodeDockWidth",@"player.separateProgress",@"fonts.episodeSize"]);
         [rows addObject:HGARoleEntry(@"episodes")];
         section(@"剧集信息");
         HGAAddDefs(rows,@[@"player.hide.followRank",@"player.hide.seriesBadge",@"player.hideAIFictionNotice"]);
@@ -607,10 +610,13 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     cell.detailTextLabel.textColor=UIColor.secondaryLabelColor;
     cell.accessibilityIdentifier=[@"honggo.appearance.setting." stringByAppendingString:key];
     if([kind isEqual:@"bool"]) {
-        UISwitch *toggle=[UISwitch new];toggle.on=HGAppearanceFlag(key) != [row[@"inverted"] boolValue];toggle.accessibilityIdentifier=key;
+        BOOL value=[key isEqual:@"glass.enabled"] ? HGAppearanceGlassEnabled() : HGAppearanceFlag(key);
+        UISwitch *toggle=[UISwitch new];toggle.on=value != [row[@"inverted"] boolValue];toggle.accessibilityIdentifier=key;
         toggle.accessibilityLabel=row[@"title"];
         [toggle addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView=toggle;
+        if([key isEqual:@"glass.enabled"])
+            cell.detailTextLabel.text=@"统一控制底栏、导航、找剧、我的和播放页的玻璃效果。评论、分享等面板可单独设置。";
         if([key isEqual:@"chrome.hideStatusBar"])
             cell.detailTextLabel.text=@"在红果内隐藏系统时间、网络信号和电量图标。";
         if([key isEqual:@"chrome.hideMessageRedDot"])
@@ -680,7 +686,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
 }
 - (void)save:(NSString *)key value:(id)value {
     NSError *error=nil;
-    BOOL autoEnableMaster=!HGAppearanceEnabled() && ![key isEqual:@"enabled"] && ![key isEqual:@"chrome.hideStatusBar"] &&
+    BOOL autoEnableMaster=!HGAppearanceEnabled() && ![key isEqual:@"enabled"] && ![key isEqual:@"glass.enabled"] && ![key isEqual:@"chrome.hideStatusBar"] &&
         ![key isEqual:@"chrome.hideMessageRedDot"] && ![key isEqual:@"gestures.landscapeRightEpisode"] &&
         ![key isEqual:@"player.hideNowPlayingIsland"] &&
         ![key isEqual:@"player.homePreviewRepair"] && ![key isEqual:@"player.hideExitCollectPopup"] &&
@@ -708,14 +714,15 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     else HGAppearanceSet(key,value,&error);
     if(!error) {
         if(HGAppearanceEnabled())HGPrepareNativeGlass();
-        if(autoEnableMaster || area)[self reloadRows];
+        if(autoEnableMaster || area || [@[@"enabled",@"glass.enabled"] containsObject:key])[self reloadRows];
     } else [self message:@"设置未更改" detail:error.localizedDescription];
 }
 - (void)toggle:(UISwitch *)toggle {
     NSString *key=toggle.accessibilityIdentifier;
     BOOL inverted=[HGACatalogDef(key)[@"inverted"] boolValue];
     [self save:key value:(toggle.on != inverted ? @YES : @NO)];
-    toggle.on=HGAppearanceFlag(key) != inverted;
+    BOOL value=[key isEqual:@"glass.enabled"] ? HGAppearanceGlassEnabled() : HGAppearanceFlag(key);
+    toggle.on=value != inverted;
 }
 - (void)presentSheet:(UIAlertController *)sheet {
     sheet.popoverPresentationController.sourceView=self.view;

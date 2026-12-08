@@ -90,13 +90,14 @@ class PluginVersionTest(unittest.TestCase):
         self.set_version("1.1.16-R1")
         self.assertEqual(versions.check_increment(self.root, baseline)[0], "1.1.16-R1")
 
-    def test_release_channel_rejects_stable_on_test_and_tests_on_main(self):
+    def test_release_tags_separate_unsuffixed_test_builds_from_main(self):
         versions.check_release_channel("1.1.15-R1", "test")
         versions.check_release_channel("1.1.15", "main")
-        with self.assertRaisesRegex(ValueError, "test release channel requires"):
-            versions.check_release_channel("1.1.15", "test")
+        self.assertEqual(versions.release_tag("1.6.3", "test"), "v1.6.3-test")
+        self.assertEqual(versions.release_tag("1.6.3", "main"), "v1.6.3")
+        self.assertEqual(versions.release_tag("1.6.3-R1", "test"), "v1.6.3-R1")
         with self.assertRaisesRegex(ValueError, "main release channel requires"):
-            versions.check_release_channel("1.1.15-R1", "main")
+            versions.release_tag("1.1.15-R1", "main")
 
     def test_cli_separates_artifact_and_numeric_macho_versions(self):
         for argument, expected in (("--artifact", "Honggo-1.1.15-R1.dylib"), ("--macho", "1.1.15")):
@@ -106,11 +107,12 @@ class PluginVersionTest(unittest.TestCase):
                 versions.main()
             self.assertEqual(output.getvalue().strip(), expected)
         self.assertEqual(versions.macho_version("65535.255.255-R2"), "65535.255.255")
+        output = StringIO()
         with mock.patch.object(versions, "read_version", return_value="1.1.15"), \
-                mock.patch.object(sys, "argv", ["version.py", "--channel", "test"]), \
-                redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
+                mock.patch.object(sys, "argv", ["version.py", "--tag", "--channel", "test"]), \
+                redirect_stdout(output):
             versions.main()
-        self.assertEqual(raised.exception.code, 1)
+        self.assertEqual(output.getvalue().strip(), "v1.1.15-test")
 
     @unittest.skipUnless(shutil.which("bash"), "build script fixture requires bash")
     def test_device_build_uses_numeric_macho_and_test_artifact_versions(self):

@@ -35,10 +35,14 @@ def macho_version(value):
 
 def check_release_channel(value, channel):
     stable = version_tuple(value)[3]
-    if channel == "test" and stable:
-        raise ValueError("The test release channel requires an -Rn or betaN suffix; stable releases belong on main.")
     if channel == "main" and not stable:
         raise ValueError("The main release channel requires the stable version without a test/beta suffix.")
+
+
+def release_tag(value, channel):
+    check_release_channel(value, channel)
+    suffix = "-test" if channel == "test" and version_tuple(value)[3] else ""
+    return f"v{value}{suffix}"
 
 
 def version_from_header(text):
@@ -106,19 +110,26 @@ def main():
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--artifact", action="store_true", help="Print the versioned dylib filename")
     output.add_argument("--macho", action="store_true", help="Print the numeric Mach-O version without a test suffix")
+    output.add_argument("--tag", action="store_true", help="Print the release tag for the selected channel")
     parser.add_argument("--channel", choices=("test", "main"), help="Validate the intended release channel")
     args = parser.parse_args()
+    if args.tag and not args.channel:
+        parser.error("--tag requires --channel")
     try:
         if args.check:
             version, explanation = check_increment(base=args.base)
             print(explanation, file=sys.stderr)
         else:
             version = read_version()
-        if args.channel:
+        if args.tag:
+            output_value = release_tag(version, args.channel)
+        elif args.channel:
             check_release_channel(version, args.channel)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Version check failed: {error}\n")
-    print(f"Honggo-{version}.dylib" if args.artifact else macho_version(version) if args.macho else version)
+    if not args.tag:
+        output_value = f"Honggo-{version}.dylib" if args.artifact else macho_version(version) if args.macho else version
+    print(output_value)
 
 
 if __name__ == "__main__":

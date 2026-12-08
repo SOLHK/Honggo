@@ -497,6 +497,45 @@ static void RunInnerAlbumBackdropChecks(UIView *root) {
     [album willMoveToParentViewController:nil];[album.view removeFromSuperview];[album removeFromParentViewController];
 }
 
+static void RunPortraitEpisodeSeamCheck(UIView *root) {
+    UIWindow *window=HGPlaybackFixtureWindow(root,CGSizeMake(820,1180));
+    HGBackdropTrailerList *owner=[HGBackdropTrailerList new];
+    window.rootViewController=owner;
+    window.frame=CGRectMake(0,0,820,1180);
+    owner.view.frame=window.bounds;
+    FQVShortVideoPlayerCellView *previous=[[FQVShortVideoPlayerCellView alloc] initWithFrame:owner.view.bounds];
+    [owner.view addSubview:previous];
+
+    // The departing episode is still legitimately visible for four points.
+    CGFloat pageHeight=CGRectGetHeight(owner.view.bounds);
+    CGRect nextFrame=CGRectOffset(previous.frame,0,pageHeight-4);
+    FQVShortVideoPlayerCellView *next=[[FQVShortVideoPlayerCellView alloc] initWithFrame:nextFrame];
+    next.clipsToBounds=NO;
+    FQVPlayer *player=[[FQVPlayer alloc] initWithFrame:next.bounds];
+    CGRect viewport=CGRectMake(0,0,CGRectGetWidth(next.bounds),pageHeight-89);
+    TTPlayerView *renderer=[[TTPlayerView alloc] initWithFrame:viewport];
+    for (UIView *sub in renderer.subviews.copy) [sub removeFromSuperview];
+    CGFloat pictureHeight=CGRectGetWidth(viewport)*16/9;
+    TTMetalView *metal=[[TTMetalView alloc] initWithFrame:CGRectInset(renderer.bounds,0,(CGRectGetHeight(viewport)-pictureHeight)/2)];
+    renderer.clipsToBounds=YES;
+    [renderer addSubview:metal];[player addSubview:renderer];[next addSubview:player];[owner.view addSubview:next];
+    HGRefreshVideoBackdropForPlayer(next);
+
+    CALayer *bandClip=player.layer.mask;
+    CGRect picture=[metal.layer convertRect:metal.layer.bounds toLayer:owner.view.layer];
+    CGRect clip=[player.layer convertRect:bandClip.frame toLayer:owner.view.layer];
+    Check(CGRectGetMinY(picture)<pageHeight-100 && [bandClip.name isEqualToString:@"honggo.video.seam-mask"] &&
+          fabs(CGRectGetMinY(clip)-(pageHeight-4))<0.75 && CGRectGetMaxY(clip)>pageHeight &&
+          !next.layer.mask && !next.clipsToBounds && CGRectEqualToRect(next.frame,nextFrame),
+          @"on reverse iPad paging the departing episode's picture is clipped to its own page while its native frame stays fixed");
+
+    [renderer removeFromSuperview];
+    Check(!player.layer.mask && renderer.clipsToBounds && CATransform3DIsIdentity(renderer.layer.sublayerTransform),
+          @"the detail page's media mask and fit are restored before the player is reused");
+    window.hidden=YES;
+    window.rootViewController=nil;
+}
+
 static void RunLandscapeSeriesNavigationCheck(UIView *root) {
     NSDictionary *saved=HGAppearanceValues();
     UIWindow *window=HGPlaybackFixtureWindow(root,CGSizeMake(1180,820));
@@ -534,6 +573,7 @@ static void RunLandscapeSeriesNavigationCheck(UIView *root) {
 static void RunDetailVideoBackdropChecks(UIView *root) {
     RunLandscapeSeriesNavigationCheck(root);
     RunInnerAlbumBackdropChecks(root);
+    RunPortraitEpisodeSeamCheck(root);
     FQVShortVideoPlayerCellView *canvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:root.bounds];
     canvas.clipsToBounds=YES;
     canvas.backgroundColor=[UIColor colorWithRed:0.12 green:0.14 blue:0.11 alpha:1];

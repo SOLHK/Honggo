@@ -517,7 +517,7 @@ static UIVisualEffectView *HGADockMakeInteractiveLens(UIView *touchHost) {
     return [[UIVisualEffectView alloc] initWithEffect:nil];
 }
 static BOOL HGADockLiquidSelection(void) {
-    return [HGAppearanceString(@"dock.selectionStyle") isEqual:@"glass"];
+    return HGAppearanceGlassEnabled() && [HGAppearanceString(@"dock.selectionStyle") isEqual:@"glass"];
 }
 static UIButton *HGADockButton(void) {
     UIButton *button=[UIButton buttonWithType:UIButtonTypeCustom];

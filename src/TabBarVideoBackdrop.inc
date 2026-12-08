@@ -657,11 +657,12 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
     if (!canvas || clipHeight <= clipMinY) return;
     NSMutableArray<UIView *> *targets = [NSMutableArray arrayWithCapacity:2];
     UIView *player = HGVideoBackdropPlayer(canvas);
-    if (player.superview && [player.superview isDescendantOfView:canvas] && !HGVideoBackdropHasHostMask(player.superview)) {
-        [targets addObject:player.superview];
+    UIView *mediaHost = player.superview == canvas ? player : player.superview;
+    if (mediaHost && [mediaHost isDescendantOfView:canvas] && !HGVideoBackdropHasHostMask(mediaHost)) {
+        [targets addObject:mediaHost];
     }
     UIImageView *cellCover = HGVideoBackdropCover(canvas);
-    if (cellCover && (!player.superview || ![cellCover isDescendantOfView:player.superview])) {
+    if (cellCover && (!mediaHost || ![cellCover isDescendantOfView:mediaHost])) {
         UIView *coverTarget = cellCover;
         if (cellCover.superview && cellCover.superview != canvas &&
             [cellCover.superview isDescendantOfView:canvas] &&
@@ -1556,6 +1557,15 @@ static UIView *HGDetailPlaybackHUD(UIView *canvas) {
     BOOL fills=knownDetail && (validBottom || CGRectIsEmpty(bottom)) &&
         [self fillPortraitInCanvas:canvas viewport:viewport full:canvas.bounds boundary:canvas active:active];
     [self restorePortraitExcept:active];
+    // Aspect-fill can extend the next cell's Metal surface above its canvas.
+    // Keep that overscan inside its own page throughout reverse paging.
+    NSMutableSet<CALayer *> *pageMasks = nil;
+    if (fills && !canvas.clipsToBounds) {
+        pageMasks = [NSMutableSet set];
+        [self applySeamMaskToCanvas:canvas clipMinY:CGRectGetMinY(canvas.bounds)
+            clipHeight:CGRectGetMaxY(canvas.bounds) keep:pageMasks];
+    }
+    [self clearSeamMasksExcept:pageMasks];
     if (fills) {
         // The portrait detail player places its lower 12pt corner cutouts in
         // a separate holder at the original renderer edge.

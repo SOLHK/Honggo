@@ -4,6 +4,7 @@
 // Keep entries in release order, including locally distributed test builds.
 static NSArray<NSArray<NSString *> *> *HGReleaseNotes(void) {
     return @[
+        @[@"1.6.3", @"修复竖屏回看上一集时底部残影。统一首页与全集页右侧点赞、评论、收藏和分享按钮的大小调节与右边距。将通用液态玻璃合并为二级页面总开关，保留评论区和分享页等独立开关。"],
         @[@"1.6.2", @"基于 1.6.1beta9 发布正式版，保留已有功能与设置。包含横屏左滑进入全集及频道切换手势协调、iPad 横屏视频居中与进出全集过渡修正、画中画与后台场景隔离，以及此前的评论排版、玻璃与广告适配。"],
         @[@"1.6.1beta9", @"修正横屏首页进入全集的手势方向，与竖屏统一为「手指从右向左滑动」进入当前视频全集或合集（不再由右滑触发），并在顶部仍有右侧可见频道（如关注、漫剧）时优先让位给频道左右切换，避免干扰切频道；同时联动「左滑进入全集」总开关并更新设置项文案为「横屏左滑进入全集」。"],
         @[@"1.6.1beta8", @"根治 1.6.1beta6 在 1180×820 iPad 横屏进出「观看完整剧集」占位过渡页（FQVShortVideoPlayerPlaceholderViewController）时视频画面被二次下移 78.125pt 并底部裁切、随后再上弹回位的抖动问题：在 HGAPadCenterLandscapeWideRect 与 HGAPadMetalPictureRect 中改为结构化不变量判断（禁止对已填满父容器高度的视图再次垂直居中，并仅在 TTPlayerView 位于顶部 y≈0 且 TTMetalView 高度严格小于容器时执行画幅居中，同时新增裁切保护、杜绝首页全画布 1180×766 渲染器被误下移 27pt 并收敛占位高度容差至 100pt）；补齐 FQVShortVideoPlayerCellView -bindPlayer: 横屏即时对齐；同时隔离画中画容器（FQVPiPPlayerContainer／PGHostedWindow）与后台场景状态下的窗口/播放器几何干预，避免干扰系统画中画及后台快照。"],

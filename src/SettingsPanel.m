@@ -317,8 +317,12 @@ static NSDictionary *HGMergeLegacyBackupGlass(NSDictionary *backup) {
     if (![features isKindOfClass:NSDictionary.class] || (!features[@"glass"] && !features[@"glassControls"])) return backup;
     if (backup[@"appearance"] && ![backup[@"appearance"] isKindOfClass:NSDictionary.class]) return backup;
     NSMutableDictionary *appearance=[backup[@"appearance"] mutableCopy] ?: [NSMutableDictionary dictionary];
-    BOOL enabled=[appearance[@"enabled"] boolValue] || [features[@"glass"] boolValue] || [features[@"glassControls"] boolValue];
-    appearance[@"enabled"]=@(enabled);
+    BOOL legacyGlass=[features[@"glass"] boolValue] || [features[@"glassControls"] boolValue];
+    if (legacyGlass || !appearance[@"glass.enabled"]) {
+        BOOL enabled=[appearance[@"enabled"] boolValue] || legacyGlass;
+        appearance[@"enabled"]=@(enabled);
+        appearance[@"glass.enabled"]=@(enabled);
+    }
     if ([features[@"glass"] boolValue]) appearance[@"dock.enabled"]=@YES;
     NSMutableDictionary *remaining=features.mutableCopy;
     [remaining removeObjectsForKeys:@[@"glass",@"glassControls"]];
@@ -534,11 +538,6 @@ BOOL HGConfigurationBackupApply(NSDictionary *backup, NSError **error) {
     } else if ([pid isEqual:@"ads.misc"]) {
         self.title = @"书城、侧栏与截图";
         for (NSNumber *f in @[@(HGBookstoreAd), @(HGSidebarGameCenter), @(HGScreenshotShopping)]) [rows addObject:@{@"kind": @"feature", @"feature": f}];
-    } else if ([pid isEqual:@"appearance"]) {
-        self.title = @"外观";
-        [rows addObject:@{@"kind":@"appearance",@"group":@"general",@"title":@"外观总开关",@"id":@"honggo.settings.appearance.general"}];
-        [rows addObject:@{@"kind":@"appearance",@"group":@"fonts",@"title":@"字体与字号",@"id":@"honggo.settings.appearance.fonts"}];
-        [rows addObject:@{@"kind":@"appearance",@"group":@"panelMaterial",@"title":@"面板材质",@"id":@"honggo.settings.appearance.material"}];
     } else if ([pid isEqual:@"backup"]) {
         self.title = @"导出与备份";
         [rows addObject:@{@"kind": @"action", @"section": @2, @"action": @0, @"title": @"导出功能配置", @"id": @"honggo.preferences.export"}];
@@ -851,7 +850,7 @@ static UIBarButtonItem *HGSettingsCapsuleItem(UIButton *button,CGSize size) {
         @{@"kind": @"appearance", @"group": @"drama", @"title": @"短剧", @"id": @"honggo.settings.category.drama"},
         @{@"kind": @"appearance", @"group": @"mine", @"title": @"我的页面", @"id": @"honggo.settings.category.mine"},
         @{@"kind": @"appearance", @"group": @"comments", @"title": @"评论区", @"id": @"honggo.settings.category.comments"},
-        @{@"kind": @"subpage", @"page": @"appearance", @"title": @"外观", @"id": @"honggo.settings.category.appearance"},
+        @{@"kind": @"appearance", @"group": @"general", @"title": @"外观", @"id": @"honggo.settings.category.appearance"},
         @{@"kind": @"subpage", @"page": @"ads", @"title": @"广告与推广", @"id": @"honggo.settings.category.ads"},
         @{@"kind": @"subpage", @"page": @"backup", @"title": @"导出与备份", @"id": @"honggo.settings.category.backup"},
         @{@"kind": @"diagnostics", @"title": @"诊断日志", @"id": @"honggo.settings.category.diagnostics"},
@@ -1224,7 +1223,8 @@ static UIBarButtonItem *HGSettingsCapsuleItem(UIButton *button,CGSize size) {
     }
     if (indexPath.section == 0) return;
     if (indexPath.section == 4) {
-        NSString *destination=[@"setting." stringByAppendingString:self.visibleAppearance[indexPath.row][@"key"]];
+        NSDictionary *setting=self.visibleAppearance[indexPath.row];
+        NSString *destination=[setting[@"group"] isEqual:@"general"] ? @"general" : [@"setting." stringByAppendingString:setting[@"key"]];
         [self performAfterSearchDismissal:^{ HGOpenAppearance(self,destination); }];
         return;
     }

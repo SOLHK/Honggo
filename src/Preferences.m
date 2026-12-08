@@ -78,7 +78,7 @@ NSString *HGPreferenceKey(HGFeature feature) {
 }
 
 BOOL HGIsEnabled(HGFeature feature) {
-    if (feature==HGGlass || feature==HGGlassControls) return HGAppearanceEnabled();
+    if (feature==HGGlass || feature==HGGlassControls) return HGAppearanceGlassEnabled();
     NSString *key = HGPreferenceKey(feature);
     if (!key) return NO;
     @synchronized (HGPreferenceLock()) {
@@ -89,7 +89,9 @@ BOOL HGIsEnabled(HGFeature feature) {
 NSString *const HGSidebarGameChanged = @"Honggo.sidebarGameChanged";
 
 BOOL HGSetEnabled(HGFeature feature, BOOL enabled) {
-    if (feature==HGGlass || feature==HGGlassControls) return HGAppearanceSet(@"enabled", @(enabled), nil);
+    if (feature==HGGlass || feature==HGGlassControls) {
+        return HGAppearanceApply(enabled ? @{@"enabled":@YES,@"glass.enabled":@YES} : @{@"glass.enabled":@NO}, nil);
+    }
     NSString *key = HGPreferenceKey(feature);
     if (!key) return NO;
     BOOL refresh=NO;
@@ -195,7 +197,9 @@ BOOL HGPreferencesApply(NSDictionary<NSString *, NSNumber *> *features, NSError 
     if (!validated) return NO;
     if (validated[@"glass"] || validated[@"glassControls"]) {
         BOOL enabled=validated[@"glass"].boolValue || validated[@"glassControls"].boolValue;
-        NSDictionary *appearance=validated[@"glass"].boolValue ? @{@"enabled":@YES, @"dock.enabled":@YES} : @{@"enabled":@(enabled)};
+        NSMutableDictionary *appearance=[@{@"glass.enabled":@(enabled)} mutableCopy];
+        if (enabled) appearance[@"enabled"]=@YES;
+        if (validated[@"glass"].boolValue) appearance[@"dock.enabled"]=@YES;
         if (!HGAppearanceApply(appearance, error)) return NO;
     }
     BOOL refresh=NO;
@@ -219,7 +223,7 @@ NSUInteger HGPreferencesChangeCount(NSDictionary<NSString *, NSNumber *> *featur
     NSUInteger changes = 0;
     if (validated[@"glass"].boolValue && !HGAppearanceFlag(@"dock.enabled")) changes++;
     if (validated[@"glass"] || validated[@"glassControls"])
-        changes += HGAppearanceEnabled() != (validated[@"glass"].boolValue || validated[@"glassControls"].boolValue);
+        changes += HGAppearanceGlassEnabled() != (validated[@"glass"].boolValue || validated[@"glassControls"].boolValue);
     @synchronized (HGPreferenceLock()) {
         for (NSString *identifier in validated) {
             HGFeature feature = HGFeatureForIdentifier(identifier);
