@@ -1144,12 +1144,13 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
     Check(page.tableView.numberOfSections==3 && masterRow && masterRow.section==0 &&
         playbackRow.section==1 && !iconsRow && fontsRow.section==2 && !HGMenuPath(page,@"@group.backup"),
         @"appearance home groups the master switch, interface and playback, and icon and font settings");
-    // Level 3 general page removes presets and pushed subpages never attach a nested UISearchController.
+    // The settings entry opens the appearance master and glass master together.
     UITableViewController *generalPage=[(UITableViewController *)[settings alloc] initWithStyle:UITableViewStyleInsetGrouped];
     [generalPage setValue:@"general" forKey:@"group"];[generalPage loadViewIfNeeded];
-    Check([generalPage.tableView.dataSource tableView:generalPage.tableView numberOfRowsInSection:0]==1 &&
+    Check([generalPage.tableView.dataSource tableView:generalPage.tableView numberOfRowsInSection:0]==2 &&
+        HGMenuPath(generalPage,@"glass.enabled").section==0 && HGMenuPath(generalPage,@"glass.enabled").row==1 &&
         generalPage.navigationItem.searchController==nil,
-        @"appearance general page removes both presets and avoids nested UISearchController on pushed pages");
+        @"appearance places both masters in the first section without a nested search controller");
     UITableViewController *collapsePage=[(UITableViewController *)[settings alloc] initWithStyle:UITableViewStyleInsetGrouped];
     [collapsePage setValue:@"dock.collapse" forKey:@"group"];[collapsePage loadViewIfNeeded];
     HGAppearanceSet(@"dock.collapseMode",@"off",nil);[collapsePage viewWillAppear:NO];
@@ -1185,7 +1186,7 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
     Check(HGMenuPath(dramaPage,@"player.hide.followRank") && HGMenuPath(dramaPage,@"player.hide.seriesBadge") &&
         HGMenuPath(dramaPage,@"player.hideAIFictionNotice") && HGMenuPath(playerPage,@"player.highestQuality") &&
         HGMenuPath(playerPage,@"player.hideNowPlayingIsland") &&
-        HGMenuPath(dramaPage,@"player.episodeDockWidth") && HGMenuPath(dramaPage,@"player.episodeGlass") &&
+        HGMenuPath(dramaPage,@"player.episodeDockWidth") && !HGMenuPath(dramaPage,@"player.episodeGlass") &&
         HGMenuPath(playerPage,@"@group.rightButtons") && !HGMenuPath(playerPage,@"@group.role.collect") &&
         noInlineRoleSliders && swipeSetting && swipeSetting.section==0 && [swipeCell.accessoryView isKindOfClass:UISwitch.class],
         @"playback groups the six right-hand buttons while drama groups episode entry and badge settings");
