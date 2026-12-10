@@ -572,6 +572,8 @@ static char HGAEpisodeLabelsCacheKey;
 static const CACornerMask HGAEpisodeAllCorners = kCALayerMinXMinYCorner |
     kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
 
+static UIFont *HGAFontFromAttributeValue(id val);
+
 @interface HGAEpisodeForegroundState : NSObject
 @property(nonatomic,weak) UIView *view;
 @property(nonatomic) CGRect sourceFrame;
@@ -595,8 +597,105 @@ static const CACornerMask HGAEpisodeAllCorners = kCALayerMinXMinYCorner |
 @property(nonatomic,strong) CAShapeLayer *clipMask;
 @property(nonatomic,strong) CALayer *sourceMask;
 @property(nonatomic) BOOL ownsMask;
+@property(nonatomic,weak) NSLayoutConstraint *widthConstraint;
+@property(nonatomic) CGFloat sourceWidthConstant;
+@property(nonatomic) CGFloat appliedWidthConstant;
+@property(nonatomic) BOOL ownsWidthConstraint;
+@property(nonatomic,strong) NSLayoutConstraint *minWidthConstraint;
 @end
 @implementation HGAEpisodeForegroundState @end
+
+static BOOL HGAEpisodeCanResizeFrame(UIView *view) {
+    if(!view || !view.translatesAutoresizingMaskIntoConstraints)return NO;
+    if([view.superview isKindOfClass:UIStackView.class] &&
+       [((UIStackView *)view.superview).arrangedSubviews containsObject:view])return NO;
+    return YES;
+}
+static void HGAEpisodeRestoreWidthConstraints(HGAEpisodeForegroundState *state) {
+    if(!state)return;
+    if(state.ownsWidthConstraint && state.widthConstraint) {
+        if(fabs(state.widthConstraint.constant-state.appliedWidthConstant)<0.5)
+            state.widthConstraint.constant=state.sourceWidthConstant;
+    }
+    state.ownsWidthConstraint=NO;state.widthConstraint=nil;
+    state.sourceWidthConstant=0;state.appliedWidthConstant=0;
+    if(state.minWidthConstraint) {
+        state.minWidthConstraint.active=NO;
+        state.minWidthConstraint=nil;
+    }
+}
+static NSLayoutConstraint *HGAEpisodeFindExplicitWidthConstraint(UIView *view,NSLayoutConstraint *ignoreConstraint) {
+    NSLayoutConstraint *best=nil;
+    for(NSLayoutConstraint *c in view.constraints) {
+        if(!c.active || c==ignoreConstraint)continue;
+        if(c.firstItem!=view || c.firstAttribute!=NSLayoutAttributeWidth || c.secondItem!=nil)continue;
+        if(c.relation!=NSLayoutRelationEqual && c.relation!=NSLayoutRelationLessThanOrEqual)continue;
+        NSString *clsName=NSStringFromClass(c.class);
+        if([clsName containsString:@"ContentSize"] || [clsName hasPrefix:@"_UI"] || [clsName hasPrefix:@"NSIB"])continue;
+        if(!best || c.constant<best.constant)best=c;
+    }
+    return best;
+}
+static BOOL HGAEpisodeEnsureAutoLayoutWidth(UIView *view,CGFloat reqW,HGAEpisodeForegroundState *state) {
+    if(!view || !state || reqW<=1.0)return NO;
+    NSLayoutConstraint *c=(state.ownsWidthConstraint && state.widthConstraint.active) ?
+        state.widthConstraint : HGAEpisodeFindExplicitWidthConstraint(view,state.minWidthConstraint);
+    if(c) {
+        if(state.minWidthConstraint) {
+            state.minWidthConstraint.active=NO;
+            state.minWidthConstraint=nil;
+        }
+        CGFloat baseConst=(state.ownsWidthConstraint && state.widthConstraint==c &&
+            fabs(c.constant-state.appliedWidthConstant)<0.5) ? state.sourceWidthConstant : c.constant;
+        if(reqW>baseConst+0.25) {
+            state.widthConstraint=c;
+            state.sourceWidthConstant=baseConst;
+            state.appliedWidthConstant=reqW;
+            state.ownsWidthConstraint=YES;
+            if(fabs(c.constant-reqW)>0.25) {
+                c.constant=reqW;
+                [view setNeedsLayout];
+                [view.superview setNeedsLayout];
+            }
+            return YES;
+        }
+        if(state.ownsWidthConstraint && state.widthConstraint==c) {
+            if(fabs(c.constant-state.appliedWidthConstant)<0.5)c.constant=state.sourceWidthConstant;
+            state.ownsWidthConstraint=NO;state.widthConstraint=nil;
+            state.sourceWidthConstant=0;state.appliedWidthConstant=0;
+            [view setNeedsLayout];
+            [view.superview setNeedsLayout];
+        }
+        return NO;
+    }
+    if(state.ownsWidthConstraint) {
+        state.ownsWidthConstraint=NO;state.widthConstraint=nil;
+        state.sourceWidthConstant=0;state.appliedWidthConstant=0;
+    }
+    BOOL usesConstraints=!view.translatesAutoresizingMaskIntoConstraints ||
+        ([view.superview isKindOfClass:UIStackView.class] &&
+         [((UIStackView *)view.superview).arrangedSubviews containsObject:view]);
+    if(!usesConstraints)return NO;
+    if(state.minWidthConstraint) {
+        if(fabs(state.minWidthConstraint.constant-reqW)>0.5) {
+            state.minWidthConstraint.constant=reqW;
+            [view setNeedsLayout];
+            [view.superview setNeedsLayout];
+        }
+        if(!state.minWidthConstraint.active)state.minWidthConstraint.active=YES;
+        return YES;
+    }
+    if(CGRectGetWidth(view.bounds)<reqW-0.5) {
+        NSLayoutConstraint *mc=[view.widthAnchor constraintGreaterThanOrEqualToConstant:reqW];
+        mc.priority=900.0f;
+        mc.active=YES;
+        state.minWidthConstraint=mc;
+        [view setNeedsLayout];
+        [view.superview setNeedsLayout];
+        return YES;
+    }
+    return NO;
+}
 
 static BOOL HGAEpisodeIsTextNode(UIView *view) {
     if([view isKindOfClass:UILabel.class])return YES;
@@ -652,8 +751,12 @@ static void HGAEpisodeSetBreakMode(UIView *view,NSLineBreakMode mode) {
 
 static void HGARestoreEpisodeForegroundItem(HGAEpisodeForegroundState *state) {
     UIView *view=state.view;
-    if(!view)return;
+    if(!view) {
+        HGAEpisodeRestoreWidthConstraints(state);
+        return;
+    }
     BOOL restoreFrame=state.ownsFrame && CGRectEqualToRect(view.frame,state.appliedFrame);
+    HGAEpisodeRestoreWidthConstraints(state);
     if(state.ownsShift)HGARestoreGeometry(view);
     if(state.ownsMask && view.layer.mask==state.clipMask)view.layer.mask=state.sourceMask;
     state.ownsMask=NO;state.sourceMask=nil;
@@ -705,7 +808,10 @@ static CGFloat HGAEpisodeSingleLineWidth(UIView *label,NSAttributedString *rich,
         UIFont *fallbackFont=HGAEpisodeNodeFont(label) ?: [UIFont systemFontOfSize:14];
         [rich enumerateAttribute:NSFontAttributeName inRange:NSMakeRange(0,rich.length) options:0
             usingBlock:^(id value,NSRange range,__unused BOOL *stop) {
-                if(!value)[measure addAttribute:NSFontAttributeName value:fallbackFont range:range];
+                if(!value) {
+                    UIFont *ctFont=HGAFontFromAttributeValue([rich attribute:@"CTFont" atIndex:range.location effectiveRange:NULL]);
+                    [measure addAttribute:NSFontAttributeName value:(ctFont ?: fallbackFont) range:range];
+                }
             }];
         CGRect bounds=[measure boundingRectWithSize:CGSizeMake(4096,MAX(24,CGRectGetHeight(label.bounds)))
             options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading context:nil];
@@ -721,20 +827,39 @@ static CGFloat HGAEpisodeSingleLineWidth(UIView *label,NSAttributedString *rich,
     return 0;
 }
 
+static CGFloat HGAEpisodeRenderedSingleLineWidth(UIView *label,NSAttributedString *rich,NSString *plain) {
+    CGFloat width=HGAEpisodeSingleLineWidth(label,rich,plain);
+    if([label isKindOfClass:UILabel.class]) {
+        UILabel *u=(UILabel *)label;
+        CGFloat h=MAX(24.0,CGRectGetHeight(u.bounds));
+        CGFloat fit=ceil([u sizeThatFits:CGSizeMake(4096.0,h)].width);
+        if(isfinite(fit) && fit>width)width=fit;
+    }
+    return width;
+}
+
+static NSUInteger HGAEpisodeStepBackPrefix(NSString *full,NSUInteger cursor) {
+    if(!full.length || cursor==0)return 0;
+    if(cursor>full.length)cursor=full.length;
+    NSRange seq=[full rangeOfComposedCharacterSequenceAtIndex:cursor-1];
+    cursor=seq.location;
+    while(cursor>0) {
+        unichar tail=[full characterAtIndex:cursor-1];
+        if(tail==' ' || tail==0x00A0 || tail==0x3000 || tail==0x00B7 || tail==0x2022 ||
+           tail==0x3001 || tail==':' || tail==0xFF1A || tail=='-' || tail=='|' ||
+           tail==0x300A || tail==0x300C || tail==0x3010 || tail=='(' || tail==0xFF08)cursor--;
+        else break;
+    }
+    return cursor;
+}
+
 static NSUInteger HGAEpisodeFittingPrefixLength(UIView *label,NSAttributedString *rich,NSString *plain,CGFloat maxWidth) {
     NSString *full=rich.length ? rich.string : plain;
     if(!full.length || maxWidth<=1.0)return 0;
-    if(HGAEpisodeSingleLineWidth(label,rich,plain)<=maxWidth+0.25)return full.length;
+    if(HGAEpisodeSingleLineWidth(label,rich,plain)<=maxWidth-0.25)return full.length;
     NSUInteger cursor=full.length;
     while(cursor>0) {
-        NSRange seq=[full rangeOfComposedCharacterSequenceAtIndex:cursor-1];
-        cursor=seq.location;
-        while(cursor>0) {
-            unichar tail=[full characterAtIndex:cursor-1];
-            if(tail==' ' || tail==0x00A0 || tail==0x3000 || tail==0x00B7 || tail==0x2022 ||
-               tail==0x3001 || tail==':' || tail==0xFF1A || tail=='-' || tail=='|')cursor--;
-            else break;
-        }
+        cursor=HGAEpisodeStepBackPrefix(full,cursor);
         if(!cursor)break;
         NSAttributedString *subRich=rich.length ? [rich attributedSubstringFromRange:NSMakeRange(0,cursor)] : nil;
         NSString *subPlain=rich.length ? nil : [full substringToIndex:cursor];
@@ -768,7 +893,7 @@ static CGRect HGAEpisodeItemInkRect(UIView *v,CGRect baseFrame,UIView *entry,CGR
         CGRect bounds=(CGRect){CGPointZero,baseFrame.size};
         CGRect tr=[lbl textRectForBounds:bounds limitedToNumberOfLines:1];
         if(CGRectIsEmpty(tr))tr=bounds;
-        CGFloat inkW=MIN(CGRectGetWidth(tr),HGAEpisodeSingleLineWidth(lbl,lbl.attributedText,lbl.text));
+        CGFloat inkW=MIN(CGRectGetWidth(tr),HGAEpisodeRenderedSingleLineWidth(lbl,lbl.attributedText,lbl.text));
         CGFloat inkX=tr.origin.x;
         if(inkW>0 && inkW<CGRectGetWidth(tr)-0.5) {
             if(lbl.textAlignment==NSTextAlignmentRight)inkX=CGRectGetMaxX(tr)-inkW;
@@ -818,8 +943,9 @@ static NSNumber *HGAEpisodeLabelFastKey(CGRect glassFrame,NSArray<UIView *> *nod
             hash=(hash^(rich.string ?: HGAEpisodeNodeText(v)).hash)*1099511628211ull;
             UIFont *nodeFont=nil;
             if(rich.length) {
-                id attrFont=[rich attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
-                if([attrFont isKindOfClass:UIFont.class])nodeFont=attrFont;
+                id attrFont=[rich attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] ?:
+                    [rich attribute:@"CTFont" atIndex:0 effectiveRange:NULL];
+                nodeFont=HGAFontFromAttributeValue(attrFont);
             }
             if(!nodeFont)nodeFont=HGAEpisodeNodeFont(v);
             hash=(hash^(uintptr_t)(__bridge void *)nodeFont)*1099511628211ull;
@@ -830,7 +956,10 @@ static NSNumber *HGAEpisodeLabelFastKey(CGRect glassFrame,NSArray<UIView *> *nod
     for(HGAEpisodeForegroundState *state in previous) {
         UIView *v=state.view;
         if(!v || (state.ownsMask && v.layer.mask!=state.clipMask) ||
-           (state.ownsRichText && ![HGAEpisodeNodeRichText(v) isEqual:state.appliedRichText]))return nil;
+           (state.ownsRichText && ![HGAEpisodeNodeRichText(v) isEqual:state.appliedRichText]) ||
+           (state.ownsWidthConstraint && (!state.widthConstraint || !state.widthConstraint.active ||
+               fabs(state.widthConstraint.constant-state.appliedWidthConstant)>0.25)) ||
+           (state.minWidthConstraint && !state.minWidthConstraint.active))return nil;
     }
     return @(hash);
 }
@@ -851,6 +980,56 @@ static void HGAEpisodeRestoreRichTextBeforeTypography(UIView *entry) {
     }
 }
 
+static void HGAEpisodeHideOverflowLabel(UIView *lbl,HGAEpisodeForegroundState *s,
+    NSMapTable<UIView *,HGAEpisodeForegroundState *> *byView,
+    NSMutableArray<HGAEpisodeForegroundState *> *active,
+    NSMutableArray<HGAEpisodeForegroundState *> *visibleStates) {
+    NSAttributedString *curRich=HGAEpisodeNodeRichText(lbl);
+    NSString *curText=HGAEpisodeNodeText(lbl);
+    NSLineBreakMode curBreak=NSLineBreakByTruncatingTail;
+    BOOL hasBreak=HGAEpisodeGetBreakMode(lbl,&curBreak);
+    HGAEpisodeRestoreWidthConstraints(s);
+    if(s.ownsRichText && [curRich isEqual:s.appliedRichText])HGAEpisodeSetNodeRichText(lbl,s.sourceRichText);
+    if(s.ownsText && [curText isEqualToString:s.appliedText ?: @""])HGAEpisodeSetNodeText(lbl,s.sourceText);
+    if(s.ownsBreakMode && hasBreak && curBreak==s.appliedBreakMode)HGAEpisodeSetBreakMode(lbl,s.sourceBreakMode);
+    if(s.ownsFrame && CGRectEqualToRect(lbl.frame,s.appliedFrame))lbl.frame=s.sourceFrame;
+    s.ownsRichText=NO;s.appliedRichText=nil;
+    s.ownsText=NO;s.appliedText=nil;
+    s.ownsBreakMode=NO;s.ownsFrame=NO;
+    s.ownsHidden=YES;
+    if(!lbl.hidden)lbl.hidden=YES;
+    // Also hide any standalone separator label ("·" / "|") or tiny dot view right before this hidden tag.
+    HGAEpisodeForegroundState *prevVis=visibleStates.lastObject;
+    if(prevVis && HGAEpisodeIsTextNode(prevVis.view)) {
+        NSString *pt=[(HGAEpisodeNodeRichText(prevVis.view).string ?: HGAEpisodeNodeText(prevVis.view))
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if([pt isEqualToString:@"·"] || [pt isEqualToString:@"•"] || [pt isEqualToString:@"|"] || [pt isEqualToString:@"/"]) {
+            prevVis.ownsHidden=YES;
+            if(!prevVis.view.hidden)prevVis.view.hidden=YES;
+            [visibleStates removeLastObject];
+        }
+    }
+    if(lbl.superview) {
+        NSArray<UIView *> *sibs=lbl.superview.subviews;
+        NSUInteger li=[sibs indexOfObjectIdenticalTo:lbl];
+        if(li!=NSNotFound && li>0) {
+            UIView *dot=sibs[li-1];
+            if(!HGAEpisodeIsTextNode(dot) && ![dot isKindOfClass:UIImageView.class] &&
+               CGRectGetWidth(dot.bounds)>0 && CGRectGetWidth(dot.bounds)<=8 && CGRectGetHeight(dot.bounds)<=8) {
+                HGAEpisodeForegroundState *ds=[byView objectForKey:dot] ?: [HGAEpisodeForegroundState new];
+                ds.view=dot;
+                if(!ds.ownsHidden || !dot.hidden)ds.sourceHidden=dot.hidden;
+                ds.ownsHidden=YES;
+                if(!dot.hidden)dot.hidden=YES;
+                [byView setObject:ds forKey:dot];
+                if(![active containsObject:ds])[active addObject:ds];
+            }
+        }
+    }
+    [byView setObject:s forKey:lbl];
+    if(![active containsObject:s])[active addObject:s];
+}
+
 static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) {
     if(!enabled || !entry.window || CGRectIsEmpty(glassFrame)) {
         HGARestoreEpisodeLabels(entry);
@@ -868,11 +1047,10 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
     NSMapTable<UIView *,HGAEpisodeForegroundState *> *byView=[NSMapTable weakToStrongObjectsMapTable];
     for(HGAEpisodeForegroundState *s in previous) {
         if(!s.view)continue;
-        // Temporarily clear prior centering shift, mask and frame-based stack cap so measurements use native positions.
+        // Temporarily clear prior centering shift, mask and frame-based container resize so measurements use native positions.
         // Never call synchronous layoutIfNeeded here: doing so inside layoutSubviews can spin AutoLayout at 100% CPU.
-        BOOL restoreGroupFrame=([s.view isKindOfClass:UIStackView.class] ||
-            [s.view isKindOfClass:objc_lookUpClass("SSShortVideoBottomDistributionTextView")]) && s.ownsFrame &&
-            CGRectEqualToRect(s.view.frame,s.appliedFrame);
+        BOOL restoreGroupFrame=!HGAEpisodeIsTextNode(s.view) && ![s.view isKindOfClass:UIImageView.class] &&
+            s.ownsFrame && CGRectEqualToRect(s.view.frame,s.appliedFrame);
         if(s.ownsShift){HGARestoreGeometry(s.view);s.ownsShift=NO;s.appliedShiftX=0;}
         if(s.ownsMask && s.view.layer.mask==s.clipMask){s.view.layer.mask=s.sourceMask;s.ownsMask=NO;}
         if(restoreGroupFrame) {
@@ -977,8 +1155,10 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
 
     NSMutableArray<HGAEpisodeForegroundState *> *active=[NSMutableArray array];
     NSMutableArray<HGAEpisodeForegroundState *> *visibleStates=[NSMutableArray array];
+    NSMapTable<UIView *,NSNumber *> *neededWidthByView=[NSMapTable weakToStrongObjectsMapTable];
+    NSMapTable<UIView *,NSNumber *> *actualWidthByView=[NSMapTable weakToStrongObjectsMapTable];
     CGFloat cursorX=padLeft;
-
+    BOOL anyOverflowed=NO;
 
     // Hide off-capsule trailing stacks (e.g. an uncollapsed right chevron outside glassW)
     // and mark overflowing text stacks for CA clip-mask protection. Never mutate
@@ -1028,6 +1208,7 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
                 if(s.ownsFrame && CGRectEqualToRect(icon.frame,s.appliedFrame))icon.frame=s.sourceFrame;
                 s.ownsFrame=NO;s.ownsHidden=YES;
                 if(!icon.hidden)icon.hidden=YES;
+                anyOverflowed=YES;
                 [active addObject:s];
                 continue;
             }
@@ -1076,42 +1257,8 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         // the primary text label (would leave an empty blank capsule).
         if(hasVisibleText && full.length>=3 && fitLen==1)fitLen=0;
         if((fitLen==0 || availW<12.0) && hasVisibleText) {
-            if(s.ownsRichText && [curRich isEqual:s.appliedRichText])HGAEpisodeSetNodeRichText(lbl,s.sourceRichText);
-            if(s.ownsText && [curText isEqualToString:s.appliedText ?: @""])HGAEpisodeSetNodeText(lbl,s.sourceText);
-            if(s.ownsBreakMode && curBreak==s.appliedBreakMode)HGAEpisodeSetBreakMode(lbl,s.sourceBreakMode);
-            if(s.ownsFrame && CGRectEqualToRect(lbl.frame,s.appliedFrame))lbl.frame=s.sourceFrame;
-            s.ownsRichText=NO;s.ownsText=NO;s.ownsBreakMode=NO;s.ownsFrame=NO;
-            s.ownsHidden=YES;
-            if(!lbl.hidden)lbl.hidden=YES;
-            // Also hide any standalone separator label ("·" / "|") or tiny dot view right before this hidden tag.
-            HGAEpisodeForegroundState *prevVis=visibleStates.lastObject;
-            if(prevVis && HGAEpisodeIsTextNode(prevVis.view)) {
-                NSString *pt=[(HGAEpisodeNodeRichText(prevVis.view).string ?: HGAEpisodeNodeText(prevVis.view))
-                    stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-                if([pt isEqualToString:@"·"] || [pt isEqualToString:@"•"] || [pt isEqualToString:@"|"] || [pt isEqualToString:@"/"]) {
-                    prevVis.ownsHidden=YES;
-                    if(!prevVis.view.hidden)prevVis.view.hidden=YES;
-                    [visibleStates removeLastObject];
-                }
-            }
-            if(lbl.superview) {
-                NSArray<UIView *> *sibs=lbl.superview.subviews;
-                NSUInteger li=[sibs indexOfObjectIdenticalTo:lbl];
-                if(li!=NSNotFound && li>0) {
-                    UIView *dot=sibs[li-1];
-                    if(!HGAEpisodeIsTextNode(dot) && ![dot isKindOfClass:UIImageView.class] &&
-                       CGRectGetWidth(dot.bounds)>0 && CGRectGetWidth(dot.bounds)<=8 && CGRectGetHeight(dot.bounds)<=8) {
-                        HGAEpisodeForegroundState *ds=[byView objectForKey:dot] ?: [HGAEpisodeForegroundState new];
-                        ds.view=dot;
-                        if(!ds.ownsHidden || !dot.hidden)ds.sourceHidden=dot.hidden;
-                        ds.ownsHidden=YES;
-                        if(!dot.hidden)dot.hidden=YES;
-                        [byView setObject:ds forKey:dot];
-                        if(![active containsObject:ds])[active addObject:ds];
-                    }
-                }
-            }
-            [active addObject:s];
+            anyOverflowed=YES;
+            HGAEpisodeHideOverflowLabel(lbl,s,byView,active,visibleStates);
             continue;
         }
         if(!hasVisibleText && (fitLen==0 || availW<12.0)) {
@@ -1120,22 +1267,21 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
             HGARestoreEpisodeLabels(entry);
             return;
         }
-        hasVisibleText=YES;
         if(s.ownsHidden && lbl.hidden)lbl.hidden=s.sourceHidden;
         s.ownsHidden=NO;
 
         BOOL trimmed=(fitLen<full.length);
         if(baseRich.length) {
-            NSAttributedString *clipped=HGAClippedEpisodeRichText(baseRich,fitLen);
-            if(clipped && (trimmed || ![baseRich isEqual:clipped])) {
-                s.appliedRichText=clipped;s.ownsRichText=YES;s.ownsText=NO;
-                if(![curRich isEqual:clipped])HGAEpisodeSetNodeRichText(lbl,clipped);
+            if(trimmed) {
+                NSAttributedString *clipped=HGAClippedEpisodeRichText(baseRich,fitLen);
+                if(clipped) {
+                    s.appliedRichText=clipped;s.ownsRichText=YES;s.ownsText=NO;
+                    if(![curRich isEqual:clipped])HGAEpisodeSetNodeRichText(lbl,clipped);
+                }
             } else if(s.ownsRichText) {
                 if([curRich isEqual:s.appliedRichText])HGAEpisodeSetNodeRichText(lbl,baseRich);
                 s.ownsRichText=NO;s.appliedRichText=nil;
             }
-            CGFloat measuredW=HGAEpisodeSingleLineWidth(lbl,s.ownsRichText ? s.appliedRichText : baseRich,nil);
-            inGlass.size.width=MIN(availW,MAX(1.0,measuredW+2.0));
         } else {
             NSString *clippedText=trimmed ? [full substringToIndex:fitLen] : full;
             if(trimmed) {
@@ -1145,18 +1291,81 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
                 if([curText isEqualToString:s.appliedText ?: @""])HGAEpisodeSetNodeText(lbl,baseText);
                 s.ownsText=NO;s.appliedText=nil;
             }
-            CGFloat measuredW=HGAEpisodeSingleLineWidth(lbl,nil,clippedText);
-            inGlass.size.width=MIN(availW,MAX(1.0,measuredW+2.0));
         }
-        s.ownsBreakMode=YES;
-        s.appliedBreakMode=NSLineBreakByClipping;
-        if(curBreak!=NSLineBreakByClipping)HGAEpisodeSetBreakMode(lbl,NSLineBreakByClipping);
+        if(trimmed) {
+            s.ownsBreakMode=YES;
+            s.appliedBreakMode=NSLineBreakByClipping;
+            if(curBreak!=NSLineBreakByClipping)HGAEpisodeSetBreakMode(lbl,NSLineBreakByClipping);
+        } else if(s.ownsBreakMode) {
+            if(curBreak==s.appliedBreakMode)HGAEpisodeSetBreakMode(lbl,s.sourceBreakMode);
+            s.ownsBreakMode=NO;
+        }
+
+        // Verify actual UILabel/CoreText rendered width against availW so glyph advance
+        // differences never shave half a character at the capsule's right margin.
+        CGFloat actualW=HGAEpisodeRenderedSingleLineWidth(lbl,
+            s.ownsRichText ? s.appliedRichText : baseRich,
+            s.ownsText ? s.appliedText : baseText);
+        while(actualW>availW+0.01 && fitLen>1) {
+            NSUInteger nextLen=HGAEpisodeStepBackPrefix(full,fitLen);
+            if(hasVisibleText && full.length>=3 && nextLen==1)nextLen=0;
+            if(nextLen==0) {
+                if(hasVisibleText)fitLen=0;
+                break;
+            }
+            fitLen=nextLen;
+            trimmed=(fitLen<full.length);
+            if(baseRich.length) {
+                NSAttributedString *clipped=HGAClippedEpisodeRichText(baseRich,fitLen);
+                if(clipped) {
+                    s.appliedRichText=clipped;s.ownsRichText=YES;s.ownsText=NO;
+                    HGAEpisodeSetNodeRichText(lbl,clipped);
+                }
+            } else {
+                NSString *clippedText=[full substringToIndex:fitLen];
+                s.appliedText=clippedText;s.ownsText=YES;s.ownsRichText=NO;
+                HGAEpisodeSetNodeText(lbl,clippedText);
+            }
+            s.ownsBreakMode=YES;
+            s.appliedBreakMode=NSLineBreakByClipping;
+            HGAEpisodeSetBreakMode(lbl,NSLineBreakByClipping);
+            actualW=HGAEpisodeRenderedSingleLineWidth(lbl,
+                s.ownsRichText ? s.appliedRichText : baseRich,
+                s.ownsText ? s.appliedText : baseText);
+        }
+        if(fitLen==0 && hasVisibleText) {
+            anyOverflowed=YES;
+            HGAEpisodeHideOverflowLabel(lbl,s,byView,active,visibleStates);
+            continue;
+        }
+
+        hasVisibleText=YES;
+        if(trimmed)anyOverflowed=YES;
+        CGFloat neededW=MIN(availW,MAX(1.0,actualW+2.0));
+        inGlass.size.width=neededW;
+        [neededWidthByView setObject:@(neededW) forKey:lbl];
+        [actualWidthByView setObject:@(MIN(availW,actualW)) forKey:lbl];
 
         if(!inStack) {
+            HGAEpisodeRestoreWidthConstraints(s);
             CGRect targetInEntry=CGRectOffset(inGlass,glassFrame.origin.x,glassFrame.origin.y);
             CGRect targetFrame=[lbl.superview convertRect:targetInEntry fromView:entry];
             s.appliedFrame=targetFrame;s.ownsFrame=YES;
             if(!CGRectEqualToRect(lbl.frame,targetFrame))lbl.frame=targetFrame;
+        } else if(HGAEpisodeCanResizeFrame(lbl)) {
+            HGAEpisodeRestoreWidthConstraints(s);
+            CGRect baseF=s.sourceFrame;
+            if(neededW>CGRectGetWidth(baseF)+0.25) {
+                CGRect targetFrame=baseF;
+                targetFrame.size.width=neededW;
+                s.appliedFrame=targetFrame;s.ownsFrame=YES;
+                if(!CGRectEqualToRect(lbl.frame,targetFrame))lbl.frame=targetFrame;
+            } else if(s.ownsFrame && CGRectEqualToRect(lbl.frame,s.appliedFrame)) {
+                lbl.frame=s.sourceFrame;
+                s.ownsFrame=NO;
+            }
+        } else {
+            HGAEpisodeEnsureAutoLayoutWidth(lbl,neededW,s);
         }
         cursorX=CGRectGetMaxX(inGlass)+(nextIsIcon ? 6.0 : 2.0);
         [byView setObject:s forKey:lbl];
@@ -1172,8 +1381,10 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
     // Move an arranged group using its displayed ink. Keep native constraints
     // and native tap targets; this is also valid when the title is right-aligned.
     NSMutableSet<UIView *> *placedAncestors=[NSMutableSet set];
+    NSMutableArray<UIView *> *placedTargets=[NSMutableArray array];
     Class titleClass=objc_lookUpClass("SSShortVideoBottomDistributionTextView");
     CGFloat destX=padLeft;
+    CGFloat groupMinX=CGFLOAT_MAX,groupMaxX=0;
     for(NSUInteger i=0;i<visibleStates.count;i++) {
         HGAEpisodeForegroundState *state=visibleStates[i];
         UIView *v=state.view;
@@ -1190,14 +1401,13 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         // title's own wrapper by the remaining distance so its clipping
         // ancestors still enclose the label.
         for(UIView *node=v;node && node!=entry;node=node.superview)[placedAncestors addObject:node];
+        if(![placedTargets containsObject:target])[placedTargets addObject:target];
         if(fabs(delta)>0.25) {
             CGFloat localDelta=[target.superview convertPoint:CGPointMake(delta,0) fromView:entry].x-
                 [target.superview convertPoint:CGPointZero fromView:entry].x;
             HGAEpisodeForegroundState *shift=[byView objectForKey:target] ?: [HGAEpisodeForegroundState new];
             shift.view=target;
-            BOOL arranged=[target.superview isKindOfClass:UIStackView.class] &&
-                [((UIStackView *)target.superview).arrangedSubviews containsObject:target];
-            if(target.translatesAutoresizingMaskIntoConstraints && !arranged) {
+            if(HGAEpisodeCanResizeFrame(target)) {
                 // A native frame write on reuse remains observable in the same
                 // coordinates. Constraint-managed groups use a visual translation.
                 if(!shift.ownsFrame || !CGRectEqualToRect(target.frame,shift.appliedFrame))shift.sourceFrame=target.frame;
@@ -1211,12 +1421,95 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
             [byView setObject:shift forKey:target];
             if(![active containsObject:shift])[active addObject:shift];
         }
+        NSNumber *actualNum=[actualWidthByView objectForKey:v];
+        CGFloat itemMaxX=actualNum ? MAX(CGRectGetMaxX(ink),CGRectGetMinX(ink)+actualNum.doubleValue) : CGRectGetMaxX(ink);
+        groupMinX=MIN(groupMinX,CGRectGetMinX(ink));
+        groupMaxX=MAX(groupMaxX,itemMaxX);
         BOOL besideIcon=[v isKindOfClass:UIImageView.class] ||
             (i+1<visibleStates.count && [visibleStates[i+1].view isKindOfClass:UIImageView.class]);
-        destX=MAX(destX,CGRectGetMaxX(ink))+(besideIcon ? 6.0 : 2.0);
+        destX=MAX(destX,itemMaxX)+(besideIcon ? 6.0 : 2.0);
     }
-    CGRect allowedInEntry=CGRectMake(glassFrame.origin.x+padLeft,-16.0,
-        rightLimit-padLeft,CGRectGetHeight(entry.bounds)+32.0);
+
+    // When text overflows the capsule (e.g. narrow Dock-matched pill or long album title),
+    // center the whole-character [icon + labels] group so left and right margins match.
+    BOOL symmetricOverflow=NO;
+    if(anyOverflowed && !trailingIcon && isfinite(groupMinX) && groupMaxX>groupMinX) {
+        CGFloat leftPad=groupMinX;
+        CGFloat rightPad=glassW-groupMaxX;
+        CGFloat symShift=(rightPad-leftPad)*0.5;
+        if(symShift>0.25 && leftPad+symShift>=padLeft-0.5 && glassW-(groupMaxX+symShift)>=padLeft-0.5) {
+            for(UIView *target in placedTargets) {
+                BOOL nested=NO;
+                for(UIView *other in placedTargets) {
+                    if(other!=target && [target isDescendantOfView:other]){nested=YES;break;}
+                }
+                if(nested)continue;
+                CGFloat localSym=[target.superview convertPoint:CGPointMake(symShift,0) fromView:entry].x-
+                    [target.superview convertPoint:CGPointZero fromView:entry].x;
+                HGAEpisodeForegroundState *shift=[byView objectForKey:target] ?: [HGAEpisodeForegroundState new];
+                shift.view=target;
+                if(HGAEpisodeCanResizeFrame(target)) {
+                    if(!shift.ownsFrame || !CGRectEqualToRect(target.frame,shift.appliedFrame))shift.sourceFrame=target.frame;
+                    CGRect f=target.frame;f.origin.x+=localSym;target.frame=f;
+                    shift.ownsFrame=YES;shift.appliedFrame=target.frame;
+                } else {
+                    CGFloat totalLocal=(shift.ownsShift ? shift.appliedShiftX : 0.0)+localSym;
+                    HGASetGeometry(target,totalLocal,0,1);
+                    shift.ownsShift=YES;shift.appliedShiftX=totalLocal;
+                }
+                [byView setObject:shift forKey:target];
+                if(![active containsObject:shift])[active addObject:shift];
+            }
+            groupMinX+=symShift;
+            groupMaxX+=symShift;
+            symmetricOverflow=YES;
+        }
+    }
+
+    // Widen clipping or fixed-width ancestors (titleView / UIStackView) so enlarged
+    // episode typography or widened labels are never clipped inside host 14pt boxes.
+    NSMapTable<UIView *,NSNumber *> *ancestorReqWidth=[NSMapTable weakToStrongObjectsMapTable];
+    for(HGAEpisodeForegroundState *state in visibleStates) {
+        UIView *v=state.view;
+        NSNumber *needNum=[neededWidthByView objectForKey:v];
+        if(!needNum)continue;
+        CGFloat needW=needNum.doubleValue;
+        for(UIView *anc=v.superview;anc && anc!=entry && anc!=content;anc=anc.superview) {
+            CGRect vInAnc=[v.superview convertRect:v.frame toView:anc];
+            CGFloat reqMax=MAX(CGRectGetMaxX(vInAnc),CGRectGetMinX(vInAnc)+needW);
+            CGRect ancInGlass=CGRectOffset([anc convertRect:anc.bounds toView:entry],-glassFrame.origin.x,-glassFrame.origin.y);
+            CGFloat maxAllowedInAnc=MAX(0.0,rightLimit-CGRectGetMinX(ancInGlass)+2.0);
+            CGFloat reqW=MIN(ceil(reqMax),ceil(maxAllowedInAnc));
+            NSNumber *prev=[ancestorReqWidth objectForKey:anc];
+            if(!prev || reqW>prev.doubleValue)[ancestorReqWidth setObject:@(reqW) forKey:anc];
+        }
+    }
+    for(UIView *anc in ancestorReqWidth.keyEnumerator.allObjects) {
+        CGFloat reqW=[[ancestorReqWidth objectForKey:anc] doubleValue];
+        if(reqW<=1.0)continue;
+        HGAEpisodeForegroundState *as=[byView objectForKey:anc] ?: [HGAEpisodeForegroundState new];
+        as.view=anc;
+        if(HGAEpisodeCanResizeFrame(anc)) {
+            HGAEpisodeRestoreWidthConstraints(as);
+            if(CGRectGetWidth(anc.frame)<reqW-0.25) {
+                if(!as.ownsFrame || !CGRectEqualToRect(anc.frame,as.appliedFrame))as.sourceFrame=anc.frame;
+                CGRect f=anc.frame;f.size.width=reqW;anc.frame=f;
+                as.ownsFrame=YES;as.appliedFrame=anc.frame;
+                [byView setObject:as forKey:anc];
+                if(![active containsObject:as])[active addObject:as];
+            }
+        } else {
+            if(HGAEpisodeEnsureAutoLayoutWidth(anc,reqW,as)) {
+                [byView setObject:as forKey:anc];
+                if(![active containsObject:as])[active addObject:as];
+            }
+        }
+    }
+
+    CGFloat maskLeft=symmetricOverflow ? MAX(padLeft-0.5,groupMinX-0.5) : padLeft;
+    CGFloat maskRight=symmetricOverflow ? MIN(glassW-padLeft+0.5,glassW-groupMinX+0.5) : rightLimit;
+    CGRect allowedInEntry=CGRectMake(glassFrame.origin.x+maskLeft,-16.0,
+        MAX(0.0,maskRight-maskLeft),CGRectGetHeight(entry.bounds)+32.0);
     for(UIStackView *stack in stacks) {
         HGAEpisodeForegroundState *state=[byView objectForKey:stack];
         if(!state.ownsClips || stack.hidden)continue;

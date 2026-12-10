@@ -525,17 +525,29 @@ static void RunEpisodeGlassChecks(UIView *root) {
             [alTextStack.widthAnchor constraintEqualToConstant:154],
             [alTextStack.heightAnchor constraintEqualToConstant:20],
         ]];
-        for(NSUInteger pass=0;pass<10;pass++){Layout(alContent);Layout(alEntry);}
+        CGFloat alSettledWidth=0;
+        BOOL alWidthStable=YES;
+        for(NSUInteger pass=0;pass<10;pass++) {
+            Layout(alContent);Layout(alEntry);
+            if(pass==2)alSettledWidth=CGRectGetWidth(alTextStack.bounds);
+            else if(pass>2 && fabs(CGRectGetWidth(alTextStack.bounds)-alSettledWidth)>0.25)alWidthStable=NO;
+        }
+        CGFloat alNeededWidth=[alTitle sizeThatFits:CGSizeMake(4096,20)].width;
         CGRect alPlayVisual=[alPlayIcon convertRect:alPlayIcon.bounds toView:alEntry];
         CGRect alTitleVisual=[alTitle convertRect:[alTitle textRectForBounds:alTitle.bounds limitedToNumberOfLines:1] toView:alEntry];
         CGFloat alGap=CGRectGetMinX(alTitleVisual)-CGRectGetMaxX(alPlayVisual);
+        HGAppearanceSet(@"player.episodeGlass",@NO,nil);
+        Layout(alContent);Layout(alEntry);
+        CGFloat alRestoredWidth=CGRectGetWidth(alTextStack.bounds);
+        HGAppearanceSet(@"player.episodeGlass",@YES,nil);
         Check(!alTextStack.hidden && !alTitle.hidden &&
             [alTitle.text isEqualToString:@"观看完整短剧 · 全96集"] &&
-            fabs(CGRectGetWidth(alTextStack.bounds)-154.0)<0.5 &&
+            alWidthStable && alSettledWidth>=alNeededWidth-0.5 &&
+            fabs(alRestoredWidth-154.0)<0.5 &&
             alGap>=0.0 && alGap<=10.0 &&
             CGRectGetMinX(alPlayVisual)>=12.0 && CGRectGetMinX(alPlayVisual)<=26.0 &&
             CGRectGetMaxX(alTitleVisual)<=CGRectGetWidth(alEntry.bounds)-10.0,
-            @"AutoLayout split-gap episode stack stays stable without frame-fighting, keeps full text visible, and compacts cleanly inside 276pt");
+            @"AutoLayout split-gap episode stack widens its fixed width constraint for enlarged text without frame-fighting, keeps full text unclipped inside 276pt, and restores 154pt on disable");
         [alEntry removeFromSuperview];
 
         // iPad portrait (820x1180) and landscape (1180x820) with floating TabBar.m glass
@@ -655,6 +667,94 @@ static void RunEpisodeGlassChecks(UIView *root) {
             fabs(epScaledFont.pointSize-18.0)<0.05 &&
             fabs(epRestoredFont.pointSize-21.0)<0.05,
             @"watching-full-episode title defaults to 16pt matching top channel bar, honors fonts.episodeSize slider and font scale, and restores host font when disabled");
+
+        // Wide non-Dock-following capsule (full screen width inset to 90%) with host 14pt-sized
+        // clipping containers (148pt wide) enlarged to 16pt must widen label, titleView and
+        // centerStackView so the full "观看完整短剧 · 全627集" renders without chopping trailing digits.
+        SSShortVideoBottomDistributionView *fullEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(0,240,screenWidth,44)];
+        SSShortVideoDistributionContentView *fullContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:fullEntry.bounds];
+        UIStackView *fullLead=[[UIStackView alloc] initWithFrame:CGRectMake(16,13,18,18)];
+        UIImageView *fullPlay=[[UIImageView alloc] initWithFrame:fullLead.bounds];
+        fullPlay.image=[UIImage systemImageNamed:@"play.rectangle.fill"];
+        [fullLead addSubview:fullPlay];
+        UIStackView *fullCenter=[[UIStackView alloc] initWithFrame:CGRectMake(40,10,148,24)];
+        fullCenter.clipsToBounds=YES;
+        SSShortVideoBottomDistributionTextView *fullTitleView=[[SSShortVideoBottomDistributionTextView alloc] initWithFrame:CGRectMake(0,0,148,24)];
+        fullTitleView.clipsToBounds=YES;
+        UILabel *fullLabel=[[UILabel alloc] initWithFrame:CGRectMake(0,0,148,24)];
+        fullLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        fullLabel.text=@"观看完整短剧 · 全627集";
+        fullTitleView.textLabel=fullLabel;[fullTitleView addSubview:fullLabel];
+        [fullCenter addSubview:fullTitleView];
+        fullContent.imageView=fullPlay;fullContent.leftStackView=fullLead;
+        fullContent.centerStackView=fullCenter;fullContent.titleView=fullTitleView;
+        [fullContent addSubview:fullLead];[fullContent addSubview:fullCenter];
+        fullEntry.defaultContentView=fullContent;[fullEntry addSubview:fullContent];
+        [root addSubview:fullEntry];
+        HGAppearanceApply(@{@"enabled":@YES,@"player.episodeGlass":@YES,@"player.episodeDockWidth":@NO,@"fonts.episodeSize":@16},nil);
+        Layout(fullContent);Layout(fullEntry);
+        UIView *fullGlass=Find(fullEntry,@"honggo.appearance.material");
+        CGFloat fullRequiredW=[fullLabel sizeThatFits:CGSizeMake(4096,24)].width;
+        BOOL fullUnclipped=[fullLabel.text isEqualToString:@"观看完整短剧 · 全627集"] &&
+            CGRectGetWidth(fullLabel.bounds)>=fullRequiredW-0.5 &&
+            CGRectGetWidth(fullTitleView.bounds)>=fullRequiredW-0.5 &&
+            CGRectGetWidth(fullCenter.bounds)>=fullRequiredW-0.5 &&
+            HGATestEpisodeStartsAtLeft(fullPlay,fullLabel,fullGlass);
+        HGAppearanceSet(@"player.episodeGlass",@NO,nil);Layout(fullEntry);
+        BOOL fullRestored=fabs(CGRectGetWidth(fullLabel.bounds)-148.0)<0.5 &&
+            fabs(CGRectGetWidth(fullTitleView.bounds)-148.0)<0.5 &&
+            fabs(CGRectGetWidth(fullCenter.bounds)-148.0)<0.5;
+        HGAppearanceSet(@"player.episodeGlass",@YES,nil);
+        [fullEntry removeFromSuperview];
+        Check(fullUnclipped && fullRestored,
+            @"wide non-Dock episode pill widens host 14pt-sized label and clipping containers to show the full 16pt title unclipped and restores native widths on disable");
+
+        // Narrow Dock-width capsule (256pt) with overflowing text trims cleanly on whole
+        // characters with zero half-cut glyphs and equal left/right margins.
+        SSShortVideoBottomDistributionView *symEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(72,240,256,44)];
+        SSShortVideoDistributionContentView *symContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:symEntry.bounds];
+        UIStackView *symLead=[[UIStackView alloc] initWithFrame:CGRectMake(16,13,18,18)];
+        UIImageView *symPlay=[[UIImageView alloc] initWithFrame:symLead.bounds];
+        symPlay.image=[UIImage systemImageNamed:@"play.rectangle.fill"];
+        [symLead addSubview:symPlay];
+        UIStackView *symCenter=[[UIStackView alloc] initWithFrame:CGRectMake(40,10,148,24)];
+        symCenter.clipsToBounds=YES;
+        SSShortVideoBottomDistributionTextView *symTitleView=[[SSShortVideoBottomDistributionTextView alloc] initWithFrame:CGRectMake(0,0,148,24)];
+        symTitleView.clipsToBounds=YES;
+        UILabel *symLabel=[[UILabel alloc] initWithFrame:CGRectMake(0,0,148,24)];
+        symLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        NSString *symLong=@"合集 · 仙界藏着个凡人细作 · 全627集";
+        symLabel.text=symLong;
+        symTitleView.textLabel=symLabel;[symTitleView addSubview:symLabel];
+        [symCenter addSubview:symTitleView];
+        symContent.imageView=symPlay;symContent.leftStackView=symLead;
+        symContent.centerStackView=symCenter;symContent.titleView=symTitleView;
+        [symContent addSubview:symLead];[symContent addSubview:symCenter];
+        symEntry.defaultContentView=symContent;[symEntry addSubview:symContent];
+        [root addSubview:symEntry];
+        Layout(symContent);Layout(symEntry);
+        UIView *symGlass=Find(symEntry,@"honggo.appearance.material");
+        CGRect symIconRect=[symPlay convertRect:symPlay.bounds toView:symGlass];
+        CGRect symInkRect=HGATestEpisodeInk(symLabel,symGlass);
+        CGFloat symLeftMargin=CGRectGetMinX(symIconRect);
+        CGFloat symRightMargin=CGRectGetWidth(symGlass.bounds)-CGRectGetMaxX(symInkRect);
+        CGFloat symFitW=[symLabel sizeThatFits:CGSizeMake(4096,24)].width;
+        BOOL symClean=symLabel.text.length>0 && symLabel.text.length<symLong.length &&
+            [symLong hasPrefix:symLabel.text] &&
+            ![symLabel.text containsString:@"…"] &&
+            ![symLabel.text hasSuffix:@"·"] && ![symLabel.text hasSuffix:@" "] &&
+            CGRectGetWidth(symLabel.bounds)>=symFitW-0.5 &&
+            CGRectGetWidth(symTitleView.bounds)>=symFitW-0.5 &&
+            CGRectGetWidth(symCenter.bounds)>=symFitW-0.5 &&
+            symLeftMargin>=15.0 && symRightMargin>=15.0 &&
+            fabs(symLeftMargin-symRightMargin)<=1.5;
+        HGAppearanceSet(@"player.episodeGlass",@NO,nil);Layout(symEntry);
+        BOOL symRestored=[symLabel.text isEqualToString:symLong] &&
+            fabs(CGRectGetWidth(symLabel.bounds)-148.0)<0.5;
+        HGAppearanceSet(@"player.episodeGlass",@YES,nil);
+        [symEntry removeFromSuperview];
+        Check(symClean && symRestored,
+            @"narrow overflowing episode pill shows whole characters with no half-cut glyphs, keeps equal left and right margins, and restores full text on disable");
     }@finally {
         [entry removeFromSuperview];[wrapper removeFromSuperview];
         HGAppearanceSet(@"player.episodeGlass",@YES,nil);
