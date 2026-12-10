@@ -234,7 +234,7 @@ static void RunEpisodeGlassChecks(UIView *root) {
     clipStyle.lineBreakMode=NSLineBreakByClipping;
     UILabel *albumTitle=[[UILabel alloc] initWithFrame:CGRectMake(34,12,240,20)];
     albumTitle.numberOfLines=1;
-    albumTitle.attributedText=[[NSAttributedString alloc] initWithString:@"合集 · 《盘点搞笑小品系列》"
+    albumTitle.attributedText=[[NSAttributedString alloc] initWithString:@"合集 · 搞笑小品"
         attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:14 weight:UIFontWeightMedium],
                      NSParagraphStyleAttributeName:clipStyle}];
     UILabel *albumCount=[[UILabel alloc] initWithFrame:CGRectMake(276,12,80,20)];
