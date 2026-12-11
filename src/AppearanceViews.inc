@@ -3571,9 +3571,14 @@ static void HGAPadReconcileCategoryPagerContainer(UIView *pager) {
     [UIView performWithoutAnimation:^{
         CGFloat pOriginX=pager.frame.origin.x,pOriginY=pager.frame.origin.y;
         CGFloat pW=CGRectGetWidth(pager.frame),pH=CGRectGetHeight(pager.frame);
+        CGSize windowSize=win.bounds.size;
+        CGFloat oldHeight=fabs(windowSize.width-supW)<=2.0 ? windowSize.width : supW;
+        CGFloat newHeight=fabs(windowSize.width-supW)<=2.0 ? windowSize.height : supH;
         if(fabs(pOriginX)<2.0 && pW>=600.0 && pH>=400.0 &&
            (!win || fabs(pW-CGRectGetHeight(win.bounds))<2.5 || fabs(pH-CGRectGetWidth(win.bounds))<=120.0)) {
-            CGFloat targetPH=fabs(pOriginY)<2.0 ? HGAPadPageHeight(supW,supH,pH) : MAX(400.0,supH-pOriginY);
+            // The enclosing feed already reserves space for the tab bar.
+            CGFloat targetPH=fabs(pOriginY)<2.0 ?
+                MIN(supH,HGAPadPageHeight(oldHeight,newHeight,pH)) : MAX(400.0,supH-pOriginY);
             if(fabs(pW-supW)>2.0 || fabs(pH-targetPH)>2.0) {
                 pager.frame=CGRectMake(0,pOriginY,supW,targetPH);
                 [pager setNeedsLayout];
@@ -3652,9 +3657,9 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
     // orientation animation has restored player and offset updates.
     if(!listRoot || HGAPadNativeListRotation(controller))return;
     UIView *rootParent=listRoot.superview;
+    UIView *pagerAnc=nil;
     if(rootParent) {
         Class pagerCls=objc_lookUpClass("FQRJXCategoryListContainerView");
-        UIView *pagerAnc=nil;
         for(UIView *anc=rootParent;anc;anc=anc.superview) {
             if(pagerCls && [anc isKindOfClass:pagerCls]){pagerAnc=anc;break;}
             if(anc==listRoot.window)break;
@@ -3715,6 +3720,9 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
             CGFloat oldW=CGRectGetWidth(col.frame),oldH=CGRectGetHeight(col.frame);
             if(fabs(col.frame.origin.x)>=1.0 || fabs(col.frame.origin.y)>=1.0 || oldW<600.0 || oldH<500.0)continue;
             CGFloat targetH=HGAPadPageHeight(targetW,targetRootH,oldH);
+            CGSize windowSize=listRoot.window.bounds.size;
+            if(pagerAnc && fabs(windowSize.width-targetW)<=2.0 && fabs(oldW-windowSize.height)<=2.0)
+                targetH=MIN(targetRootH,HGAPadPageHeight(windowSize.width,windowSize.height,oldH));
             CGFloat oldStride=oldH;
             CGPoint oldOffset=col.contentOffset;
             UICollectionViewLayout *layout=col.collectionViewLayout;

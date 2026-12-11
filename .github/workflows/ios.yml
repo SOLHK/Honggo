@@ -153,9 +153,18 @@ jobs:
           VERSION_BASE: ${{ github.event.before }}
           RELEASE_CHANNEL: ${{ github.ref_name }}
         run: |
+          version=$(python3 tools/version.py)
+          release_tag=$(python3 tools/version.py --tag --channel "$RELEASE_CHANNEL")
+          # A correction to an unpublished fast build can keep its test version.
+          if [ "$HG_FAST_TEST_BUILD" = true ] &&
+             ! git show-ref --verify --quiet "refs/tags/$release_tag" &&
+             git show "$VERSION_BASE:src/HonggoVersion.h" |
+                 grep -Fxq "#define HG_PLUGIN_VERSION @\"$version\""; then
+            version_change=$(git log -1 --first-parent --format=%H "$VERSION_BASE" -- src/HonggoVersion.h)
+            VERSION_BASE="${version_change}^"
+          fi
           version=$(python3 tools/version.py --check --base "$VERSION_BASE" --channel "$RELEASE_CHANNEL")
           printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
-          release_tag=$(python3 tools/version.py --tag --channel "$RELEASE_CHANNEL")
           printf 'release_tag=%s\n' "$release_tag" >> "$GITHUB_OUTPUT"
       - name: Build and inspect device dylib
         env:
