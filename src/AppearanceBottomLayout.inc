@@ -356,6 +356,14 @@ static BOOL HGABottomCanvasIsCurrent(UIView *control, UIScrollView **nativeFeed,
     return aligned && settledVertically && !outerScroll;
 }
 
+static void HGAPruneDeferredHUDsOnDragStart(UIScrollView *feed) {
+    NSHashTable *pending = objc_getAssociatedObject(feed, &HGDeferredHUDsKey);
+    if (!pending.count) return;
+    for (UIView *control in pending.allObjects) {
+        if (!control.window || ![control isDescendantOfView:feed]) [pending removeObject:control];
+    }
+}
+
 static void HGAResumeSettledHUDs(UIScrollView *feed) {
     NSHashTable *pending = objc_getAssociatedObject(feed, &HGDeferredHUDsKey);
     for (UIView *control in pending.allObjects) {

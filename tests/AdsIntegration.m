@@ -34,6 +34,8 @@ static NSUInteger nativeGameInitializations;
 @property(nonatomic) NSInteger nextOffset;
 @property(nonatomic,strong) NSMutableArray *replies,*requestedOffsets;
 @property(nonatomic,strong) NSArray *built;
+@property(nonatomic) BOOL deferReply;
+@property(nonatomic,copy) void (^pendingReply)(id);
 - (void)reqVideoDataIfNeedWithCellViewDataArr:(NSArray *)cells beforeBuild:(void (^)(void))before completion:(void (^)(void))done;
 @end
 @implementation SSShortVideoRecommendOutterListDataSource
@@ -47,6 +49,10 @@ static NSUInteger nativeGameInitializations;
 }
 - (void)requestLoadMoreDataWithCellId:(NSInteger)cellId completion:(void (^)(id))completion {
     [self.requestedOffsets addObject:@(self.nextOffset)];
+    if(self.deferReply) {
+        self.pendingReply=completion;
+        return;
+    }
     id result=self.replies.firstObject;
     if(result)[self.replies removeObjectAtIndex:0];
     completion(result);
@@ -677,6 +683,25 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
         [source reqVideoDataIfNeedWithCellViewDataArr:@[title] beforeBuild:nil completion:^{done++;}];
     [self check:done==5 && [source.requestedOffsets isEqual:@[@0,@1,@2,@3]]
         name:@"a failed refill completes both builds and never retries the same cursor"];
+
+    SSShortVideoRecommendOutterListDataSource *timedSource=[SSShortVideoRecommendOutterListDataSource new];
+    timedSource.hasMore=YES;
+    timedSource.deferReply=YES;
+    __block NSUInteger timedDone=0;
+    [timedSource reqVideoDataIfNeedWithCellViewDataArr:@[title] beforeBuild:nil completion:^{timedDone++;}];
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:8];
+    while(!timedDone && deadline.timeIntervalSinceNow>0)
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    SSShortVideoRecommendOutterCellChangeResult *lateResult=[SSShortVideoRecommendOutterCellChangeResult new];
+    lateResult.success=YES;
+    lateResult.nextOffset=1;
+    lateResult.cellViewData=[HGKeywordFixtureCell new];
+    lateResult.cellViewData.cellData=@[keep];
+    void (^reply)(id)=timedSource.pendingReply;
+    timedSource.pendingReply=nil;
+    if(reply)reply(lateResult);
+    [self check:reply && timedDone==1 && !timedSource.built.count && timedSource.nextOffset==0
+        name:@"a timed-out refill completes once and a late reply cannot update the paging cursor"];
 
     // Rapid empty-page refill burst cap (streak >= 4 within 5.0s stops automatic load-more):
     SSShortVideoRecommendOutterListDataSource *burstSource=[SSShortVideoRecommendOutterListDataSource new];

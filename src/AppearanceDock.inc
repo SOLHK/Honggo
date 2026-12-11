@@ -786,11 +786,33 @@ static BOOL HGADockContainsPoint(UIView *capsule,CGPoint point) {
 }
 @end
 
+static inline BOOL HGADockFloatNear(CGFloat a,CGFloat b,CGFloat eps) {
+    return fabs(a-b)<=eps;
+}
+static inline BOOL HGADockPointNear(CGPoint a,CGPoint b,CGFloat eps) {
+    return fabs(a.x-b.x)<=eps && fabs(a.y-b.y)<=eps;
+}
+static inline BOOL HGADockRectNear(CGRect a,CGRect b,CGFloat eps) {
+    if(CGRectIsNull(a)!=CGRectIsNull(b))return NO;
+    if(CGRectIsNull(a))return YES;
+    return fabs(a.origin.x-b.origin.x)<=eps && fabs(a.origin.y-b.origin.y)<=eps &&
+        fabs(a.size.width-b.size.width)<=eps && fabs(a.size.height-b.size.height)<=eps;
+}
+static inline BOOL HGADockTransformNear(CGAffineTransform a,CGAffineTransform b,CGFloat eps) {
+    return fabs(a.a-b.a)<=eps && fabs(a.b-b.b)<=eps &&
+        fabs(a.c-b.c)<=eps && fabs(a.d-b.d)<=eps &&
+        fabs(a.tx-b.tx)<=eps && fabs(a.ty-b.ty)<=eps;
+}
+static inline BOOL HGADockTransform3DNear(CATransform3D a,CATransform3D b,CGFloat eps) {
+    return fabs(a.m11-b.m11)<=eps && fabs(a.m22-b.m22)<=eps &&
+        fabs(a.m33-b.m33)<=eps && fabs(a.m41-b.m41)<=eps &&
+        fabs(a.m42-b.m42)<=eps && fabs(a.m12-b.m12)<=eps && fabs(a.m21-b.m21)<=eps;
+}
 static void HGADockSetViewGeometry(UIView *view,CGAffineTransform transform,CGPoint center) {
-    if(!isfinite(transform.a) || !isfinite(transform.d) || !isfinite(transform.tx) || !isfinite(transform.ty) ||
+    if(!view || !isfinite(transform.a) || !isfinite(transform.d) || !isfinite(transform.tx) || !isfinite(transform.ty) ||
         !isfinite(center.x) || !isfinite(center.y))return;
-    if(!CGAffineTransformEqualToTransform(view.transform,transform))view.transform=transform;
-    if(!CGPointEqualToPoint(view.center,center))view.center=center;
+    if(!HGADockTransformNear(view.transform,transform,1e-4))view.transform=transform;
+    if(!HGADockPointNear(view.center,center,1e-3))view.center=center;
 }
 
 @implementation HGAAppearanceDock
@@ -2443,7 +2465,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     }
     CGRect occupied=self.collapsed?compact:(extra?CGRectUnion(actual,extraFrame):actual);
     occupied=[self convertRect:occupied toView:self.window];
-    if(capsuleChanged || !CGRectEqualToRect(self.lastOccupiedRect,occupied)) {
+    if(capsuleChanged || !HGADockRectNear(self.lastOccupiedRect,occupied,0.5)) {
         self.lastOccupiedRect=occupied;
         // Let the native HUD finish its own layout before reconciling the new
         // capsule edge. Never reenter a player layout from a tab-bar setter.
@@ -3012,7 +3034,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     [self showSelectionMotionMaterial];
     [self animateMotionGlyph:button];
     BOOL liquidSwell=HGADockLiquidSelection();
-    [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.58 initialSpringVelocity:0.9
+    [UIView animateWithDuration:0.26 delay:0 usingSpringWithDamping:0.74 initialSpringVelocity:0.9
         options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{
             self.dragLens.transform=liquidSwell ? CGAffineTransformMakeScale(1.06,1.10) : CGAffineTransformIdentity;
             self.selection.transform=(liquidSwell && (!self.dragLens || self.dragLens.hidden)) ?
@@ -3165,7 +3187,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
                 if(self.restingSelectionColor)self.selection.backgroundColor=self.restingSelectionColor;
             } completion:nil];
     }
-    [UIView animateWithDuration:0.36 delay:0 usingSpringWithDamping:0.56 initialSpringVelocity:springVelocity
+    [UIView animateWithDuration:0.28 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:springVelocity
         options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
         animations:^{
             if(!CGRectIsNull(resting))[self placeSelection:resting];
@@ -3521,27 +3543,22 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         withCaption.m42=(iconBaseY*safeGlyph)/safeSy;
         CGFloat captionLocalY=captionBaseY-iconBaseY;
         CGAffineTransform text=CGAffineTransformMake(relScale,0.0,0.0,relScale,0.0,captionLocalY);
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
         for(HGAFeedDockItemPart *part in self.systemFeedItems) {
             UILabel *caption=part.caption;
             BOOL hasCaption=caption && !caption.hidden;
             CATransform3D contents=hasCaption ? withCaption : iconOnly;
             CALayer *layer=part.buttonLayer;
-            if(layer && !CATransform3DEqualToTransform(layer.sublayerTransform,contents))layer.sublayerTransform=contents;
-            if(part.icon && part.icon.alpha!=contentAlpha)part.icon.alpha=contentAlpha;
+            if(layer && !HGADockTransform3DNear(layer.sublayerTransform,contents,1e-4))layer.sublayerTransform=contents;
+            if(part.icon && !HGADockFloatNear(part.icon.alpha,contentAlpha,1e-4))part.icon.alpha=contentAlpha;
             if(hasCaption) {
-                if(caption.alpha!=captionAlpha)caption.alpha=captionAlpha;
-                if(!CGAffineTransformEqualToTransform(caption.transform,text))caption.transform=text;
+                if(!HGADockFloatNear(caption.alpha,captionAlpha,1e-4))caption.alpha=captionAlpha;
+                if(!HGADockTransformNear(caption.transform,text,1e-4))caption.transform=text;
             }
         }
-        [CATransaction commit];
         return;
     }
     CGFloat iconLift=DKFeedItemLift(itemCollapseProgress);
     CGFloat capWorldScale=MAX(0.001,safeGlyph*relScale);
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
     for(NSString *key in self.buttons) {
         HGADockTabButton *b=(HGADockTabButton *)self.buttons[key];
         if(b.hidden)continue;
@@ -3555,8 +3572,8 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             CGFloat iconShiftY=iconScreenY/safeSy-nativeIconY;
             CGAffineTransform iconTx=CGAffineTransformMake((safeGlyph*pressBoost)/safeSx,0.0,0.0,
                 (safeGlyph*pressBoost)/safeSy,0.0,iconShiftY);
-            if(!CGAffineTransformEqualToTransform(b.imageView.transform,iconTx))b.imageView.transform=iconTx;
-            if(b.imageView.alpha!=contentAlpha)b.imageView.alpha=contentAlpha;
+            if(!HGADockTransformNear(b.imageView.transform,iconTx,1e-4))b.imageView.transform=iconTx;
+            if(!HGADockFloatNear(b.imageView.alpha,contentAlpha,1e-4))b.imageView.alpha=contentAlpha;
 
             CGFloat glyphH=CGRectGetHeight(b.imageView.bounds);
             CGFloat nativeTitleY=(glyphH+2.0)*0.5;
@@ -3565,39 +3582,41 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
                 iconScreenY+(glyphH*safeGlyph+titleHeight*capWorldScale)*0.5+1.8);
             CGFloat titleShiftY=targetTitleY/safeSy-nativeTitleY;
             CGAffineTransform titleTx=CGAffineTransformMake(capWorldScale/safeSx,0.0,0.0,capWorldScale/safeSy,0.0,titleShiftY);
-            if(b.titleLabel.alpha!=captionAlpha)b.titleLabel.alpha=captionAlpha;
-            if(!CGAffineTransformEqualToTransform(b.titleLabel.transform,titleTx))b.titleLabel.transform=titleTx;
+            if(!HGADockFloatNear(b.titleLabel.alpha,captionAlpha,1e-4))b.titleLabel.alpha=captionAlpha;
+            if(!HGADockTransformNear(b.titleLabel.transform,titleTx,1e-4))b.titleLabel.transform=titleTx;
         } else if(hasImage) {
             CGAffineTransform iconTx=CGAffineTransformMakeScale((safeGlyph*pressBoost)/safeSx,(safeGlyph*pressBoost)/safeSy);
-            if(!CGAffineTransformEqualToTransform(b.imageView.transform,iconTx))b.imageView.transform=iconTx;
-            if(b.imageView.alpha!=contentAlpha)b.imageView.alpha=contentAlpha;
+            if(!HGADockTransformNear(b.imageView.transform,iconTx,1e-4))b.imageView.transform=iconTx;
+            if(!HGADockFloatNear(b.imageView.alpha,contentAlpha,1e-4))b.imageView.alpha=contentAlpha;
         } else if(hasTitle) {
             CGFloat textBoost=(self.motionGlyph==b && !UIAccessibilityIsReduceMotionEnabled()) ? 1.06 : 1.0;
             CGAffineTransform titleTx=CGAffineTransformMakeScale((safeGlyph*textBoost)/safeSx,(safeGlyph*textBoost)/safeSy);
-            if(!CGAffineTransformEqualToTransform(b.titleLabel.transform,titleTx))b.titleLabel.transform=titleTx;
-            if(b.titleLabel.alpha!=contentAlpha)b.titleLabel.alpha=contentAlpha;
+            if(!HGADockTransformNear(b.titleLabel.transform,titleTx,1e-4))b.titleLabel.transform=titleTx;
+            if(!HGADockFloatNear(b.titleLabel.alpha,contentAlpha,1e-4))b.titleLabel.alpha=contentAlpha;
         }
     }
-    [CATransaction commit];
 }
 
 - (void)applySiriaiSurface:(DKSiriaiDockGeometry)shape targetCenter:(CGPoint)target {
     CGFloat glassAlpha=shape.whiteAmount>=1.0 ? 0.0 : shape.surfaceAlpha;
     if(self.systemDockActive) {
-        if(self.systemPlatter && self.systemPlatter.alpha!=glassAlpha)self.systemPlatter.alpha=glassAlpha;
+        if(self.systemPlatter && !HGADockFloatNear(self.systemPlatter.alpha,glassAlpha,1e-4))self.systemPlatter.alpha=glassAlpha;
     } else {
         HGAAppearanceMaterial *glass=HGAState(self.capsule,NO).glass;
-        if(glass && glass.alpha!=glassAlpha)glass.alpha=glassAlpha;
-        if(self.flatSegments && self.flatSegments.alpha!=glassAlpha)self.flatSegments.alpha=glassAlpha;
+        if(glass && !HGADockFloatNear(glass.alpha,glassAlpha,1e-4))glass.alpha=glassAlpha;
+        if(self.flatSegments && !HGADockFloatNear(self.flatSegments.alpha,glassAlpha,1e-4))self.flatSegments.alpha=glassAlpha;
         CGFloat selAlpha=shape.contentAlpha*(1.0-shape.whiteAmount);
-        if(self.selection.alpha!=selAlpha)self.selection.alpha=selAlpha;
-        if(self.capsule.layer.borderWidth>0)
-            self.capsule.layer.borderColor=[UIColor colorWithWhite:self.feedLightSurface?0:1 alpha:0.14*glassAlpha].CGColor;
+        if(!HGADockFloatNear(self.selection.alpha,selAlpha,1e-4))self.selection.alpha=selAlpha;
+        if(self.capsule.layer.borderWidth>0) {
+            CGFloat targetBorderAlpha=0.14*glassAlpha;
+            CGColorRef curBorder=self.capsule.layer.borderColor;
+            CGFloat curAlpha=curBorder ? CGColorGetAlpha(curBorder) : -1.0;
+            if(!HGADockFloatNear(curAlpha,targetBorderAlpha,1e-3))
+                self.capsule.layer.borderColor=[UIColor colorWithWhite:self.feedLightSurface?0:1 alpha:targetBorderAlpha].CGColor;
+        }
     }
     float fillAlpha=(float)(shape.whiteAmount*shape.surfaceAlpha);
     if(fillAlpha==0.0f && (!self.siriaiMinimumFill || self.siriaiMinimumFill.opacity==0.0f))return;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
     if(fillAlpha>0.0f) {
         if(!self.siriaiMinimumFill) {
             self.siriaiMinimumFill=[CALayer layer];
@@ -3605,17 +3624,25 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
             self.siriaiMinimumFill.zPosition=10.0;
             [self.layer addSublayer:self.siriaiMinimumFill];
         }
-        self.siriaiMinimumFill.position=target;
-        self.siriaiMinimumFill.bounds=CGRectMake(0.0,0.0,shape.width,shape.height);
-        self.siriaiMinimumFill.cornerRadius=shape.height*0.5;
+        if(!HGADockPointNear(self.siriaiMinimumFill.position,target,1e-3))
+            self.siriaiMinimumFill.position=target;
+        CGRect fillBounds=CGRectMake(0.0,0.0,shape.width,shape.height);
+        if(!HGADockRectNear(self.siriaiMinimumFill.bounds,fillBounds,1e-3))
+            self.siriaiMinimumFill.bounds=fillBounds;
+        CGFloat fillRadius=shape.height*0.5;
+        if(!HGADockFloatNear(self.siriaiMinimumFill.cornerRadius,fillRadius,1e-3))
+            self.siriaiMinimumFill.cornerRadius=fillRadius;
     }
-    self.siriaiMinimumFill.opacity=fillAlpha;
-    [CATransaction commit];
+    if(fabsf(self.siriaiMinimumFill.opacity-fillAlpha)>1e-4f || fillAlpha==0.0f || fillAlpha==1.0f)
+        self.siriaiMinimumFill.opacity=fillAlpha;
 }
 
 - (void)applyFeedMotion:(CGFloat)progress {
     CGFloat width=CGRectGetWidth(self.feedCapsuleAtRest),height=CGRectGetHeight(self.feedCapsuleAtRest);
     if(width<=0.0 || height<=0.0)return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    @try {
     CGFloat geometry=MIN(1.0,MAX(0.0,isfinite(progress) ? progress : 0.0));
     _feedSpring.progress=geometry;
     BOOL hasExtra=!self.extra.hidden && !CGRectIsEmpty(self.feedExtraAtRest);
@@ -3665,9 +3692,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     }
     self.feedControlsHidden=NO;
     if(self.siriaiMinimumFill && self.siriaiMinimumFill.opacity!=0.0f) {
-        [CATransaction begin];[CATransaction setDisableActions:YES];
         self.siriaiMinimumFill.opacity=0.0f;
-        [CATransaction commit];
     }
     if(self.systemDockActive) {
         if(self.systemPlatter && self.systemPlatter.alpha!=1.0)self.systemPlatter.alpha=1.0;
@@ -3704,6 +3729,9 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         if(!CGAffineTransformIsIdentity(self.extraButton.imageView.transform))
             self.extraButton.imageView.transform=CGAffineTransformIdentity;
         if(self.extra.alpha!=1.0)self.extra.alpha=1.0;
+    }
+    } @finally {
+        [CATransaction commit];
     }
 }
 
@@ -3773,7 +3801,8 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     CADisplayLink *link=[CADisplayLink displayLinkWithTarget:target selector:@selector(advance:)];
     if(@available(iOS 15.0,*)) {
         NSInteger maxFPS=MAX(60,(NSInteger)UIScreen.mainScreen.maximumFramesPerSecond);
-        link.preferredFrameRateRange=CAFrameRateRangeMake(60,(float)maxFPS,(float)maxFPS);
+        float minFPS=maxFPS>=120 ? 80.0f : 60.0f;
+        link.preferredFrameRateRange=CAFrameRateRangeMake(minFPS,(float)maxFPS,(float)maxFPS);
     }
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     self.feedDisplayLink=link;

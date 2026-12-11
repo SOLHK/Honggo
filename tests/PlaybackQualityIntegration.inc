@@ -332,6 +332,22 @@ static void RunPlaybackQualityChecks(void) {
     Check(playing.nativePlays==3 && playing.nativeDisplays==3 && builder.engineSwitches==0,
         @"consecutive episode starts and ready-to-display callbacks never switch the active engine, including after the old delay");
 
+    // 1.6.6: stream engine failure records automatic fallback so retry uses native gear
+    // instead of repeatedly failing on a broken forced-1080P stream, while healthy models stay 1080P.
+    TTVideoEngineModel *failedStreamModel=[TTVideoEngineModel new];
+    failedStreamModel.supportedResolutionTypes=@[@1,@2,@3];
+    FQVPlayerEngineDataResolutionItem *beforeFail=[builder resolutionItemWithModel:failedStreamModel];
+    NSUInteger preErrorChoice=[beforeFail finalResolutionTypeWithSupportResolutions:failedStreamModel.supportedResolutionTypes videoModel:failedStreamModel];
+    HGRecordPlaybackEngineFailure(nil,failedStreamModel,[NSError errorWithDomain:@"TTVideoEngineErrorDomain" code:-499982 userInfo:nil]);
+    FQVPlayerEngineDataResolutionItem *afterFail=[builder resolutionItemWithModel:failedStreamModel];
+    NSUInteger postErrorChoice=[afterFail finalResolutionTypeWithSupportResolutions:failedStreamModel.supportedResolutionTypes videoModel:failedStreamModel];
+    TTVideoEngineModel *healthyStreamModel=[TTVideoEngineModel new];
+    healthyStreamModel.supportedResolutionTypes=@[@1,@2,@3];
+    FQVPlayerEngineDataResolutionItem *healthyItem=[builder resolutionItemWithModel:healthyStreamModel];
+    NSUInteger healthyChoice=[healthyItem finalResolutionTypeWithSupportResolutions:healthyStreamModel.supportedResolutionTypes videoModel:healthyStreamModel];
+    Check(preErrorChoice==3 && postErrorChoice==1 && healthyChoice==3,
+        @"a TTVideoEngine stream error falls back to native resolution on retry while healthy episodes retain 1080P");
+
     FQVPlayerEngineDataResolutionItem *pending=[builder resolutionItemWithModel:model];
     HGAppearanceSet(@"player.highestQuality",@NO,nil);
     Check([pending finalResolutionTypeWithSupportResolutions:model.supportedResolutionTypes videoModel:model]==1,

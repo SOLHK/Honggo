@@ -3607,5 +3607,92 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
 
     jumpInnerWin.hidden=YES;jumpInnerWin.rootViewController=nil;jumpInnerWin.windowScene=nil;
     jumpWin.hidden=YES;jumpWin.rootViewController=nil;jumpWin.windowScene=nil;
+
+    // 1.6.6 iPad 820x1180 half-transposed hierarchy & non-zero horizontal category pager slot
+    // (3.mp4 & 4.mp4 regression: 推荐 tab at index 2 stuck at {2360,0,1180,766} with SSTabBar at {0,766,1180,54}
+    // and stale 1180-centered 9:16 vertical video / 1180-wide 16:9 horizontal video inside 820x1180 window):
+    HGAPadSceneWindowFixture *r1Win=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
+    r1Win.mockSceneBounds=CGRectMake(0,0,820,1180);
+    r1Win.frame=CGRectMake(0,0,820,1180);
+    SSRootViewController *r1Root=[SSRootViewController new];
+    r1Win.rootViewController=r1Root;
+    r1Win.hidden=NO;
+    [r1Root loadViewIfNeeded];
+    r1Root.view.frame=CGRectMake(0,0,1180,820);
+    SSTabBarController *r1Tab=[SSTabBarController new];
+    [r1Tab loadViewIfNeeded];
+    [r1Root addChildViewController:r1Tab];
+    r1Tab.view.frame=CGRectMake(0,0,1180,820);
+    [r1Root.view addSubview:r1Tab.view];
+    [r1Tab didMoveToParentViewController:r1Root];
+    r1Tab.customTabBar.frame=CGRectMake(0,766,1180,54);
+
+    SSVideoSeriesFeedViewController *r1FeedVC=[SSVideoSeriesFeedViewController new];
+    [r1FeedVC loadViewIfNeeded];
+    [r1Tab addChildViewController:r1FeedVC];
+    r1FeedVC.view.frame=CGRectMake(0,0,1180,766);
+    [r1Tab.view insertSubview:r1FeedVC.view belowSubview:r1Tab.customTabBar];
+    [r1FeedVC didMoveToParentViewController:r1Tab];
+
+    SSVideoSeriesFeedHeaderView *r1Header=[[SSVideoSeriesFeedHeaderView alloc] initWithFrame:CGRectMake(0,32,1180,44)];
+    FQRJXCategoryListContainerView *r1Pager=[[FQRJXCategoryListContainerView alloc] initWithFrame:CGRectMake(0,0,1180,766)];
+    r1Pager.currentIndex=2;
+    UIScrollView *r1PagerSV=[[UIScrollView alloc] initWithFrame:CGRectMake(0,0,1180,766)];
+    r1PagerSV.pagingEnabled=YES;
+    r1PagerSV.contentSize=CGSizeMake(3540,766);
+    r1PagerSV.contentOffset=CGPointMake(2360,0);
+    r1Pager.contentScrollView=r1PagerSV;
+    [r1Pager addSubview:r1PagerSV];
+    [r1FeedVC.view addSubview:r1Pager];
+    [r1FeedVC.view addSubview:r1Header];
+
+    FQVShortVideoListViewController *r1RecList=[FQVShortVideoListViewController new];
+    [r1RecList loadViewIfNeeded];
+    [r1FeedVC addChildViewController:r1RecList];
+    r1RecList.view.frame=CGRectMake(2360,0,1180,766);
+    [r1PagerSV addSubview:r1RecList.view];
+    [r1RecList didMoveToParentViewController:r1FeedVC];
+
+    UICollectionViewFlowLayout *r1Flow=[UICollectionViewFlowLayout new];
+    r1Flow.itemSize=CGSizeMake(1180,766);
+    FQVCollectionView *r1Col=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,1180,766) collectionViewLayout:r1Flow];
+    r1Col.contentSize=CGSizeMake(1180,1532);
+    [r1RecList.view addSubview:r1Col];
+    FQVShortVideoCell *r1Cell=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,0,1180,766)];
+    [r1Col addSubview:r1Cell];
+    FQVShortVideoPlayerCellView *r1Canvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:CGRectMake(0,0,1180,766)];
+    [r1Cell.contentView addSubview:r1Canvas];
+    FQVPlayer *r1Media=[[FQVPlayer alloc] initWithFrame:CGRectMake(0,0,1180,766)];
+    TTPlayerView *r1Render=[[TTPlayerView alloc] initWithFrame:CGRectMake(374.5625,0,430.875,766)];
+    [r1Media addSubview:r1Render];
+    [r1Canvas addSubview:r1Media];
+
+    [r1Win layoutSubviews];
+    [r1RecList viewDidLayoutSubviews];
+    Layout(r1Canvas);
+    BOOL r1HierarchyReconciled=CGRectEqualToRect(r1Root.view.frame,CGRectMake(0,0,820,1180)) &&
+        CGRectEqualToRect(r1Tab.view.frame,CGRectMake(0,0,820,1180)) &&
+        CGRectEqualToRect(r1Tab.customTabBar.frame,CGRectMake(0,1126,820,54)) &&
+        CGRectEqualToRect(r1FeedVC.view.frame,CGRectMake(0,0,820,1126)) &&
+        fabs(CGRectGetWidth(r1Header.frame)-820.0)<0.5 &&
+        CGRectEqualToRect(r1Pager.frame,CGRectMake(0,0,820,1126)) &&
+        CGRectEqualToRect(r1PagerSV.frame,CGRectMake(0,0,820,1126)) &&
+        fabs(r1PagerSV.contentOffset.x-1640.0)<1.0 &&
+        CGRectEqualToRect(r1RecList.view.frame,CGRectMake(1640,0,820,1126)) &&
+        CGRectEqualToRect(r1Col.frame,CGRectMake(0,0,820,1126)) &&
+        CGSizeEqualToSize(r1Flow.itemSize,CGSizeMake(820,1126));
+    BOOL r1VerticalRepaired=fabs(CGRectGetMidX(r1Render.frame)-410.0)<1.0 &&
+        fabs(CGRectGetHeight(r1Render.frame)-1126.0)<1.0;
+    // Also verify 4.mp4 stale 1180x663.75 16:9 letterbox scales & centers cleanly to 820x461.25:
+    r1Render.frame=CGRectMake(0,51.125,1180,663.75);
+    [r1Media videoEngineReadyToDisPlay:nil];
+    BOOL r1WideRepaired=fabs(CGRectGetWidth(r1Render.frame)-820.0)<1.0 &&
+        fabs(CGRectGetHeight(r1Render.frame)-461.25)<1.0 &&
+        fabs(CGRectGetMidY(r1Render.frame)-563.0)<1.0;
+    Check(r1HierarchyReconciled && r1VerticalRepaired && r1WideRepaired,
+        [NSString stringWithFormat:@"iPad portrait reconciles full transposed container chain + non-zero category pager slot (idx=2) + SSTabBar y=1126 and repairs both stale 1180-centered 9:16 and 1180-wide 16:9 video frames (hier=%d vert=%@ wide=%@)",
+         r1HierarchyReconciled,NSStringFromCGRect(r1Render.frame),NSStringFromCGRect(r1RecList.view.frame)]);
+    r1Win.hidden=YES;r1Win.rootViewController=nil;r1Win.windowScene=nil;
+
     HGAppearanceApply(saved161b2,nil);
 }

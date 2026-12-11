@@ -188,10 +188,12 @@ static NSError *HGAAssetError(NSString *message) {
 }
 #include "AppearanceAssets.inc"
 #include "AppearanceSelectionPill.inc"
-static char HGAPadNativeSettlementKey, HGAPadPreRotationWindowSizeKey;
+static char HGAPadNativeSettlementKey, HGAPadPreRotationWindowSizeKey, HGAPadTransitionTimestampKey;
 static CGRect HGAPadEffectiveSceneBounds(UIWindow *window);
 static BOOL HGAPadIsMainContentWindow(UIWindow *window);
 static BOOL HGAPadWindowHasNativeRotation(UIWindow *window);
+static BOOL HGAPadWindowHasTransposedChildContainers(UIWindow *window);
+static void HGAPadReconcileWindowContainerHierarchy(UIWindow *window);
 #include "AppearanceViews.inc"
 #include "AppearanceBottomLayout.inc"
 #include "AppearanceDockIcons.inc"
@@ -723,8 +725,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 if(guarded && playerCanvas && selector==@selector(willMoveToWindow:) &&
                    [argument isKindOfClass:UIWindow.class]) {
                     UIWindow *destWin=(UIWindow *)argument;
-                    if(MIN(CGRectGetWidth(destWin.bounds),CGRectGetHeight(destWin.bounds))>=600.0 &&
-                       CGRectGetWidth(destWin.bounds)>CGRectGetHeight(destWin.bounds)) {
+                    if(MIN(CGRectGetWidth(destWin.bounds),CGRectGetHeight(destWin.bounds))>=600.0) {
                         HGAPadReconcileShortVideoCellSubtree(object);
                     }
                 }
@@ -779,8 +780,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                     UIView *target=[media isKindOfClass:mediaClass] && [media isDescendantOfView:object] ? media : object;
                     UIWindow *bindWin=[(UIView *)object window];
                     if(target==media && !HGAPadViewIsInPiP(media) &&
-                       MIN(bindWin.bounds.size.width,bindWin.bounds.size.height)>=600.0 &&
-                       bindWin.bounds.size.width>bindWin.bounds.size.height) {
+                       MIN(bindWin.bounds.size.width,bindWin.bounds.size.height)>=600.0) {
                         HGAPadRepairMountedMedia(media,YES);
                     }
                     if(HGAppearanceFlag(@"player.fullscreen") && HGAPlayerLandscapeSize(bindWin.bounds.size)) {
@@ -827,7 +827,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                         HGAFeedFramesObserve(feed);
                         if (feed.window && HGAppearanceEnabled() && !HGFeedSidebarOwnsLayout(feed.window)) {
                             CFTimeInterval began = HGAFeedFramesBeginWork(feed);
-                            HGAResumeSettledHUDs(feed);
+                            HGAPruneDeferredHUDsOnDragStart(feed);
                             HGAFeedFramesEndWork(feed,began);
                         }
                     }
@@ -1028,7 +1028,10 @@ static CGRect HGAPadEffectiveSceneBounds(UIWindow *window) {
     if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad || !window.windowScene) {
         return CGRectNull;
     }
-    return window.windowScene.coordinateSpace.bounds;
+    CGRect csBounds = window.windowScene.coordinateSpace.bounds;
+    if (!CGRectIsEmpty(csBounds)) return csBounds;
+    UIScreen *screen = window.windowScene.screen;
+    return screen ? screen.bounds : csBounds;
 }
 
 static BOOL HGAPadIsMainContentWindow(UIWindow *window) {
@@ -1044,7 +1047,7 @@ static BOOL HGAPadIsMainContentWindow(UIWindow *window) {
     return (ssRoot && [rootVC isKindOfClass:ssRoot]) || (ssTab && [rootVC isKindOfClass:ssTab]);
 }
 
-static char HGAPadWindowRotationComponentsKey, HGAPadWindowAwaitingSceneSizeKey;
+static char HGAPadWindowRotationComponentsKey, HGAPadWindowAwaitingSceneSizeKey, HGAPadWindowAwaitingTimestampKey;
 
 static BOOL HGAPadWindowHasNativeRotation(UIWindow *window) {
     NSHashTable *components=objc_getAssociatedObject(window,&HGAPadWindowRotationComponentsKey);
@@ -1055,10 +1058,13 @@ static BOOL HGAPadWindowHasNativeRotation(UIWindow *window) {
     }
     NSValue *awaited=objc_getAssociatedObject(window,&HGAPadWindowAwaitingSceneSizeKey);
     if(awaited) {
+        NSNumber *awaitedSince=objc_getAssociatedObject(window,&HGAPadWindowAwaitingTimestampKey);
+        BOOL expired=(awaitedSince && CFAbsoluteTimeGetCurrent()-awaitedSince.doubleValue>1.2);
         CGSize target=awaited.CGSizeValue, scene=HGAPadEffectiveSceneBounds(window).size;
         CGSize previous=CGSizeMake(target.height,target.width);
-        if(CGSizeEqualToSize(window.bounds.size,target) && CGSizeEqualToSize(scene,previous))return YES;
+        if(!expired && CGSizeEqualToSize(window.bounds.size,target) && CGSizeEqualToSize(scene,previous))return YES;
         objc_setAssociatedObject(window,&HGAPadWindowAwaitingSceneSizeKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(window,&HGAPadWindowAwaitingTimestampKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     return NO;
 }
@@ -1079,10 +1085,12 @@ static void HGAPadSetTransitioning(id component,SEL selector,BOOL transitioning)
     if(transitioning && mountedPad) {
         if(window.bounds.size.width<window.bounds.size.height)
             HGAPadSnapshotPortraitAvoidanceForController(controller);
+        objc_setAssociatedObject(component,&HGAPadTransitionTimestampKey,@(CFAbsoluteTimeGetCurrent()),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(component,&HGAPadNativeSettlementKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(component,&HGAPadPreRotationWindowSizeKey,[NSValue valueWithCGSize:window.bounds.size],
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(window,&HGAPadWindowAwaitingSceneSizeKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(window,&HGAPadWindowAwaitingTimestampKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         NSHashTable *components=objc_getAssociatedObject(window,&HGAPadWindowRotationComponentsKey);
         if(!components) {
             components=[NSHashTable weakObjectsHashTable];
@@ -1105,6 +1113,7 @@ static void HGAPadSetTransitioning(id component,SEL selector,BOOL transitioning)
         UIViewController *live=weakController;
         id current=weakComponent;
         if(!current || objc_getAssociatedObject(current,&HGAPadNativeSettlementKey)!=settlement)return;
+        objc_setAssociatedObject(current,&HGAPadTransitionTimestampKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(current,&HGAPadNativeSettlementKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(current,&HGAPadPreRotationWindowSizeKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         UIWindow *finishedWindow=weakWindow;
@@ -1124,9 +1133,12 @@ static void HGAPadSetTransitioning(id component,SEL selector,BOOL transitioning)
            CGSizeEqualToSize(sceneBounds.size,previous) && CGSizeEqualToSize(liveWindow.bounds.size,rotated)) {
             objc_setAssociatedObject(liveWindow,&HGAPadWindowAwaitingSceneSizeKey,[NSValue valueWithCGSize:rotated],
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(liveWindow,&HGAPadWindowAwaitingTimestampKey,@(CFAbsoluteTimeGetCurrent()),
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             return;
         }
         if(CGRectIsNull(sceneBounds) || CGSizeEqualToSize(liveWindow.bounds.size,sceneBounds.size)) {
+            HGAPadReconcileWindowContainerHierarchy(liveWindow);
             HGAppearanceProcessController(live);
         }
     });
@@ -1171,6 +1183,7 @@ static void HGAPadInstallWindowSceneReconciler(void) {
                 [CATransaction begin];
                 [CATransaction setDisableActions:YES];
                 if (rootView && !CGRectEqualToRect(rootView.frame, win.bounds)) rootView.frame = win.bounds;
+                HGAPadReconcileWindowContainerHierarchy(win);
                 [rootView setNeedsLayout];
                 [CATransaction commit];
             }];
@@ -1190,8 +1203,10 @@ static void HGAPadInstallWindowSceneReconciler(void) {
                         [UIView performWithoutAnimation:^{
                             [CATransaction begin];
                             [CATransaction setDisableActions:YES];
+                            HGAPadReconcileWindowContainerHierarchy(w);
                             [w.rootViewController.viewIfLoaded setNeedsLayout];
                             [w.rootViewController.viewIfLoaded layoutIfNeeded];
+                            HGAPadReconcileWindowContainerHierarchy(w);
                             HGAppearanceRefresh();
                             [CATransaction commit];
                         }];
@@ -1275,7 +1290,11 @@ static void HGAPadInstallWindowSceneReconciler(void) {
                     // Track both portrait and landscape scene transitions so rotating
                     // landscape -> portrait -> landscape always reconciles children.
                     NSValue *last=objc_getAssociatedObject(win,&lastSceneSizeKey);
-                    if(!CGSizeEqualToSize(last.CGSizeValue,sceneBounds.size))notifySyncedScene(win,sceneBounds);
+                    if(!CGSizeEqualToSize(last.CGSizeValue,sceneBounds.size)) {
+                        notifySyncedScene(win,sceneBounds);
+                    } else if(HGAPadWindowHasTransposedChildContainers(win)) {
+                        HGAPadReconcileWindowContainerHierarchy(win);
+                    }
                 }
             }
             if (origLayout) ((void (*)(id, SEL))origLayout)(win, @selector(layoutSubviews));
@@ -2121,6 +2140,10 @@ void HGInstallAppearance(void) {
             HGAHook(dockController,@selector(viewWillAppear:),"v20@0:8B16",YES);
             HGAHook(dockController,@selector(viewDidAppear:),"v20@0:8B16",YES);
             HGAHook(dockController,@selector(viewDidLayoutSubviews),"v16@0:8",YES);
+        }
+        Class rootController=NSClassFromString(@"SSRootViewController");
+        if ([rootController isSubclassOfClass:UIViewController.class]) {
+            HGAHook(rootController,@selector(viewDidLayoutSubviews),"v16@0:8",YES);
         }
         Class splitSecondary=NSClassFromString(@"FQVSplitSecondaryViewController");
         if([splitSecondary isSubclassOfClass:UIViewController.class]) {

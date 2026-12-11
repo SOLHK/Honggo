@@ -1,4 +1,5 @@
 #import "Honggo.h"
+#import "AppearancePreferences.h"
 #import "RuntimeSupport.h"
 #import <objc/message.h>
 #include <stdatomic.h>
@@ -185,6 +186,67 @@ static void HGInstallPreDecodeBufferRepair(void) {
     }
 }
 
+static NSString *HGPlaybackExtractIdentifier(id target) {
+    if (!target) return nil;
+    const char *keys[] = {"vid", "videoId"};
+    for (NSUInteger i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        id val = HGReadObjectGetter(target, keys[i]);
+        if ([val isKindOfClass:NSString.class] && [(NSString *)val length] > 0) return (NSString *)val;
+        if ([val isKindOfClass:NSNumber.class]) return [(NSNumber *)val stringValue];
+    }
+    return nil;
+}
+
+static id HGPlaybackExtractEngineModel(id target) {
+    if (!target) return nil;
+    Class modelCls = objc_lookUpClass("TTVideoEngineModel");
+    if (modelCls && [target isKindOfClass:modelCls]) return target;
+    const char *getters[] = {"videoModel", "currentVideoModel", "videoEngineModel", "model", "videoInfo"};
+    for (NSUInteger i = 0; i < sizeof(getters) / sizeof(getters[0]); i++) {
+        id sub = HGReadObjectGetter(target, getters[i]);
+        if (!sub || sub == target) continue;
+        if (modelCls && [sub isKindOfClass:modelCls]) return sub;
+        id nested = HGReadObjectGetter(sub, "videoModel");
+        if (modelCls && [nested isKindOfClass:modelCls]) return nested;
+    }
+    return nil;
+}
+
+static char HGFailedQualityModelKey;
+static NSCache<NSString *, NSNumber *> *HGFailedQualityStreams(void) {
+    static NSCache<NSString *, NSNumber *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [NSCache new];
+        cache.countLimit = 48;
+    });
+    return cache;
+}
+
+static NSString *HGPlaybackModelIdentifier(id model) {
+    return HGPlaybackExtractIdentifier(model) ?: HGPlaybackExtractIdentifier(HGReadObjectGetter(model, "videoInfo"));
+}
+
+void HGRecordPlaybackEngineFailure(id player, id engine, id error) {
+    if (!error || !HGAppearanceFlag(@"player.highestQuality")) return;
+    id model = HGPlaybackExtractEngineModel(engine) ?: HGPlaybackExtractEngineModel(player);
+    NSString *vid = HGPlaybackModelIdentifier(model) ?: HGPlaybackExtractIdentifier(engine) ?: HGPlaybackExtractIdentifier(player);
+    if (!model && !vid) return;
+    NSNumber *time = @(NSProcessInfo.processInfo.systemUptime);
+    if (model) objc_setAssociatedObject(model, &HGFailedQualityModelKey, time, OBJC_ASSOCIATION_RETAIN);
+    if (vid) [HGFailedQualityStreams() setObject:time forKey:vid];
+}
+
+BOOL HGPlaybackModelHadEngineFailure(id model) {
+    if (!model) return NO;
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    NSNumber *time = objc_getAssociatedObject(model, &HGFailedQualityModelKey);
+    if (time && now - time.doubleValue <= 600.0) return YES;
+    NSString *vid = HGPlaybackModelIdentifier(model);
+    time = vid ? [HGFailedQualityStreams() objectForKey:vid] : nil;
+    return time && now - time.doubleValue <= 600.0;
+}
+
 static void HGClearPlayerDropFrameOptions(id player) {
     static _Thread_local BOOL clearing;
     if (!player || clearing) return;
@@ -194,10 +256,17 @@ static void HGClearPlayerDropFrameOptions(id player) {
         ((void (*)(id, SEL))objc_msgSend)(player, disableSel);
     id engine = HGReadObjectGetter(player, "videoEngine");
     SEL setOption = sel_registerName("setOptionForKey:value:");
+    SEL getOption = sel_registerName("getOptionBykey:");
     if (engine && HGClassHasMethodEncoding(object_getClass(engine), setOption, "v32@0:8q16@24")) {
+        BOOL canReadOption = HGClassHasMethodEncoding(object_getClass(engine), getOption, "@24@0:8@16");
         for (NSUInteger i = 0; i < sizeof(HGDropFrameEngineOptions) / sizeof(HGDropFrameEngineOptions[0]); i++) {
-            ((void (*)(id, SEL, NSInteger, id))objc_msgSend)(engine, setOption,
-                HGDropFrameEngineOptions[i], @0);
+            NSInteger optKey = HGDropFrameEngineOptions[i];
+            if (canReadOption) {
+                id existing = ((id (*)(id, SEL, id))objc_msgSend)(engine, getOption, @(optKey));
+                if ([existing isKindOfClass:NSNumber.class] && [(NSNumber *)existing integerValue] == 0)
+                    continue;
+            }
+            ((void (*)(id, SEL, NSInteger, id))objc_msgSend)(engine, setOption, optKey, @0);
         }
     }
     clearing = NO;
@@ -225,6 +294,7 @@ static void HGPlayerPrepareToPlay(id object, SEL selector) {
 }
 
 static void HGPlayerDidFinishError(id object, SEL selector, id engine, id error) {
+    if (error) HGRecordPlaybackEngineFailure(object, engine, error);
     if (error && HGEnhancedDiagnostics()) {
         NSError *err = [error isKindOfClass:NSError.class] ? (NSError *)error : nil;
         HGLog(@"playback.engine-error", @{

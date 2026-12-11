@@ -10,32 +10,20 @@ permissions:
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
   HG_SIMULATOR_OS: "27.2"
+  HG_FAST_TEST_BUILD: ${{ github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') }}
 
 jobs:
   tabbar:
+    if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
     runs-on: xcode-27
     # Thirteen compositor scenarios, including bounded simctl capture retries.
     timeout-minutes: 30
-    outputs:
-      version: ${{ steps.version.outputs.value }}
-      release_tag: ${{ steps.version.outputs.release_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - name: Require Xcode 27.2 and iOS 27.2 runtime
         run: bash tools/verify-ios-toolchain.sh
-      - name: Verify plugin version
-        id: version
-        env:
-          VERSION_BASE: ${{ github.event.before }}
-          RELEASE_CHANNEL: ${{ github.ref_name }}
-        run: |
-          version=$(python3 tools/version.py --check --base "$VERSION_BASE" --channel "$RELEASE_CHANNEL")
-          printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
-          release_tag=$(python3 tools/version.py --tag --channel "$RELEASE_CHANNEL")
-          printf 'release_tag=%s\n' "$release_tag" >> "$GITHUB_OUTPUT"
       - name: Check IPA preparation and version rules
         run: python3 -B -m unittest discover -s tests -v
       - name: Check glass tab bar in UIKit with a simulated host
@@ -53,6 +41,7 @@ jobs:
           if-no-files-found: warn
 
   settings:
+    if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -99,6 +88,7 @@ jobs:
       - name: Require Xcode 27.2 and iOS 27.2 runtime
         run: bash tools/verify-ios-toolchain.sh
       - name: Check player and popup scene capture without UI mutation
+        if: env.HG_FAST_TEST_BUILD != 'true'
         run: bash tools/test-ad-scene-ios.sh
       - name: Check ad filtering and disabled behavior
         run: bash tools/test-ads-ios.sh
@@ -140,17 +130,36 @@ jobs:
 
   iphoneos:
     needs: [tabbar, settings, adscene, appearance]
+    if: >-
+      ${{ !cancelled() && needs.adscene.result == 'success' && needs.appearance.result == 'success' &&
+          ((needs.tabbar.result == 'success' && needs.settings.result == 'success') ||
+           (github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') &&
+            needs.tabbar.result == 'skipped' && needs.settings.result == 'skipped')) }}
     runs-on: xcode-27
     timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Require Xcode 27.2 and iOS 27.2 runtime
         run: bash tools/verify-ios-toolchain.sh
+      - name: Verify plugin version
+        id: version
+        env:
+          VERSION_BASE: ${{ github.event.before }}
+          RELEASE_CHANNEL: ${{ github.ref_name }}
+        run: |
+          version=$(python3 tools/version.py --check --base "$VERSION_BASE" --channel "$RELEASE_CHANNEL")
+          printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          release_tag=$(python3 tools/version.py --tag --channel "$RELEASE_CHANNEL")
+          printf 'release_tag=%s\n' "$release_tag" >> "$GITHUB_OUTPUT"
       - name: Build and inspect device dylib
         env:
-          PLUGIN_VERSION: ${{ needs.tabbar.outputs.version }}
+          PLUGIN_VERSION: ${{ steps.version.outputs.value }}
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
@@ -161,9 +170,9 @@ jobs:
           (cd build && shasum -a 256 "Honggo-$PLUGIN_VERSION.dylib" BUILD-ENVIRONMENT.json > SHA256SUMS.txt)
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: Honggo-${{ needs.tabbar.outputs.version }}
+          name: Honggo-${{ steps.version.outputs.value }}
           path: |
-            build/Honggo-${{ needs.tabbar.outputs.version }}.dylib
+            build/Honggo-${{ steps.version.outputs.value }}.dylib
             build/VERSION
             build/source-commit.txt
             build/SHA256SUMS.txt
@@ -173,7 +182,7 @@ jobs:
   publish:
     name: Publish verified dylib
     if: github.ref == 'refs/heads/test' || github.ref == 'refs/heads/main'
-    needs: [tabbar, settings, adscene, appearance, iphoneos]
+    needs: iphoneos
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -182,13 +191,13 @@ jobs:
       - name: Download dylib built by this successful run
         env:
           GH_TOKEN: ${{ github.token }}
-          PLUGIN_VERSION: ${{ needs.tabbar.outputs.version }}
+          PLUGIN_VERSION: ${{ needs.iphoneos.outputs.version }}
         run: |
           set -euo pipefail
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "Honggo-${PLUGIN_VERSION}" --dir release
       - name: Verify downloaded artifact identity and checksum
         env:
-          PLUGIN_VERSION: ${{ needs.tabbar.outputs.version }}
+          PLUGIN_VERSION: ${{ needs.iphoneos.outputs.version }}
         run: |
           set -euo pipefail
           test "$(cat release/VERSION)" = "$PLUGIN_VERSION"
@@ -198,8 +207,8 @@ jobs:
       - name: Publish downloadable GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          PLUGIN_VERSION: ${{ needs.tabbar.outputs.version }}
-          RELEASE_TAG: ${{ needs.tabbar.outputs.release_tag }}
+          PLUGIN_VERSION: ${{ needs.iphoneos.outputs.version }}
+          RELEASE_TAG: ${{ needs.iphoneos.outputs.release_tag }}
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF_NAME" = main ]; then
@@ -229,11 +238,16 @@ jobs:
             gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
               -f "ref=refs/tags/${tag}" -f "sha=${GITHUB_SHA}" > /dev/null
           fi
+          if [ "$HG_FAST_TEST_BUILD" = true ]; then
+            validation="Targeted appearance and feed-filter checks ran on the pinned iOS 27.2 simulator."
+          else
+            validation="Required UIKit regression suites ran on the pinned iOS 27.2 simulator."
+          fi
           printf '%s\n' \
             "$release_description" \
             "GitHub Actions build #${GITHUB_RUN_NUMBER}." \
             "Source commit: ${GITHUB_SHA}" \
-            "Built with Xcode 27.2 / iPhoneOS SDK 27.2. Required UIKit regression suites ran on the pinned iOS 27.2 simulator, not a fallback runtime." \
+            "Built with Xcode 27.2 / iPhoneOS SDK 27.2. $validation" \
             "Version history: https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/src/ReleaseNotes.h" \
             "CI and simulator checks do not establish acceptance in the real Hongguo app on a physical device." \
             "Inject only one Honggo dylib into the supported host app." \

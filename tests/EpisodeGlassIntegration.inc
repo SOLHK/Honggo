@@ -755,6 +755,38 @@ static void RunEpisodeGlassChecks(UIView *root) {
         [symEntry removeFromSuperview];
         Check(symClean && symRestored,
             @"narrow overflowing episode pill shows whole characters with no half-cut glyphs, keeps equal left and right margins, and restores full text on disable");
+
+        // 1.6.6 watchdog regression: externally trailing-constrained AutoLayout stack inside
+        // a narrow 240pt capsule must converge cleanly without mutating UILabel text in a loop
+        // or collapsing entry bounds when child content layouts run repeatedly.
+        SSShortVideoBottomDistributionView *wdEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(80,240,240,44)];
+        SSShortVideoDistributionContentView *wdContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:wdEntry.bounds];
+        UIStackView *wdStack=[[UIStackView alloc] initWithFrame:CGRectZero];
+        wdStack.translatesAutoresizingMaskIntoConstraints=NO;
+        UILabel *wdLabel=[[UILabel alloc] initWithFrame:CGRectZero];
+        wdLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        wdLabel.text=@"观看完整短剧 · 全122集";
+        [wdStack addArrangedSubview:wdLabel];
+        [wdContent addSubview:wdStack];
+        [wdEntry addSubview:wdContent];
+        [root addSubview:wdEntry];
+        [NSLayoutConstraint activateConstraints:@[
+            [wdStack.leadingAnchor constraintEqualToAnchor:wdContent.leadingAnchor constant:36],
+            [wdStack.trailingAnchor constraintLessThanOrEqualToAnchor:wdContent.trailingAnchor constant:-28],
+            [wdStack.centerYAnchor constraintEqualToAnchor:wdContent.centerYAnchor],
+            [wdStack.heightAnchor constraintEqualToConstant:20],
+        ]];
+        NSString *wdSettledText=nil;
+        BOOL wdConverged=YES;
+        for(NSUInteger pass=0;pass<20;pass++) {
+            Layout(wdContent);Layout(wdEntry);
+            if(pass==2)wdSettledText=wdLabel.text.copy;
+            else if(pass>2 && ![wdLabel.text isEqualToString:wdSettledText ?: @""])wdConverged=NO;
+        }
+        BOOL wdValid=wdConverged && wdLabel.text.length>0 && !CGRectIsEmpty(wdEntry.bounds) && !wdLabel.hidden;
+        [wdEntry removeFromSuperview];
+        Check(wdValid,
+            @"trailing-constrained AutoLayout episode stack converges immediately across repeated child layout passes with zero watchdog text-rewrite oscillation");
     }@finally {
         [entry removeFromSuperview];[wrapper removeFromSuperview];
         HGAppearanceSet(@"player.episodeGlass",@YES,nil);

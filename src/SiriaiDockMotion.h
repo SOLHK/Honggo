@@ -220,8 +220,8 @@ static inline DKFeedSpringConfig DKFeedResolveSpringConfig(int following, int ca
                                                            double releaseSpeed, int siriai) {
     DKFeedSpringConfig cfg;
     if (following) {
-        cfg.omega0 = siriai ? 19.0 : 19.6;
-        cfg.zeta = 0.86;
+        cfg.omega0 = siriai ? 21.6 : 22.4;
+        cfg.zeta = 0.89;
         return cfg;
     }
     if (cancelReturn) {
@@ -713,10 +713,13 @@ static inline DKFeedAdvanceResult DKFeedSpringAdvance(DKFeedSpringState *s,
                                                       int *outScheduleFade) {
     if (outShouldApply) *outShouldApply = 0;
     if (outScheduleFade) *outScheduleFade = 0;
-    double now = targetTimestamp;
+    double now = (isfinite(targetTimestamp) && targetTimestamp > 0.0) ? targetTimestamp : timestamp;
     double last = s->lastFrame > 0.0 ? s->lastFrame : timestamp;
-    double dt = fmin(1.0 / 30.0, fmax(0.0, now - last));
-    s->lastFrame = now;
+    double rawDt = (isfinite(now) && isfinite(last)) ? (now - last) : 0.0;
+    double dt = (s->lastFrame <= 0.0 && rawDt <= 1e-4)
+        ? (1.0 / 120.0)
+        : fmin(1.0 / 30.0, fmax(0.0, rawDt));
+    s->lastFrame = isfinite(now) ? now : 0.0;
 
     int siriai = s->siriai ? 1 : 0;
     double goal = s->following ? s->dragTarget : (s->compact ? 1.0 : 0.0);

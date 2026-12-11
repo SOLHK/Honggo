@@ -21,6 +21,24 @@ static void HGATagFeedResolutionItem(id item,id component) {
         objc_setAssociatedObject(item,&HGAFeedResolutionLabelsKey,labels,OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
+static BOOL HGAPlaybackModelHasPlayableStream(id model,NSUInteger resolutionType) {
+    if(!model)return NO;
+    Class cls=object_getClass(model);
+    SEL infoSel=sel_registerName("videoInfoForType:");
+    Method infoMethod=class_getInstanceMethod(cls,infoSel);
+    if(infoMethod && !strcmp(method_getTypeEncoding(infoMethod),"@24@0:8Q16")) {
+        id info=((id(*)(id,SEL,NSUInteger))objc_msgSend)(model,infoSel,resolutionType);
+        if(!info)return NO;
+        SEL urlsSel=sel_registerName("allURLWithDefinitionType:transformedURL:");
+        Method urlsMethod=class_getInstanceMethod(cls,urlsSel);
+        if(urlsMethod && !strcmp(method_getTypeEncoding(urlsMethod),"@32@0:8Q16B24")) {
+            id urls=((id(*)(id,SEL,NSUInteger,BOOL))objc_msgSend)(model,urlsSel,resolutionType,NO);
+            if([urls isKindOfClass:NSArray.class] && ![(NSArray *)urls count])return NO;
+        }
+    }
+    return YES;
+}
+
 static NSUInteger HGAInitialFeedResolution(id item,NSArray *supported,id model,NSUInteger native) {
     NSDictionary *labels=objc_getAssociatedObject(item,&HGAFeedResolutionLabelsKey);
     if(!labels || !HGAppearanceFlag(@"player.highestQuality") || ![supported isKindOfClass:NSArray.class] ||
@@ -30,6 +48,9 @@ static NSUInteger HGAInitialFeedResolution(id item,NSArray *supported,id model,N
     // episode and subsequently exposes it as forceResolutionTypeNumber.
     if(HGReadObjectGetter(item,"forceResolutionTypeNumber") || HGReadObjectGetter(item,"resolutionTypeNumberWithCache"))
         return native;
+    // If a forced high-bitrate stream previously failed on TTVideoEngine, fall
+    // back to the host's native adaptive gear so retries never stall in a loop.
+    if(HGPlaybackModelHadEngineFailure(model))return native;
 
     NSInteger highest=0;
     NSUInteger choice=native;
@@ -40,9 +61,11 @@ static NSUInteger HGAInitialFeedResolution(id item,NSArray *supported,id model,N
         NSString *label=labels[identifier];
         if(![label isKindOfClass:NSString.class])continue;
         NSInteger lines=label.integerValue;
-        if(lines>highest && [label isEqualToString:[NSString stringWithFormat:@"%ldP",(long)lines]]) {
+        NSUInteger candidate=identifier.unsignedIntegerValue;
+        if(lines>highest && [label isEqualToString:[NSString stringWithFormat:@"%ldP",(long)lines]] &&
+           HGAPlaybackModelHasPlayableStream(model,candidate)) {
             highest=lines;
-            choice=identifier.unsignedIntegerValue;
+            choice=candidate;
         }
     }
     return choice;

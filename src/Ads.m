@@ -620,7 +620,22 @@ static void HGBuildKeywordFeedPage(id<HGKeywordFeedSource> source, SEL cmd, NSAr
         return;
     }
     HGLog(@"feed.plugin-request",@{@"reason":@"filtered-page-refill"});
+    NSObject *refillToken=[NSObject new];
+    __block BOOL refillSettled=NO;
+    BOOL (^claimRefill)(void)=^BOOL{
+        @synchronized(refillToken) {
+            if(refillSettled)return NO;
+            refillSettled=YES;
+            return YES;
+        }
+    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(6.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if(!claimRefill())return;
+        HGLog(@"feed.plugin-request",@{@"reason":@"filtered-page-refill-timeout"});
+        original(source,cmd,kept,beforeBuild,completion);
+    });
     [source requestLoadMoreDataWithCellId:cellId completion:^(id<HGKeywordFeedResult> result) {
+        if(!claimRefill())return;
         if (![result isKindOfClass:objc_lookUpClass("SSShortVideoRecommendOutterCellChangeResult")]) {
             // The 7.4.5 host also supplies alternate implementations of its load-more result protocol.
             Protocol *hostProtocol=objc_getProtocol("SSShortVideoRecommendOutterLoadMoreResultProtocol");

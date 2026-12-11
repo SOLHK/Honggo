@@ -471,6 +471,18 @@ static void check_scroll_geometry_eligibility(void) {
     assert(DKFeedScrollGeometryEligible(393.0, 852.0, 0.0, 393.0, 640.0, 393.0, 640.0, 393.0, 1600.0, 0.0, 0.0, 1, 240.0, 393.0) == 0);
 }
 
+static void check_wakeup_zero_dt_and_follow_responsiveness(void) {
+    DKFeedSpringState s;
+    DKFeedSpringInit(&s);
+    assert(!DKFeedSpringBeginDrag(&s, 0));
+    assert(DKFeedSpringUpdateDragTarget(&s, 0.60));
+    double progress = 0.0;
+    int apply = 0, scheduleFade = 0;
+    // First wakeup frame with targetTimestamp == timestamp must still step forward on frame 1.
+    DKFeedAdvanceResult r = DKFeedSpringAdvance(&s, 10.0, 10.0, 0, &progress, &apply, &scheduleFade);
+    assert(r == DKFeedAdvanceKeepRunning && apply == 1 && progress > 0.005);
+}
+
 int main(void) {
     check_centered_dock(440.0, 324.0, 62.0, 0.0, 83.0);
     check_centered_dock(375.0, 254.0, 62.0, 52.0, 80.0);
@@ -487,6 +499,7 @@ int main(void) {
     check_tiktok_geometry_and_detached_module();
     check_spring_material_lifecycle_and_hittest();
     check_scroll_geometry_eligibility();
+    check_wakeup_zero_dt_and_follow_responsiveness();
     puts("PASS: DYe unified harmonic spring, C1 drag coupling, sparse/diagonal swipe recovery, and Siri AI / TikTok Dock geometry");
     return 0;
 }
