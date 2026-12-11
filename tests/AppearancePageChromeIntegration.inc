@@ -3681,8 +3681,9 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         CGRectEqualToRect(r1RecList.view.frame,CGRectMake(1640,0,820,1126)) &&
         CGRectEqualToRect(r1Col.frame,CGRectMake(0,0,820,1126)) &&
         CGSizeEqualToSize(r1Flow.itemSize,CGSizeMake(820,1126));
-    BOOL r1VerticalRepaired=fabs(CGRectGetMidX(r1Render.frame)-410.0)<1.0 &&
-        fabs(CGRectGetHeight(r1Render.frame)-1126.0)<1.0;
+    CGRect r1VerticalFrame=r1Render.frame;
+    BOOL r1VerticalRepaired=fabs(CGRectGetMidX(r1VerticalFrame)-410.0)<1.0 &&
+        fabs(CGRectGetHeight(r1VerticalFrame)-1126.0)<1.0;
     // Also verify 4.mp4 stale 1180x663.75 16:9 letterbox scales & centers cleanly to 820x461.25:
     r1Render.frame=CGRectMake(0,51.125,1180,663.75);
     [r1Media videoEngineReadyToDisPlay:nil];
@@ -3690,8 +3691,12 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         fabs(CGRectGetHeight(r1Render.frame)-461.25)<1.0 &&
         fabs(CGRectGetMidY(r1Render.frame)-563.0)<1.0;
     Check(r1HierarchyReconciled && r1VerticalRepaired && r1WideRepaired,
-        [NSString stringWithFormat:@"iPad portrait reconciles full transposed container chain + non-zero category pager slot (idx=2) + SSTabBar y=1126 and repairs both stale 1180-centered 9:16 and 1180-wide 16:9 video frames (hier=%d vert=%@ wide=%@)",
-         r1HierarchyReconciled,NSStringFromCGRect(r1Render.frame),NSStringFromCGRect(r1RecList.view.frame)]);
+        [NSString stringWithFormat:@"iPad portrait repairs stale containers and video frames on category page 2 (root=%@ tab=%@ dock=%@ feed=%@ header=%@ pager=%@ scroll=%@ offset=%@ list=%@ collection=%@ item=%@ vertical=%@ wide=%@)",
+         NSStringFromCGRect(r1Root.view.frame),NSStringFromCGRect(r1Tab.view.frame),
+         NSStringFromCGRect(r1Tab.customTabBar.frame),NSStringFromCGRect(r1FeedVC.view.frame),NSStringFromCGRect(r1Header.frame),
+         NSStringFromCGRect(r1Pager.frame),NSStringFromCGRect(r1PagerSV.frame),NSStringFromCGPoint(r1PagerSV.contentOffset),
+         NSStringFromCGRect(r1RecList.view.frame),NSStringFromCGRect(r1Col.frame),NSStringFromCGSize(r1Flow.itemSize),
+         NSStringFromCGRect(r1VerticalFrame),NSStringFromCGRect(r1Render.frame)]);
     r1Win.hidden=YES;r1Win.rootViewController=nil;r1Win.windowScene=nil;
 
     HGAppearanceApply(saved161b2,nil);

@@ -3550,13 +3550,14 @@ static NSInteger HGAPadResolvePagerIndexForListView(UIView *pager,UIView *listRo
     }
     CGFloat x=listRoot.frame.origin.x;
     if(fabs(x)<1.5)return 0;
-    if(curW>=600.0) {
-        double q=round(x/curW);
-        if(q>=0.0 && q<=32.0 && fabs(x-q*curW)<2.5)return (NSInteger)llround(q);
-    }
-    if(supW>=600.0) {
-        double q=round(x/supW);
-        if(q>=0.0 && q<=32.0 && fabs(x-q*supW)<2.5)return (NSInteger)llround(q);
+    // UIKit can resize the page and its scroll view before updating the old
+    // horizontal origin. In that case, try the previous orientation's stride.
+    CGFloat strides[]={curW,supW,CGRectGetHeight(pager.window.bounds)};
+    for(NSUInteger i=0;i<sizeof(strides)/sizeof(strides[0]);i++) {
+        CGFloat stride=strides[i];
+        if(stride<600.0)continue;
+        NSInteger index=(NSInteger)llround(x/stride);
+        if(index>=0 && index<=32 && fabs(x-index*stride)<2.5)return index;
     }
     return NSNotFound;
 }
@@ -3664,25 +3665,23 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
             if(pagerCls && [anc isKindOfClass:pagerCls]){pagerAnc=anc;break;}
             if(anc==listRoot.window)break;
         }
-        if(pagerAnc)HGAPadReconcileCategoryPagerContainer(pagerAnc);
+        BOOL isCategoryPage=pagerAnc && rootParent==HGAPadCategoryPagerScrollView(pagerAnc);
+        if(isCategoryPage)HGAPadReconcileCategoryPagerContainer(pagerAnc);
         CGFloat supW=CGRectGetWidth(rootParent.bounds),supH=CGRectGetHeight(rootParent.bounds);
         CGFloat curW=CGRectGetWidth(listRoot.frame),curH=CGRectGetHeight(listRoot.frame);
         if(MIN(supW,supH)>=600.0 && fabs(supW-supH)>2.0 &&
            fabs(listRoot.frame.origin.y)<1.5 && curW>=600.0 && curH>=500.0) {
-            BOOL isHorizPager=[rootParent isKindOfClass:UIScrollView.class] &&
-                (((UIScrollView *)rootParent).pagingEnabled || pagerAnc!=nil);
-            BOOL needsSizeFix=(fabs(curW-supW)>2.0 || fabs(curH-supH)>2.0) &&
-                (fabs(curW-supH)<2.0 || fabs(curH-supW)<2.0 || isHorizPager ||
-                 fabs(HGAPadPageHeight(supW,supH,curH)-supH)<2.0);
-            if(isHorizPager) {
+            if(isCategoryPage) {
                 NSInteger pageIdx=HGAPadResolvePagerIndexForListView(pagerAnc,listRoot,curW,supW);
                 if(pageIdx!=NSNotFound && pageIdx>=0) {
                     CGRect targetF=CGRectMake((CGFloat)pageIdx*supW,0,supW,supH);
-                    if(needsSizeFix || fabs(listRoot.frame.origin.x-targetF.origin.x)>1.5) {
+                    if(fabs(curW-supW)>2.0 || fabs(curH-supH)>2.0 ||
+                       fabs(listRoot.frame.origin.x-targetF.origin.x)>1.5) {
                         [UIView performWithoutAnimation:^{ listRoot.frame=targetF; }];
                     }
                 }
-            } else if(fabs(listRoot.frame.origin.x)<1.0 && needsSizeFix) {
+            } else if(fabs(listRoot.frame.origin.x)<1.0 && fabs(listRoot.frame.origin.y)<1.0 &&
+                      (fabs(curW-supH)<2.0 || fabs(curH-supW)<2.0)) {
                 [UIView performWithoutAnimation:^{ listRoot.frame=rootParent.bounds; }];
             }
         }
@@ -4442,7 +4441,7 @@ static BOOL HGAPadViewHasTransposedFullFrame(UIView *view,CGFloat winW,CGFloat w
 static BOOL HGAPadWindowHasTransposedChildContainers(UIWindow *window) {
     if(!window || HGFeedSidebarOwnsLayout(window) || HGAPadWindowHasNativeRotation(window))return NO;
     CGFloat winW=CGRectGetWidth(window.bounds),winH=CGRectGetHeight(window.bounds);
-    if(MIN(winW,winH)<600.0 || fabs(winW-winH)<=2.0)return NO;
+    if(winW<600.0 || winH-winW<=2.0)return NO;
     UIView *rootView=window.rootViewController.viewIfLoaded;
     if(HGAPadViewHasTransposedFullFrame(rootView,winW,winH))return YES;
     Class tabBarCls=objc_lookUpClass("SSTabBar");
@@ -4503,7 +4502,6 @@ static void HGAPadReconcileWindowContainerHierarchy(UIWindow *window) {
             HGAPadCollectChildControllers(rootVC,controllers,0);
             Class tabCtrlCls=objc_lookUpClass("SSTabBarController");
             Class feedCtrlCls=objc_lookUpClass("SSVideoSeriesFeedViewController");
-            Class listCtrlCls=objc_lookUpClass("FQVShortVideoListViewController");
             Class tabBarCls=objc_lookUpClass("SSTabBar");
             Class pagerCls=objc_lookUpClass("FQRJXCategoryListContainerView");
 
@@ -4568,12 +4566,6 @@ static void HGAPadReconcileWindowContainerHierarchy(UIWindow *window) {
                             [node setNeedsLayout];
                         }
                     }
-                }
-            }
-            for(UIViewController *vc in controllers) {
-                if(listCtrlCls && [vc isKindOfClass:listCtrlCls] && vc.isViewLoaded && vc.view.window==window) {
-                    if(!HGAPadNativeListRotation(vc))
-                        HGAPadReconcileShortVideoListGeometry(vc,nil);
                 }
             }
             [CATransaction commit];
