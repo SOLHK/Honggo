@@ -599,15 +599,12 @@ static void HGAUpdateBottomLayoutForView(UIView *view) {
             BOOL feedPaging=feed.tracking || feed.dragging || feed.decelerating ||
                 feed.contentSize.height>feedH+1.0 ||
                 fabs(feed.contentOffset.y-round(feed.contentOffset.y/feedH)*feedH)>0.5;
-            UIView *coordHost=feed.superview ?: control.window.rootViewController.view ?: control.window;
-            if(onPageSlot && feedPaging && coordHost) {
-                CGRect hostDock=HGADockRectInView(coordHost);
-                if(!CGRectIsNull(hostDock) && !CGRectIsEmpty(hostDock)) {
-                    CGRect viewportInHost=[feed convertRect:feed.bounds toView:coordHost];
-                    CGRect controlInCanvas=[control convertRect:control.bounds toView:canvas];
-                    dock=CGRectOffset(hostDock,
-                        -(CGRectGetMinX(viewportInHost)+CGRectGetMinX(controlInCanvas)),
-                        -(CGRectGetMinY(viewportInHost)+CGRectGetMinY(controlInCanvas)));
+            if(onPageSlot && feedPaging) {
+                // Convert the dock to the HUD's coordinates, then remove only
+                // the transient displacement of this page from the viewport.
+                CGRect movingDock=HGADockRectInView(control);
+                if(!CGRectIsNull(movingDock) && !CGRectIsEmpty(movingDock)) {
+                    dock=CGRectOffset(movingDock,0,CGRectGetMinY(canvasInFeed)-CGRectGetMinY(feed.bounds));
                     pagingSlotDock=YES;
                 }
             }
