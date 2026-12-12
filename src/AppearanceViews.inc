@@ -1876,8 +1876,6 @@ static BOOL HGAPadNativeListRotation(UIViewController *controller) {
     if(![controller isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")])return NO;
     id component=HGReadObjectGetter(HGReadObjectGetter(controller,"listPlayer"),"vcComponent");
     if(!component)return NO;
-    NSNumber *started=objc_getAssociatedObject(component,&HGAPadTransitionTimestampKey);
-    if(started && CFAbsoluteTimeGetCurrent()-started.doubleValue>1.2)return NO;
     if(objc_getAssociatedObject(component,&HGAPadNativeSettlementKey))return YES;
     BOOL transitioning=NO;
     return HGABoolGetter(component,@"isTransitioning",&transitioning) && transitioning;
@@ -3527,6 +3525,17 @@ static CGRect HGAPadAvoidanceFrame(id component,id model,CGRect defaultFrame,CGR
     return result;
 }
 
+// A nested feed can receive collection layout before the channel pager or
+// scene has turned. Never project a child measurement back onto its parent.
+static BOOL HGAPadHomeViewportReady(UIWindow *window) {
+    if(!window)return NO;
+    CGSize size=window.bounds.size;
+    if(MIN(size.width,size.height)<600.0 || fabs(size.width-size.height)<=2.0)return NO;
+    if(HGFeedSidebarOwnsLayout(window) || HGAPadWindowHasNativeRotation(window))return NO;
+    CGRect scene=HGAPadEffectiveSceneBounds(window);
+    return !CGRectIsNull(scene) && CGSizeEqualToSize(scene.size,size);
+}
+
 static CGSize (*HGAPadOriginalVideoSize)(id,SEL);
 static CGSize HGAPadVideoSize(id component, SEL selector) {
     CGSize native=HGAPadOriginalVideoSize(component,selector);
@@ -3538,9 +3547,16 @@ static CGSize HGAPadVideoSize(id component, SEL selector) {
        HGAPadNativeListRotation(owner))return native;
     UIView *root=owner.viewIfLoaded;
     CGSize size=root.bounds.size;
-    if(!root.window || !CGSizeEqualToSize(root.window.bounds.size,size) || MIN(size.width,size.height)<600 ||
-       (fabs(native.width-size.width)>2 && fabs(native.width-size.height)>2))return native;
-    CGFloat height=HGAPadPageHeight(size.width,size.height,native.height);
+    CGSize viewport=root.window.bounds.size;
+    if(!root.window || MIN(size.width,size.height)<600)return native;
+    BOOL nested=HGAAncestorNamed(root,@"FQRJXCategoryListContainerView")!=nil;
+    if(nested) {
+        if(!HGAPadHomeViewportReady(root.window) || fabs(viewport.width-size.width)>2 ||
+           viewport.height-size.height < -2 || viewport.height-size.height>120)return native;
+    } else if(!CGSizeEqualToSize(viewport,size))return native;
+    if(fabs(native.width-viewport.width)>2 && fabs(native.width-viewport.height)>2)return native;
+    CGFloat height=nested ? HGAPadFeedPageHeight(viewport.width,viewport.height,size.height,native.height) :
+        HGAPadPageHeight(size.width,size.height,native.height);
     // The native scroll component also uses videoSize to calculate its
     // proposed offset by episode index. Keep that stride in step with UIKit.
     if(fabs(height-native.height)>2 ||
@@ -3572,12 +3588,6 @@ static NSInteger HGAPadResolvePagerIndexForListView(UIView *pager,UIView *listRo
             [(NSDictionary *)dict enumerateKeysAndObjectsUsingBlock:^(id key,id obj,BOOL *stop) {
                 UIView *v=[obj isKindOfClass:UIViewController.class] ? [(UIViewController *)obj viewIfLoaded] : nil;
                 if(!v && [obj isKindOfClass:UIView.class])v=(UIView *)obj;
-                if(!v) {
-                    SEL lvSel=sel_registerName("listView");
-                    Method m=class_getInstanceMethod(object_getClass(obj),lvSel);
-                    if(m && !strcmp(method_getTypeEncoding(m),"@16@0:8"))
-                        v=((id(*)(id,SEL))objc_msgSend)(obj,lvSel);
-                }
                 if(v==listRoot && [key respondsToSelector:@selector(integerValue)]) {
                     matched=[key integerValue];
                     *stop=YES;
@@ -3600,94 +3610,70 @@ static NSInteger HGAPadResolvePagerIndexForListView(UIView *pager,UIView *listRo
     return NSNotFound;
 }
 
+// Only the settled Home controller owns horizontal page geometry. In
+// particular, an intermediate offset during a native channel switch must not
+// be snapped to currentIndex by a vertical list's layoutSubviews.
 static void HGAPadReconcileCategoryPagerContainer(UIView *pager) {
-    if(!pager.superview || !CGAffineTransformIsIdentity(pager.transform))return;
-    UIWindow *win=pager.window;
-    if(win && (HGFeedSidebarOwnsLayout(win) || HGAPadWindowHasNativeRotation(win)))return;
-    CGRect supBounds=pager.superview.bounds;
-    CGFloat supW=CGRectGetWidth(supBounds),supH=CGRectGetHeight(supBounds);
-    if(MIN(supW,supH)<600.0 || fabs(supW-supH)<=2.0)return;
-    [UIView performWithoutAnimation:^{
-        CGFloat pOriginX=pager.frame.origin.x,pOriginY=pager.frame.origin.y;
-        CGFloat pW=CGRectGetWidth(pager.frame),pH=CGRectGetHeight(pager.frame);
-        CGSize windowSize=win.bounds.size;
-        CGFloat oldHeight=fabs(windowSize.width-supW)<=2.0 ? windowSize.width : supW;
-        CGFloat newHeight=fabs(windowSize.width-supW)<=2.0 ? windowSize.height : supH;
-        if(fabs(pOriginX)<2.0 && pW>=600.0 && pH>=400.0 &&
-           (!win || fabs(pW-CGRectGetHeight(win.bounds))<2.5 || fabs(pH-CGRectGetWidth(win.bounds))<=120.0)) {
-            // The enclosing feed already reserves space for the tab bar.
-            CGFloat targetPH=fabs(pOriginY)<2.0 ?
-                MIN(supH,HGAPadPageHeight(oldHeight,newHeight,pH)) : MAX(400.0,supH-pOriginY);
-            if(fabs(pW-supW)>2.0 || fabs(pH-targetPH)>2.0) {
-                pager.frame=CGRectMake(0,pOriginY,supW,targetPH);
-                [pager setNeedsLayout];
-            }
+    UIScrollView *scroll=HGAPadCategoryPagerScrollView(pager);
+    if(!scroll || scroll.tracking || scroll.dragging || scroll.decelerating ||
+       !CGAffineTransformIsIdentity(pager.transform) || !CGAffineTransformIsIdentity(scroll.transform))return;
+    CGSize window=pager.window.bounds.size, parent=pager.superview.bounds.size;
+    if(fabs(parent.width-window.width)>2 || parent.height<500 || parent.height>window.height+2)return;
+    CGFloat width=window.width, oldWidth=window.height;
+    CGRect frame=pager.frame;
+    if(fabs(frame.origin.x)>2 || frame.origin.y<0 || frame.size.height<400 ||
+       (fabs(frame.size.width-width)>2 && fabs(frame.size.width-oldWidth)>2))return;
+    CGFloat height=HGAPadFeedPageHeight(width,window.height,parent.height-frame.origin.y,frame.size.height);
+    if(height<400)return;
+    BOOL oldPager=fabs(frame.size.width-oldWidth)<=2 || fabs(frame.size.height-height)>2;
+    BOOL oldScroll=fabs(scroll.bounds.size.width-oldWidth)<=2;
+    CGFloat offset=scroll.contentOffset.x;
+    CGFloat extent=scroll.contentSize.width;
+    NSInteger active=NSNotFound;
+    SEL indexSelector=sel_registerName("currentIndex");
+    if(HGAMethodHasEncoding(object_getClass(pager),indexSelector,"q16@0:8"))
+        active=((NSInteger(*)(id,SEL))objc_msgSend)(pager,indexSelector);
+    else if(oldScroll)active=(NSInteger)llround(offset/oldWidth);
+    BOOL oldOffset=active!=NSNotFound && HGAPadMatchesPreviousSlot(offset,oldWidth,width,active);
+    if(oldPager)pager.frame=CGRectMake(0,frame.origin.y,width,height);
+    if(fabs(scroll.frame.origin.x)>2 || fabs(scroll.frame.origin.y)>2)return;
+    CGFloat scrollHeight=HGAPadFeedPageHeight(width,window.height,height,scroll.bounds.size.height);
+    if((oldScroll || fabs(scroll.bounds.size.width-width)<=2) &&
+       (fabs(scroll.bounds.size.width-width)>2 || fabs(scroll.bounds.size.height-scrollHeight)>2))
+        scroll.frame=CGRectMake(0,0,width,scrollHeight);
+    if(fabs(scroll.bounds.size.width-width)>2)return;
+    if([scroll isKindOfClass:UICollectionView.class]) {
+        UICollectionViewLayout *layout=((UICollectionView *)scroll).collectionViewLayout;
+        if([layout isKindOfClass:UICollectionViewFlowLayout.class]) {
+            UICollectionViewFlowLayout *flow=(UICollectionViewFlowLayout *)layout;
+            if(fabs(flow.itemSize.width-oldWidth)<=2)flow.itemSize=scroll.bounds.size;
         }
-        CGFloat targetW=CGRectGetWidth(pager.bounds),targetH=CGRectGetHeight(pager.bounds);
-        if(MIN(targetW,targetH)<500.0)return;
-        UIScrollView *sv=HGAPadCategoryPagerScrollView(pager);
-        if(!sv)return;
-        CGFloat oldSVW=CGRectGetWidth(sv.frame),oldSVH=CGRectGetHeight(sv.frame);
-        NSInteger activeIdx=NSNotFound;
-        SEL idxSel=sel_registerName("currentIndex");
-        Method im=class_getInstanceMethod(object_getClass(pager),idxSel);
-        if(im && !strcmp(method_getTypeEncoding(im),"q16@0:8")) {
-            activeIdx=((NSInteger(*)(id,SEL))objc_msgSend)(pager,idxSel);
+    } else {
+        for(UIView *page in scroll.subviews) {
+            CGRect f=page.frame;
+            if(f.size.height<400 || fabs(f.origin.y)>2 || !CGAffineTransformIsIdentity(page.transform) ||
+               (fabs(f.size.width-width)>2 && fabs(f.size.width-oldWidth)>2))continue;
+            NSInteger index=HGAPadResolvePagerIndexForListView(pager,page,f.size.width,width);
+            if(index==NSNotFound)continue;
+            BOOL oldX=HGAPadMatchesPreviousSlot(f.origin.x,oldWidth,width,index);
+            if(!oldX && fabs(f.origin.x-index*width)>2)continue;
+            CGFloat pageHeight=HGAPadFeedPageHeight(width,window.height,scroll.bounds.size.height,f.size.height);
+            if(oldX || fabs(f.size.width-width)>2 || fabs(f.size.height-pageHeight)>2)
+                page.frame=CGRectMake(index*width,0,width,pageHeight);
         }
-        if((activeIdx==NSNotFound || activeIdx<0) && oldSVW>=600.0) {
-            activeIdx=MAX(0,(NSInteger)llround(sv.contentOffset.x/oldSVW));
+        // Preserve a native extent that has already adopted the new stride.
+        NSInteger count=(NSInteger)llround(extent/oldWidth);
+        if(count>0 && fabs(extent-count*oldWidth)<=2 && fabs(remainder(extent,width))>2) {
+            CGSize content=CGSizeMake(count*width,scroll.bounds.size.height);
+            if(!CGSizeEqualToSize(scroll.contentSize,content))scroll.contentSize=content;
+        } else if(fabs(scroll.contentSize.height-width)<=120 &&
+                  fabs(scroll.contentSize.height-scroll.bounds.size.height)>2 && scroll.pagingEnabled) {
+            scroll.contentSize=CGSizeMake(scroll.contentSize.width,scroll.bounds.size.height);
         }
-        if(fabs(sv.frame.origin.x)<2.0 && fabs(sv.frame.origin.y)<2.0 &&
-           (fabs(oldSVW-targetW)>2.0 || fabs(oldSVH-targetH)>2.0)) {
-            sv.frame=pager.bounds;
-            [sv setNeedsLayout];
-        }
-        if([sv isKindOfClass:UICollectionView.class]) {
-            UICollectionView *cv=(UICollectionView *)sv;
-            UICollectionViewFlowLayout *fl=[cv.collectionViewLayout isKindOfClass:UICollectionViewFlowLayout.class] ?
-                (UICollectionViewFlowLayout *)cv.collectionViewLayout : nil;
-            if(fl && fl.itemSize.width>=500.0 &&
-               (fabs(fl.itemSize.width-targetW)>2.0 || fabs(fl.itemSize.height-targetH)>2.0)) {
-                fl.itemSize=CGSizeMake(targetW,targetH);
-                [fl invalidateLayout];
-            }
-        } else {
-            CGFloat oldContentW=sv.contentSize.width;
-            CGFloat strideGuess=(oldSVW>=600.0 && fabs(oldSVW-targetW)>2.0) ? oldSVW : (win ? (fabs(targetW-CGRectGetWidth(win.bounds))<=2.0 ? CGRectGetHeight(win.bounds) : oldSVW) : oldSVW);
-            NSInteger maxPageIdx=-1;
-            for(UIView *pageView in sv.subviews) {
-                CGFloat pw=CGRectGetWidth(pageView.frame),ph=CGRectGetHeight(pageView.frame);
-                if(pw<500.0 || ph<400.0 || fabs(pageView.frame.origin.y)>2.0)continue;
-                NSInteger pIdx=HGAPadResolvePagerIndexForListView(pager,pageView,pw,targetW);
-                if(pIdx==NSNotFound)continue;
-                if(pIdx>maxPageIdx)maxPageIdx=pIdx;
-                CGRect desired=CGRectMake((CGFloat)pIdx*targetW,0,targetW,targetH);
-                if(fabs(CGRectGetMinX(pageView.frame)-CGRectGetMinX(desired))>1.0 ||
-                   fabs(pw-targetW)>2.0 || fabs(ph-targetH)>2.0) {
-                    pageView.frame=desired;
-                    [pageView setNeedsLayout];
-                }
-            }
-            if(oldContentW>=600.0 && strideGuess>=600.0) {
-                double rawCount=round(oldContentW/strideGuess);
-                if(rawCount>=1.0 && rawCount<=32.0 && fabs(oldContentW-rawCount*strideGuess)<4.0) {
-                    NSInteger totalPages=MAX((NSInteger)llround(rawCount),maxPageIdx+1);
-                    CGSize desiredContent=CGSizeMake((CGFloat)totalPages*targetW,targetH);
-                    if(fabs(sv.contentSize.width-desiredContent.width)>2.0 ||
-                       fabs(sv.contentSize.height-desiredContent.height)>2.0) {
-                        sv.contentSize=desiredContent;
-                    }
-                } else if(maxPageIdx>=0 && sv.contentSize.width<((CGFloat)(maxPageIdx+1)*targetW)-2.0) {
-                    sv.contentSize=CGSizeMake((CGFloat)(maxPageIdx+1)*targetW,targetH);
-                }
-            }
-        }
-        if(sv.pagingEnabled && activeIdx!=NSNotFound && activeIdx>=0 && !sv.dragging && !sv.decelerating) {
-            CGFloat expectedX=(CGFloat)activeIdx*targetW;
-            if(fabs(sv.contentOffset.x-expectedX)>2.0)
-                [sv setContentOffset:CGPointMake(expectedX,sv.contentOffset.y) animated:NO];
-        }
-    }];
+    }
+    if(scroll.pagingEnabled && oldOffset && active*width<=scroll.contentSize.width-width+2 &&
+       fabs(scroll.contentOffset.x-active*width)>2)
+        [scroll setContentOffset:CGPointMake(active*width,scroll.contentOffset.y) animated:NO];
 }
 
 static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, UICollectionView *mountedFeed) {
@@ -3696,32 +3682,19 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
     // orientation animation has restored player and offset updates.
     if(!listRoot || HGAPadNativeListRotation(controller))return;
     UIView *rootParent=listRoot.superview;
-    UIView *pagerAnc=nil;
-    if(rootParent) {
-        Class pagerCls=objc_lookUpClass("FQRJXCategoryListContainerView");
-        for(UIView *anc=rootParent;anc;anc=anc.superview) {
-            if(pagerCls && [anc isKindOfClass:pagerCls]){pagerAnc=anc;break;}
-            if(anc==listRoot.window)break;
-        }
-        BOOL isCategoryPage=pagerAnc && rootParent==HGAPadCategoryPagerScrollView(pagerAnc);
-        if(isCategoryPage)HGAPadReconcileCategoryPagerContainer(pagerAnc);
+    UIView *pagerAnc=HGAAncestorNamed(listRoot,@"FQRJXCategoryListContainerView");
+    CGSize windowSize=listRoot.window.bounds.size;
+    if(pagerAnc) {
+        if(!HGAPadHomeViewportReady(listRoot.window) || fabs(listRoot.bounds.size.width-windowSize.width)>2 ||
+           fabs(pagerAnc.bounds.size.width-windowSize.width)>2 ||
+           windowSize.height-listRoot.bounds.size.height < -2 || windowSize.height-listRoot.bounds.size.height>120)return;
+    } else if(rootParent) {
         CGFloat supW=CGRectGetWidth(rootParent.bounds),supH=CGRectGetHeight(rootParent.bounds);
         CGFloat curW=CGRectGetWidth(listRoot.frame),curH=CGRectGetHeight(listRoot.frame);
         if(MIN(supW,supH)>=600.0 && fabs(supW-supH)>2.0 &&
-           fabs(listRoot.frame.origin.y)<1.5 && curW>=600.0 && curH>=500.0) {
-            if(isCategoryPage) {
-                NSInteger pageIdx=HGAPadResolvePagerIndexForListView(pagerAnc,listRoot,curW,supW);
-                if(pageIdx!=NSNotFound && pageIdx>=0) {
-                    CGRect targetF=CGRectMake((CGFloat)pageIdx*supW,0,supW,supH);
-                    if(fabs(curW-supW)>2.0 || fabs(curH-supH)>2.0 ||
-                       fabs(listRoot.frame.origin.x-targetF.origin.x)>1.5) {
-                        [UIView performWithoutAnimation:^{ listRoot.frame=targetF; }];
-                    }
-                }
-            } else if(fabs(listRoot.frame.origin.x)<1.0 && fabs(listRoot.frame.origin.y)<1.0 &&
-                      (fabs(curW-supH)<2.0 || fabs(curH-supW)<2.0)) {
-                [UIView performWithoutAnimation:^{ listRoot.frame=rootParent.bounds; }];
-            }
+           fabs(listRoot.frame.origin.x)<1.0 && fabs(listRoot.frame.origin.y)<1.0 &&
+           curW>=600.0 && curH>=500.0 && (fabs(curW-supH)<2.0 || fabs(curH-supW)<2.0)) {
+            [UIView performWithoutAnimation:^{ listRoot.frame=rootParent.bounds; }];
         }
     }
     CGFloat targetW=CGRectGetWidth(listRoot.bounds),targetRootH=CGRectGetHeight(listRoot.bounds);
@@ -3756,10 +3729,9 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
             if(HGAOwner(col)!=controller)continue;
             CGFloat oldW=CGRectGetWidth(col.frame),oldH=CGRectGetHeight(col.frame);
             if(fabs(col.frame.origin.x)>=1.0 || fabs(col.frame.origin.y)>=1.0 || oldW<600.0 || oldH<500.0)continue;
-            CGFloat targetH=HGAPadPageHeight(targetW,targetRootH,oldH);
-            CGSize windowSize=listRoot.window.bounds.size;
-            if(pagerAnc && fabs(windowSize.width-targetW)<=2.0 && fabs(oldW-windowSize.height)<=2.0)
-                targetH=MIN(targetRootH,HGAPadPageHeight(windowSize.width,windowSize.height,oldH));
+            CGFloat viewportH=pagerAnc ? windowSize.height : targetRootH;
+            CGFloat targetH=pagerAnc ? HGAPadFeedPageHeight(targetW,viewportH,targetRootH,oldH) :
+                HGAPadPageHeight(targetW,targetRootH,oldH);
             CGFloat oldStride=oldH;
             CGPoint oldOffset=col.contentOffset;
             UICollectionViewLayout *layout=col.collectionViewLayout;
@@ -3779,13 +3751,17 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                 objc_setAssociatedObject(col,&pendingPageOffsetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
             BOOL canInvalidate=objc_getAssociatedObject(col,&invalidatedPageSizeKey)==nil;
+            // The host may publish the previous frame again while applying
+            // attributes. Never invalidate this same feed from its own layout
+            // twice for a single target. The controller owns the final pass.
+            if(pagerAnc && mountedFeed && resize && !canInvalidate)continue;
             BOOL updateFlow=flow && (resize || canInvalidate) && flow.itemSize.width>=600 && flow.itemSize.height>=500 &&
                 (fabs(flow.itemSize.width-targetW)>2 || fabs(flow.itemSize.height-targetH)>2);
             if(updateFlow && fabs(oldH-targetH)<=2)oldStride=flow.itemSize.height;
             BOOL mutated=updateFlow || resize;
             if(newViewport && lastSize && fabs(oldStride-targetH)<=2 &&
-               fabs(lastSize.CGSizeValue.width-targetRootH)<=2 &&
-               fabs(HGAPadPageHeight(targetW,targetRootH,lastSize.CGSizeValue.height)-targetH)<=2)
+               fabs(lastSize.CGSizeValue.width-viewportH)<=2 &&
+               fabs(HGAPadPageHeight(targetW,viewportH,lastSize.CGSizeValue.height)-targetH)<=2)
                 oldStride=lastSize.CGSizeValue.height;
             if(newViewport)objc_setAssociatedObject(col,&lastPageSizeKey,[NSValue valueWithCGSize:targetSize],
                                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -3796,7 +3772,7 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                 NSIndexPath *first=[NSIndexPath indexPathForItem:0 inSection:0];
                 CGSize cached=[layout layoutAttributesForItemAtIndexPath:first].size;
                 if(cached.width>=600 && cached.height>=500 && fabs(cached.height-targetH)>2 &&
-                   fabs(HGAPadPageHeight(targetW,targetRootH,cached.height)-targetH)<=2) {
+                   fabs(HGAPadPageHeight(targetW,viewportH,cached.height)-targetH)<=2) {
                     oldStride=cached.height;
                     mutated=YES;
                 }
@@ -4258,16 +4234,9 @@ void HGAppearanceProcessController(UIViewController *controller) {
     HGAApplying=YES;
     @try {
         if(!HGAControllers)HGAControllers=[NSHashTable weakObjectsHashTable];[HGAControllers addObject:controller];
-        if([controller isKindOfClass:objc_lookUpClass("SSRootViewController")]) {
-            UIWindow *rootWin=controller.viewIfLoaded.window;
-            if(rootWin && !HGFeedSidebarOwnsLayout(rootWin))
-                HGAPadReconcileWindowContainerHierarchy(rootWin);
-            return;
-        }
         if([controller isKindOfClass:objc_lookUpClass("SSTabBarController")]) {
             UIWindow *tabWin=controller.viewIfLoaded.window;
             if(HGFeedSidebarOwnsLayout(tabWin))return;
-            if(tabWin)HGAPadReconcileWindowContainerHierarchy(tabWin);
             UIView *bar=HGAViewGetter(controller,"customTabBar",controller.view);
             if(bar)HGAppearanceLayoutDock(bar,controller);
             if(tabWin) {
@@ -4282,8 +4251,6 @@ void HGAppearanceProcessController(UIViewController *controller) {
         }
         if([controller isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")]) {
             UIView *listRoot=controller.viewIfLoaded;
-            if(listRoot.window && !HGFeedSidebarOwnsLayout(listRoot.window))
-                HGAPadReconcileWindowContainerHierarchy(listRoot.window);
             HGAPadReconcileShortVideoListGeometry(controller,nil);
             if(listRoot.window) {
                 for(UIView *managed in HGAManaged.allObjects) {
@@ -4297,39 +4264,6 @@ void HGAppearanceProcessController(UIViewController *controller) {
         }
         if([controller isKindOfClass:objc_lookUpClass("SSVideoSeriesFeedViewController")]) {
             UIView *feedView=controller.viewIfLoaded;
-            if(feedView.window && !HGFeedSidebarOwnsLayout(feedView.window))
-                HGAPadReconcileWindowContainerHierarchy(feedView.window);
-            if(feedView.superview) {
-                CGFloat supW=CGRectGetWidth(feedView.superview.bounds),supH=CGRectGetHeight(feedView.superview.bounds);
-                CGFloat curW=CGRectGetWidth(feedView.frame),curH=CGRectGetHeight(feedView.frame);
-                if(MIN(supW,supH)>=600.0 && fabs(supW-supH)>2.0 &&
-                   fabs(feedView.frame.origin.x)<1.5 && fabs(feedView.frame.origin.y)<1.5 &&
-                   curW>=600.0 && curH>=500.0 && (!feedView.window || !HGAPadWindowHasNativeRotation(feedView.window))) {
-                    CGFloat targetFH=HGAPadPageHeight(supW,supH,curH);
-                    if((fabs(curW-supH)<2.0 || fabs(curH-supW)<2.0) &&
-                       (fabs(curW-supW)>2.0 || fabs(curH-targetFH)>2.0)) {
-                        [UIView performWithoutAnimation:^{
-                            feedView.frame=CGRectMake(0,0,supW,targetFH);
-                        }];
-                    }
-                }
-            }
-            CGFloat feedW=CGRectGetWidth(feedView.bounds);
-            if(feedW>=600.0) {
-                Class pagerCls=objc_lookUpClass("FQRJXCategoryListContainerView");
-                for(UIView *node in HGADescendants(feedView,16)) {
-                    if(pagerCls && [node isKindOfClass:pagerCls]) {
-                        HGAPadReconcileCategoryPagerContainer(node);
-                    } else if(HGAIsHeaderView(node) && fabs(node.frame.origin.x)<2.0 &&
-                              CGRectGetWidth(node.frame)>=600.0 && fabs(CGRectGetWidth(node.frame)-feedW)>2.0 &&
-                              (!feedView.window || fabs(CGRectGetWidth(node.frame)-CGRectGetHeight(feedView.window.bounds))<2.5)) {
-                        [UIView performWithoutAnimation:^{
-                            CGRect hf=node.frame;hf.size.width=feedW;node.frame=hf;
-                            [node setNeedsLayout];
-                        }];
-                    }
-                }
-            }
             for(UIView *node in HGADescendants(feedView,16)) {
                 if(HGAIsHeaderView(node) && !node.hidden) {
                     if(!deferredViews)deferredViews=[NSMutableArray array];
@@ -4476,139 +4410,77 @@ static BOOL HGAPadViewHasTransposedFullFrame(UIView *view,CGFloat winW,CGFloat w
     return transposedW || transposedH;
 }
 
-static BOOL HGAPadWindowHasTransposedChildContainers(UIWindow *window) {
-    if(!window || HGFeedSidebarOwnsLayout(window) || HGAPadWindowHasNativeRotation(window))return NO;
-    CGFloat winW=CGRectGetWidth(window.bounds),winH=CGRectGetHeight(window.bounds);
-    if(MIN(winW,winH)<600.0 || fabs(winH-winW)<=2.0)return NO;
-    CGRect scene=HGAPadEffectiveSceneBounds(window);
-    if(!CGRectIsNull(scene) && !CGSizeEqualToSize(scene.size,window.bounds.size))return NO;
-    UIView *rootView=window.rootViewController.viewIfLoaded;
-    if(HGAPadViewHasTransposedFullFrame(rootView,winW,winH))return YES;
-    Class tabBarCls=objc_lookUpClass("SSTabBar");
-    Class pagerCls=objc_lookUpClass("FQRJXCategoryListContainerView");
-    for(UIView *node in HGADescendants(rootView ?: window,28)) {
-        if(tabBarCls && [node isKindOfClass:tabBarCls]) {
-            CGRect bf=node.frame;
-            if(fabs(bf.origin.x)<2.0 && bf.size.height>=44.0 && bf.size.height<=110.0) {
-                if(fabs(bf.size.width-winH)<2.5 || (fabs(CGRectGetMaxY(bf)-winW)<2.5 && CGRectGetMinY(bf)<winW))
-                    return YES;
-            }
-            continue;
-        }
-        if(pagerCls && [node isKindOfClass:pagerCls]) {
-            if(HGAPadViewHasTransposedFullFrame(node,winW,winH))return YES;
-            UIScrollView *sv=HGAPadCategoryPagerScrollView(node);
-            if(sv && (fabs(CGRectGetWidth(sv.bounds)-winH)<2.5 || fabs(CGRectGetHeight(sv.bounds)-winW)<2.5))
-                return YES;
-            for(UIView *page in sv.subviews) {
-                if(CGRectGetWidth(page.frame)>=600.0 &&
-                   (fabs(CGRectGetWidth(page.frame)-winH)<2.5 || fabs(CGRectGetHeight(page.frame)-winW)<2.5))
-                    return YES;
-            }
-            continue;
-        }
-        if(HGAPadViewHasTransposedFullFrame(node,winW,winH))return YES;
+// Follow only the mounted Home branch. A pushed series can keep the
+// previous tab controller alive while its own collection is rotating.
+static UIViewController *HGAPadMountedHomeFeed(UIViewController *controller) {
+    if(!controller.isViewLoaded || !HGAVisible(controller.viewIfLoaded))return nil;
+    if([controller isKindOfClass:objc_lookUpClass("SSVideoSeriesFeedViewController")])return controller;
+    if([controller isKindOfClass:UINavigationController.class])
+        return HGAPadMountedHomeFeed(((UINavigationController *)controller).visibleViewController);
+    if([controller isKindOfClass:UITabBarController.class])
+        return HGAPadMountedHomeFeed(((UITabBarController *)controller).selectedViewController);
+    for(UIViewController *child in controller.childViewControllers) {
+        UIViewController *feed=HGAPadMountedHomeFeed(child);
+        if(feed)return feed;
     }
-    return NO;
-}
-
-static void HGAPadCollectChildControllers(UIViewController *vc,NSMutableArray<UIViewController *> *out,NSUInteger depth) {
-    if(!vc || depth>12 || [out containsObject:vc])return;
-    [out addObject:vc];
-    for(UIViewController *child in vc.childViewControllers)
-        HGAPadCollectChildControllers(child,out,depth+1);
+    return nil;
 }
 
 static void HGAPadReconcileWindowContainerHierarchy(UIWindow *window) {
     static BOOL reconcilingWindowTree=NO;
-    if(reconcilingWindowTree || !window || !NSThread.isMainThread)return;
-    if(!HGAPadIsMainContentWindow(window) || !HGAPadWindowHasTransposedChildContainers(window))return;
-    CGFloat winW=CGRectGetWidth(window.bounds),winH=CGRectGetHeight(window.bounds);
-    if(MIN(winW,winH)<600.0 || fabs(winW-winH)<=2.0)return;
-    UIViewController *rootVC=window.rootViewController;
-    if(!rootVC || !rootVC.isViewLoaded)return;
+    if(reconcilingWindowTree || !NSThread.isMainThread || !HGAPadIsMainContentWindow(window) ||
+       !HGAPadHomeViewportReady(window))return;
+    UIViewController *root=window.rootViewController;
+    UIViewController *home=HGAPadMountedHomeFeed(root);
+    UIView *feed=home.viewIfLoaded;
+    if(!feed || feed.window!=window || ![feed isDescendantOfView:root.viewIfLoaded] ||
+       home.transitionCoordinator)return;
+
+    CGFloat width=window.bounds.size.width,height=window.bounds.size.height;
+    // Walk outermost first. Never resize a parent scroll view while processing
+    // a child layout callback, or toggle the widths of unrelated controllers.
+    NSMutableArray<UIView *> *path=[NSMutableArray array];
+    for(UIView *view=feed;view && view!=window;view=view.superview) {
+        if(!CGAffineTransformIsIdentity(view.transform))return;
+        [path addObject:view];
+        if(view==root.viewIfLoaded)break;
+    }
     reconcilingWindowTree=YES;
     @try {
         [UIView performWithoutAnimation:^{
-            [CATransaction begin];
-            [CATransaction setDisableActions:YES];
-            UIView *rootView=rootVC.view;
-            if(fabs(rootView.frame.origin.x)<1.5 && fabs(rootView.frame.origin.y)<1.5 &&
-               !CGRectEqualToRect(rootView.frame,window.bounds)) {
-                rootView.frame=window.bounds;
-                [rootView setNeedsLayout];
+            for(UIView *view in path.reverseObjectEnumerator) {
+                if([view isKindOfClass:UIScrollView.class] ||
+                   !HGAPadViewHasTransposedFullFrame(view,width,height))continue;
+                CGFloat available=view==root.viewIfLoaded ? height : view.superview.bounds.size.height;
+                CGFloat target=HGAPadFeedPageHeight(width,height,available,view.frame.size.height);
+                if(target>=500)view.frame=CGRectMake(0,0,width,target);
             }
-            NSMutableArray<UIViewController *> *controllers=[NSMutableArray array];
-            HGAPadCollectChildControllers(rootVC,controllers,0);
-            Class tabCtrlCls=objc_lookUpClass("SSTabBarController");
-            Class feedCtrlCls=objc_lookUpClass("SSVideoSeriesFeedViewController");
-            Class tabBarCls=objc_lookUpClass("SSTabBar");
-            Class pagerCls=objc_lookUpClass("FQRJXCategoryListContainerView");
-
-            for(UIViewController *vc in controllers) {
-                if(!vc.isViewLoaded)continue;
-                UIView *v=vc.view;
-                if(!v || v.window!=window)continue;
-                // Reconcile full-window intermediate wrappers (e.g. UINavigationController /
-                // UILayoutContainerView / UIViewControllerWrapperView / SSTabBarController)
-                for(UIView *anc=v;anc && anc!=rootView && anc!=window;anc=anc.superview) {
-                    if(!anc.superview || anc==v)continue;
-                    CGFloat aw=CGRectGetWidth(anc.superview.bounds),ah=CGRectGetHeight(anc.superview.bounds);
-                    if(fabs(aw-winW)<=2.0 && fabs(ah-winH)<=2.0 && HGAPadViewHasTransposedFullFrame(anc,winW,winH)) {
-                        CGFloat targetAH=HGAPadPageHeight(winW,winH,CGRectGetHeight(anc.frame));
-                        anc.frame=CGRectMake(0,0,winW,targetAH);
-                        [anc setNeedsLayout];
-                    }
+            for(UIViewController *parent=home.parentViewController;parent;parent=parent.parentViewController) {
+                if(![parent isKindOfClass:objc_lookUpClass("SSTabBarController")])continue;
+                UIView *container=parent.viewIfLoaded;
+                UIView *bar=HGAViewGetter(parent,"customTabBar",container);
+                if(!bar) {
+                    for(UIView *sub in container.subviews)
+                        if([sub isKindOfClass:objc_lookUpClass("SSTabBar")]){bar=sub;break;}
                 }
-                BOOL isFullWindowVC=[vc isKindOfClass:UINavigationController.class] ||
-                    [vc isKindOfClass:UITabBarController.class] ||
-                    (tabCtrlCls && [vc isKindOfClass:tabCtrlCls]);
-                if(isFullWindowVC && v.superview &&
-                   fabs(CGRectGetWidth(v.superview.bounds)-winW)<=2.0 &&
-                   fabs(CGRectGetHeight(v.superview.bounds)-winH)<=2.0 &&
-                   HGAPadViewHasTransposedFullFrame(v,winW,winH)) {
-                    v.frame=v.superview.bounds;
-                    [v setNeedsLayout];
-                }
-                if((tabCtrlCls && [vc isKindOfClass:tabCtrlCls]) || [vc isKindOfClass:UITabBarController.class]) {
-                    UIView *bar=HGAViewGetter(vc,"customTabBar",v);
-                    if(!bar && tabBarCls) {
-                        for(UIView *sub in v.subviews)
-                            if([sub isKindOfClass:tabBarCls]){bar=sub;break;}
-                    }
-                    if(bar && bar.superview==v && CGAffineTransformIsIdentity(bar.transform)) {
-                        CGRect bf=bar.frame;
-                        CGFloat barH=CGRectGetHeight(bf);
-                        BOOL staleTransposedBar=fabs(bf.origin.x)<2.0 && barH>=44.0 && barH<=110.0 &&
-                            (fabs(bf.size.width-winH)<2.5 ||
-                             (fabs(CGRectGetMaxY(bf)-winW)<2.5 && CGRectGetMinY(bf)<winW));
-                        if(staleTransposedBar) {
-                            bar.frame=CGRectMake(0,winH-barH,winW,barH);
-                            [bar setNeedsLayout];
-                        }
-                    }
-                }
-                if(feedCtrlCls && [vc isKindOfClass:feedCtrlCls] && v.superview) {
-                    CGFloat supW=CGRectGetWidth(v.superview.bounds),supH=CGRectGetHeight(v.superview.bounds);
-                    if(fabs(supW-winW)<=2.0 && HGAPadViewHasTransposedFullFrame(v,supW,supH)) {
-                        CGFloat targetFH=HGAPadPageHeight(supW,supH,CGRectGetHeight(v.frame));
-                        v.frame=CGRectMake(0,0,supW,targetFH);
-                        [v setNeedsLayout];
-                    }
-                    CGFloat fw=CGRectGetWidth(v.bounds);
-                    for(UIView *node in HGADescendants(v,16)) {
-                        if(pagerCls && [node isKindOfClass:pagerCls]) {
-                            HGAPadReconcileCategoryPagerContainer(node);
-                        } else if(HGAIsHeaderView(node) && fabs(node.frame.origin.x)<2.0 &&
-                                  CGRectGetWidth(node.frame)>=600.0 && fabs(CGRectGetWidth(node.frame)-fw)>2.0 &&
-                                  fabs(CGRectGetWidth(node.frame)-winH)<2.5) {
-                            CGRect hf=node.frame;hf.size.width=fw;node.frame=hf;
-                            [node setNeedsLayout];
-                        }
-                    }
+                CGRect frame=bar.frame;
+                if(bar.superview==container && CGAffineTransformIsIdentity(bar.transform) &&
+                   fabs(frame.origin.x)<2 && frame.size.height>=44 && frame.size.height<=110 &&
+                   (fabs(frame.size.width-height)<2 || fabs(CGRectGetMaxY(frame)-width)<2))
+                    bar.frame=CGRectMake(0,height-frame.size.height,width,frame.size.height);
+                break;
+            }
+            if(fabs(feed.bounds.size.width-width)>2)return;
+            for(UIView *node in HGADescendants(feed,16)) {
+                if([node isKindOfClass:objc_lookUpClass("FQRJXCategoryListContainerView")]) {
+                    HGAPadReconcileCategoryPagerContainer(node);
+                } else if(HGAIsHeaderView(node) && fabs(node.frame.origin.x)<2 &&
+                          fabs(node.frame.size.width-height)<2 && CGAffineTransformIsIdentity(node.transform)) {
+                    CGRect frame=node.frame;
+                    frame.size.width=width;
+                    node.frame=frame;
                 }
             }
-            [CATransaction commit];
         }];
     } @finally {
         reconcilingWindowTree=NO;

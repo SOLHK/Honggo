@@ -3646,7 +3646,11 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [r1FeedVC.view addSubview:r1Pager];
     [r1FeedVC.view addSubview:r1Header];
 
-    FQVShortVideoListViewController *r1RecList=[FQVShortVideoListViewController new];
+    HGAPadRotationListFixture *r1RecList=[HGAPadRotationListFixture new];
+    r1RecList.listPlayer=[HGAPadRotationPlayerFixture new];
+    FQVShortVideoListVCViewControllerComponent *homeRotation=[FQVShortVideoListVCViewControllerComponent new];
+    homeRotation.viewController=r1RecList;
+    r1RecList.listPlayer.vcComponent=homeRotation;
     [r1RecList loadViewIfNeeded];
     [r1FeedVC addChildViewController:r1RecList];
     r1RecList.view.frame=CGRectMake(2360,0,1180,766);
@@ -3709,6 +3713,37 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
           CGSizeEqualToSize(r1Canvas.bounds.size,CGSizeMake(1180,766)),
           [NSString stringWithFormat:@"iPad landscape fullscreen return keeps the selected feed full width (list=%@ offset=%@ canvas=%@)",
            NSStringFromCGRect(r1RecList.view.frame),NSStringFromCGPoint(r1PagerSV.contentOffset),NSStringFromCGRect(r1Canvas.frame)]);
+    // The outer feed's channel and vertical page have different bottom
+    // reservations. Reproduce width-first rotation after switching episodes.
+    homeRotation.isTransitioning=YES;
+    r1Win.frame=CGRectMake(0,0,820,1180);
+    r1Col.frame=CGRectMake(0,0,820,760);
+    r1Flow.itemSize=CGSizeMake(1180,760);
+    r1PagerSV.contentOffset=CGPointMake(2360,0);
+    [r1RecList viewDidLayoutSubviews];
+    BOOL nativeOwnsPage=r1Col.bounds.size.height==760 && r1PagerSV.contentOffset.x==2360;
+    r1Win.mockSceneBounds=CGRectMake(0,0,820,1180);
+    homeRotation.isTransitioning=NO;
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,false);
+    [r1Win layoutSubviews];
+    [r1RecList viewDidLayoutSubviews];
+    FQVShortVideoListVCUIComponent *homeSize=[FQVShortVideoListVCUIComponent new];
+    homeSize.viewController=r1RecList;
+    homeSize.nativeVideoSize=CGSizeMake(1180,760);
+    Check(nativeOwnsPage && CGSizeEqualToSize(r1Col.bounds.size,CGSizeMake(820,1120)) &&
+          CGSizeEqualToSize(homeSize.videoSize,r1Col.bounds.size) &&
+          CGSizeEqualToSize(r1Flow.itemSize,r1Col.bounds.size) && fabs(r1PagerSV.contentOffset.x-1640)<1,
+          @"outer Home rotates back to portrait with one Dock reservation and the current channel intact");
+    // A header tap may animate the horizontal offset while currentIndex still
+    // names the old page. Child layout must never drive the pager backwards.
+    r1PagerSV.contentOffset=CGPointMake(1100,0);
+    for(NSUInteger pass=0;pass<8;pass++) {
+        [r1RecList viewDidLayoutSubviews];
+        [r1FeedVC viewDidLayoutSubviews];
+        Layout(r1Col);
+    }
+    Check(fabs(r1PagerSV.contentOffset.x-1100)<1 && r1Col.bounds.size.height==1120,
+          @"child layout cannot reenter channel selection or shrink the same video page again");
     r1Win.hidden=YES;r1Win.rootViewController=nil;r1Win.windowScene=nil;
 
     HGAppearanceApply(saved161b2,nil);
