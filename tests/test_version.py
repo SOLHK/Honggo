@@ -142,6 +142,9 @@ class PluginVersionTest(unittest.TestCase):
         subprocess.run([shutil.which("bash"), str(tools_dir / "build-ios.sh")],
                        env=environment, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         arguments = arguments_file.read_text(encoding="utf-8").splitlines()
+        self.assertIn("codesign", arguments)
+        self.assertIn("--verify", arguments)
+        self.assertNotIn("-Wl,-no_adhoc_codesign", arguments)
         self.assertIn("-Wl,-current_version,1.1.15", arguments)
         self.assertNotIn("-Wl,-current_version,1.1.15-R1", arguments)
         self.assertTrue(any(value.endswith("/Honggo-1.1.15-R1.dylib") for value in arguments))

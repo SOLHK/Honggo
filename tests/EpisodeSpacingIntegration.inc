@@ -610,6 +610,74 @@ static void RunEpisodeSpacingChecks(UIView *root) {
             fabs(drawnW-CGRectGetWidth(capInProg))<1.5 && fabs(drawnMidX-CGRectGetMidX(capInProg))<1.5,
             @"iPad landscape Home feed progress bar scales and centers its rail to match the centered episode capsule instead of spanning full width");
         padWin.hidden=YES;
+
+        // 1.6.6 regression (图二左边红圈跳一下): paging FQVCollectionView cell where
+        // SSShortVideoOutterSeriesInfoView lays out SSShortVideoAboveLeftContainerView and
+        // SSShortVideoOutterSeriesLeftContainerView AFTER control's initial layout pass must
+        // immediately lift all left groups by the settled Dock-cleared lift during mid-swipe
+        // (offset=80) and keep the exact same Y centers on settle (offset=866) with 0.0pt jump.
+        UIWindow *swipeWin=[[UIWindow alloc] initWithFrame:CGRectMake(0,0,440,956)];
+        swipeWin.rootViewController=[UIViewController new];
+        swipeWin.hidden=NO;
+        SSTabBar *swipeDock=[[SSTabBar alloc] initWithFrame:CGRectMake(0,872,440,84)];
+        NSArray<NSString *> *swipeTabTitles=@[@"首页",@"剧场",@"商城",@"我的"];
+        for(NSUInteger ti=0;ti<swipeTabTitles.count;ti++) {
+            UIControl *tb=[[UIControl alloc] initWithFrame:CGRectMake(ti*110,0,110,62)];
+            UILabel *tl=[[UILabel alloc] initWithFrame:tb.bounds];tl.text=swipeTabTitles[ti];
+            [tb addSubview:tl];
+            [tb addTarget:action action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
+            [swipeDock.contentView addSubview:tb];
+        }
+        [swipeWin.rootViewController.view addSubview:swipeDock];
+        FQVCollectionView *swipeFeed=[[FQVCollectionView alloc]
+            initWithFrame:CGRectMake(0,0,440,866)
+            collectionViewLayout:[UICollectionViewFlowLayout new]];
+        swipeFeed.contentSize=CGSizeMake(440,866*3);
+        [swipeWin.rootViewController.view insertSubview:swipeFeed belowSubview:swipeDock];
+        FQVShortVideoPlayerCellView *nextPageCanvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:CGRectMake(0,866,440,866)];
+        FQVShortVideoVPlayerOutterMultiSeriesControlView *nextHud=[[FQVShortVideoVPlayerOutterMultiSeriesControlView alloc] initWithFrame:nextPageCanvas.bounds];
+        SSShortVideoOutterSeriesInfoView *nextInfo=[[SSShortVideoOutterSeriesInfoView alloc] initWithFrame:CGRectMake(0,0,440,822)];
+        SSShortVideoAboveLeftContainerView *aboveLeft=[[SSShortVideoAboveLeftContainerView alloc] initWithFrame:CGRectZero];
+        SSShortVideoOutterSeriesLeftContainerView *seriesLeft=[[SSShortVideoOutterSeriesLeftContainerView alloc] initWithFrame:CGRectZero];
+        [nextInfo addSubview:aboveLeft];[nextInfo addSubview:seriesLeft];
+        FQVShortVideoBaseInsertView *nextWrap=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(0,822,440,44)];
+        SSShortVideoBottomDistributionView *nextEp=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(22,0,396,44)];
+        [nextWrap addSubview:nextEp];
+        FQVShortVideoProgressView *nextProg=[[FQVShortVideoProgressView alloc] initWithFrame:CGRectMake(0,841,440,30)];
+        UIView *nextRail=[[UIView alloc] initWithFrame:CGRectMake(16,22,408,2)];
+        [nextProg setValue:nextRail forKey:@"progressBarBackgroundView"];[nextProg addSubview:nextRail];
+        [nextHud setValue:nextWrap forKey:@"insertAboveProgressView"];
+        [nextHud setValue:nextProg forKey:@"progressContainer"];
+        [nextHud addSubview:nextInfo];[nextHud addSubview:nextWrap];[nextHud addSubview:nextProg];
+        [nextPageCanvas addSubview:nextHud];[swipeFeed addSubview:nextPageCanvas];
+        HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"dock.height":@62,
+            @"dock.lift":@0,@"player.separateProgress":@"show"},nil);
+        HGAppearanceLayoutDock(swipeDock,nil);Layout(swipeDock);
+        swipeFeed.contentOffset=CGPointMake(0,80);
+        // Pass 1: control lays out while AboveLeft/OutterSeriesLeft are still CGRectZero (infoGroups==0).
+        Layout(nextHud);
+        // Pass 2: OutterSeriesInfoView populates left metadata frames mid-swipe.
+        aboveLeft.frame=CGRectMake(16,658,312,32);
+        seriesLeft.frame=CGRectMake(16,702,312,80);
+        Layout(nextInfo);
+        CGFloat midAboveY=aboveLeft.center.y,midSeriesY=seriesLeft.center.y;
+        CGFloat midWrapY=nextWrap.center.y,midProgY=nextProg.center.y;
+        CGFloat midProgLift=(841.0+15.0)-midProgY;
+        CGFloat expectedLift=11.0+midProgLift;
+        // Settle onto nextPageCanvas at offset=866: zero post-settle jump allowed!
+        swipeFeed.contentOffset=CGPointMake(0,866);
+        Layout(nextHud);Layout(nextInfo);
+        BOOL invariantAcrossSwipe=midProgLift>0.5 &&
+            fabs(midAboveY-(658.0+16.0-expectedLift))<0.5 &&
+            fabs(midSeriesY-(702.0+40.0-expectedLift))<0.5 &&
+            fabs(aboveLeft.center.y-midAboveY)<0.01 &&
+            fabs(seriesLeft.center.y-midSeriesY)<0.01 &&
+            fabs(nextWrap.center.y-midWrapY)<0.01 &&
+            fabs(nextProg.center.y-midProgY)<0.01;
+        [swipeDock removeFromSuperview];
+        swipeWin.hidden=YES;
+        Check(invariantAcrossSwipe,
+            @"left metadata groups lift immediately on OutterSeriesInfoView layout and maintain invariant Dock-cleared Y positions from mid-swipe through settle with zero jump");
     } @finally {
         [screen removeFromSuperview];
         HGAppearanceApply(@{@"enabled":@YES,@"player.separateProgress":@"show",@"layout.episodes.y":@0,

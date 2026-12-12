@@ -326,11 +326,13 @@ static CGFloat HGADockControlHeight(UIView *bar) {
     return height-MIN(MAX(0,height-44),MIN(bar.safeAreaInsets.bottom,14));
 }
 static CGRect HGADockRectInView(UIView *coordinateView) {
-    if(!HGAppearanceDockEnabled() || !coordinateView.window)return CGRectNull;
+    UIWindow *coordWindow=[coordinateView isKindOfClass:UIWindow.class] ?
+        (UIWindow *)coordinateView : coordinateView.window;
+    if(!HGAppearanceDockEnabled() || !coordWindow)return CGRectNull;
     CGRect result=CGRectNull;
     for(UIView *bar in HGABars.allObjects) {
         HGAAppearanceDock *dock=objc_getAssociatedObject(bar,&HGADockKey);
-        if(dock.window!=coordinateView.window || !HGAVisible(dock))continue;
+        if(dock.window!=coordWindow || !HGAVisible(dock))continue;
         if([dock usesFeedMotion] && !CGRectIsEmpty(dock.feedCapsuleAtRest)) {
             CGRect rest=dock.feedCapsuleAtRest;
             if(!dock.extra.hidden && !CGRectIsEmpty(dock.feedExtraAtRest))rest=CGRectUnion(rest,dock.feedExtraAtRest);

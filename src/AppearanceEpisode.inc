@@ -915,6 +915,41 @@ static CGRect HGAEpisodeItemInkRect(UIView *v,CGRect baseFrame,UIView *entry,CGR
     return CGRectOffset(inEntry,-glassFrame.origin.x,-glassFrame.origin.y);
 }
 
+static BOOL HGAEpisodeViewHasPillStyling(UIView *anc) {
+    if(!anc)return NO;
+    CGRect b=anc.bounds;
+    if(CGRectGetHeight(b)<=0 || CGRectGetHeight(b)>26.0 ||
+       CGRectGetWidth(b)<=0 || CGRectGetWidth(b)>112.0)return NO;
+    if((anc.backgroundColor && CGColorGetAlpha(anc.backgroundColor.CGColor)>0.02) ||
+       (anc.layer.backgroundColor && CGColorGetAlpha(anc.layer.backgroundColor)>0.02) ||
+       anc.layer.cornerRadius>0.5 || anc.layer.borderWidth>0.1)return YES;
+    for(CALayer *sub in anc.layer.sublayers) {
+        if(!sub.delegate && ([sub isKindOfClass:CAGradientLayer.class] || [sub isKindOfClass:CAShapeLayer.class] ||
+           (sub.backgroundColor && CGColorGetAlpha(sub.backgroundColor)>0.02)))return YES;
+    }
+    for(UIView *sib in anc.subviews) {
+        if([sib isKindOfClass:UIImageView.class] && !sib.hidden && sib.alpha>0.01 &&
+           CGRectGetWidth(sib.bounds)>=CGRectGetWidth(b)*0.70)return YES;
+    }
+    return NO;
+}
+
+static UIView *HGAEpisodeBadgeWrapper(UIView *label,UIView *entry,UIView *content,NSArray<UIView *> *textNodes) {
+    if(!label || !entry)return nil;
+    Class titleClass=objc_lookUpClass("SSShortVideoBottomDistributionTextView");
+    UIView *best=nil;
+    for(UIView *anc=label.superview;anc && anc!=entry && anc!=content;anc=anc.superview) {
+        if([anc isKindOfClass:UIStackView.class] || (titleClass && [anc isKindOfClass:titleClass]))break;
+        if(!HGAEpisodeViewHasPillStyling(anc))continue;
+        BOOL soleText=YES;
+        for(UIView *other in textNodes) {
+            if(other!=label && [other isDescendantOfView:anc]){soleText=NO;break;}
+        }
+        if(soleText)best=anc;
+    }
+    return best;
+}
+
 static BOOL HGAEpisodeStackContainsText(UIView *stack) {
     for(UIView *desc in HGADescendants(stack,24)) {
         if(desc==stack)continue;
@@ -1121,6 +1156,18 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
     UIView *content=HGAViewGetter(entry,"contentView",entry) ?: HGAViewGetter(entry,"defaultContentView",entry);
     UIView *nativeGlyph=HGAViewGetter(content,"imageView",content);
     UIView *nativeArrow=HGAViewGetter(content,"arrowImageView",content);
+    NSArray<UIView *> *textSnapshots=[inlineItems copy];
+    NSMapTable<UIView *,UIView *> *badgeWrapByLabel=[NSMapTable weakToStrongObjectsMapTable];
+    NSHashTable<UIView *> *badgeWrappers=[NSHashTable weakObjectsHashTable];
+    if(textSnapshots.count>=2) {
+        for(UIView *txt in textSnapshots) {
+            UIView *wrap=HGAEpisodeBadgeWrapper(txt,entry,content,textSnapshots);
+            if(wrap && (!nativeGlyph || ![nativeGlyph isDescendantOfView:wrap])) {
+                [badgeWrapByLabel setObject:wrap forKey:txt];
+                [badgeWrappers addObject:wrap];
+            }
+        }
+    }
     BOOL waitingForTitle=!inlineItems.count;
     if(waitingForTitle && (!nativeGlyph || ![candidateIcons containsObject:(UIImageView *)nativeGlyph])) {
         HGARestoreEpisodeLabels(entry);
@@ -1128,6 +1175,11 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
     }
     UIImageView *trailingIcon=nil;
     for(UIImageView *icon in candidateIcons) {
+        BOOL insideBadge=NO;
+        for(UIView *wrap in badgeWrappers) {
+            if([icon isDescendantOfView:wrap]){insideBadge=YES;break;}
+        }
+        if(insideBadge)continue;
         if(waitingForTitle && icon!=nativeGlyph)continue;
         HGAEpisodeForegroundState *old=[byView objectForKey:icon];
         CGRect baseFrame=(old && old.ownsFrame && CGRectEqualToRect(icon.frame,old.appliedFrame)) ? old.sourceFrame : icon.frame;
@@ -1193,7 +1245,9 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         if(!s.ownsHidden || !stack.hidden)s.sourceHidden=stack.hidden;
         if(!s.ownsClips || !stack.clipsToBounds)s.sourceClips=stack.clipsToBounds;
         CGRect inGlass=CGRectOffset([stack.superview convertRect:s.sourceFrame toView:entry],-glassFrame.origin.x,-glassFrame.origin.y);
-        if(CGRectGetMinX(inGlass)>=glassW-4.0 && CGRectGetWidth(inGlass)<=36.0 &&
+        if((CGRectGetMinX(inGlass)>=glassW-4.0 ||
+            (CGRectGetMinX(inGlass)>=glassW*0.68 && CGRectGetMaxX(inGlass)>rightLimit+0.5)) &&
+           CGRectGetWidth(inGlass)<=64.0 &&
            ![leadGlyph isDescendantOfView:stack] && !HGAEpisodeStackContainsText(stack)) {
             s.ownsHidden=YES;
             if(!stack.hidden)stack.hidden=YES;
@@ -1216,7 +1270,9 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         UIView *item=inlineItems[idx];
         BOOL inStack=HGAEpisodeTopStackContainer(item,entry)!=nil ||
             HGAAncestorNamed(item,@"SSShortVideoBottomDistributionTextView")!=nil;
-        BOOL nextIsIcon=(idx+1<inlineItems.count) && [inlineItems[idx+1] isKindOfClass:UIImageView.class];
+        UIView *nextItem=(idx+1<inlineItems.count) ? inlineItems[idx+1] : nil;
+        BOOL nextIsIconOrBadge=nextItem && ([nextItem isKindOfClass:UIImageView.class] ||
+            [badgeWrapByLabel objectForKey:nextItem]!=nil);
         if([item isKindOfClass:UIImageView.class]) {
             UIImageView *icon=(UIImageView *)item;
             HGAEpisodeForegroundState *s=[byView objectForKey:icon] ?: [HGAEpisodeForegroundState new];
@@ -1235,7 +1291,7 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
             }
             if(s.ownsHidden && icon.hidden)icon.hidden=s.sourceHidden;
             s.ownsHidden=NO;
-            if(!inStack) {
+            if(!inStack && HGAEpisodeCanResizeFrame(icon)) {
                 CGRect targetInEntry=CGRectOffset(inGlass,glassFrame.origin.x,glassFrame.origin.y);
                 CGRect targetFrame=[icon.superview convertRect:targetInEntry fromView:entry];
                 s.appliedFrame=targetFrame;s.ownsFrame=YES;
@@ -1268,6 +1324,52 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         NSString *baseText=s.sourceText;
         NSString *full=baseRich.length ? baseRich.string : baseText;
 
+        UIView *badgeWrap=hasVisibleText ? [badgeWrapByLabel objectForKey:lbl] : nil;
+        if(badgeWrap) {
+            HGAEpisodeForegroundState *bs=[byView objectForKey:badgeWrap] ?: [HGAEpisodeForegroundState new];
+            bs.view=badgeWrap;
+            if(!bs.ownsFrame || !CGRectEqualToRect(badgeWrap.frame,bs.appliedFrame))bs.sourceFrame=badgeWrap.frame;
+            if(!bs.ownsHidden || !badgeWrap.hidden)bs.sourceHidden=badgeWrap.hidden;
+            CGRect wrapInEntry=[badgeWrap.superview convertRect:bs.sourceFrame toView:entry];
+            CGRect wrapInGlass=CGRectOffset(wrapInEntry,-glassFrame.origin.x,-glassFrame.origin.y);
+            CGFloat natTextW=HGAEpisodeRenderedSingleLineWidth(lbl,baseRich,baseText);
+            CGFloat padW=MAX(8.0,CGRectGetWidth(wrapInGlass)-natTextW);
+            CGFloat pillW=MAX(CGRectGetWidth(wrapInGlass),ceil(natTextW+padW));
+            CGFloat availBadgeW=rightLimit-cursorX;
+            if(pillW>availBadgeW+0.5 || availBadgeW<16.0 || !full.length) {
+                anyOverflowed=YES;
+                bs.ownsHidden=YES;
+                if(!badgeWrap.hidden)badgeWrap.hidden=YES;
+                [byView setObject:bs forKey:badgeWrap];
+                if(![active containsObject:bs])[active addObject:bs];
+                HGAEpisodeHideOverflowLabel(lbl,s,byView,active,visibleStates);
+                continue;
+            }
+            if(bs.ownsHidden && badgeWrap.hidden)badgeWrap.hidden=bs.sourceHidden;
+            bs.ownsHidden=NO;
+            if(s.ownsHidden && lbl.hidden)lbl.hidden=s.sourceHidden;
+            s.ownsHidden=NO;
+            if(s.ownsRichText) {
+                if([curRich isEqual:s.appliedRichText])HGAEpisodeSetNodeRichText(lbl,baseRich);
+                s.ownsRichText=NO;s.appliedRichText=nil;
+            }
+            if(s.ownsText) {
+                if([curText isEqualToString:s.appliedText ?: @""])HGAEpisodeSetNodeText(lbl,baseText);
+                s.ownsText=NO;s.appliedText=nil;
+            }
+            if(s.ownsBreakMode) {
+                if(curBreak==s.appliedBreakMode)HGAEpisodeSetBreakMode(lbl,s.sourceBreakMode);
+                s.ownsBreakMode=NO;
+            }
+            [actualWidthByView setObject:@(pillW) forKey:lbl];
+            cursorX+=pillW+(nextIsIconOrBadge ? 6.0 : 2.0);
+            [byView setObject:bs forKey:badgeWrap];
+            if(![active containsObject:bs])[active addObject:bs];
+            [byView setObject:s forKey:lbl];
+            if(![active containsObject:s])[active addObject:s];
+            [visibleStates addObject:s];
+            continue;
+        }
         CGRect inEntry=[lbl.superview convertRect:s.sourceFrame toView:entry];
         CGRect inGlass=CGRectOffset(inEntry,-glassFrame.origin.x,-glassFrame.origin.y);
         inGlass.origin.x=cursorX;
@@ -1367,7 +1469,7 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         [neededWidthByView setObject:@(neededW) forKey:lbl];
         [actualWidthByView setObject:@(MIN(availW,actualW)) forKey:lbl];
 
-        if(!inStack) {
+        if(!inStack && HGAEpisodeCanResizeFrame(lbl)) {
             HGAEpisodeRestoreWidthConstraints(s);
             CGRect targetInEntry=CGRectOffset(inGlass,glassFrame.origin.x,glassFrame.origin.y);
             CGRect targetFrame=[lbl.superview convertRect:targetInEntry fromView:entry];
@@ -1388,7 +1490,7 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         } else {
             HGAEpisodeEnsureAutoLayoutWidth(entry,glassW,lbl,neededW,s);
         }
-        cursorX=CGRectGetMaxX(inGlass)+(nextIsIcon ? 6.0 : 2.0);
+        cursorX=CGRectGetMaxX(inGlass)+(nextIsIconOrBadge ? 6.0 : 2.0);
         [byView setObject:s forKey:lbl];
         [active addObject:s];
         [visibleStates addObject:s];
@@ -1409,18 +1511,21 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
     for(NSUInteger i=0;i<visibleStates.count;i++) {
         HGAEpisodeForegroundState *state=visibleStates[i];
         UIView *v=state.view;
+        UIView *badgeWrap=[badgeWrapByLabel objectForKey:v];
         // The host can swap the title and glyph between its regular and
         // adaptive stacks. Measure each run after placing the previous one.
-        CGRect ink=HGAEpisodeItemInkRect(v,v.frame,entry,glassFrame);
+        CGRect ink=badgeWrap ?
+            CGRectOffset([badgeWrap.superview convertRect:badgeWrap.frame toView:entry],-glassFrame.origin.x,-glassFrame.origin.y) :
+            HGAEpisodeItemInkRect(v,v.frame,entry,glassFrame);
         CGFloat delta=destX-CGRectGetMinX(ink);
-        UIView *target=v;
-        for(UIView *node=v;node && node!=entry;node=node.superview) {
+        UIView *target=badgeWrap ?: v;
+        for(UIView *node=target;node && node!=entry;node=node.superview) {
             if(([node isKindOfClass:UIStackView.class] || [node isKindOfClass:titleClass]) &&
                ![placedAncestors containsObject:node])target=node;
         }
         // A shared stack may have already moved with the glyph. Move the
-        // title's own wrapper by the remaining distance so its clipping
-        // ancestors still enclose the label.
+        // title's or badge's own wrapper by the remaining distance so its
+        // pill background and clipping ancestors travel together with the text.
         for(UIView *node=v;node && node!=entry;node=node.superview)[placedAncestors addObject:node];
         if(![placedTargets containsObject:target])[placedTargets addObject:target];
         if(fabs(delta)>0.25) {
@@ -1428,9 +1533,9 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
                 [target.superview convertPoint:CGPointZero fromView:entry].x;
             HGAEpisodeForegroundState *shift=[byView objectForKey:target] ?: [HGAEpisodeForegroundState new];
             shift.view=target;
-            if(HGAEpisodeCanResizeFrame(target)) {
+            if(!badgeWrap && HGAEpisodeCanResizeFrame(target)) {
                 // A native frame write on reuse remains observable in the same
-                // coordinates. Constraint-managed groups use a visual translation.
+                // coordinates. Constraint-managed groups and badge pills use a visual translation.
                 if(!shift.ownsFrame || !CGRectEqualToRect(target.frame,shift.appliedFrame))shift.sourceFrame=target.frame;
                 CGRect f=target.frame;f.origin.x+=localDelta;target.frame=f;
                 shift.ownsFrame=YES;shift.appliedFrame=target.frame;
@@ -1438,7 +1543,20 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
                 HGASetGeometry(target,localDelta,0,1);
                 shift.ownsShift=YES;shift.appliedShiftX=localDelta;
             }
-            ink=HGAEpisodeItemInkRect(v,v.frame,entry,glassFrame);
+            if(badgeWrap) {
+                for(UIView *anc=badgeWrap.superview;anc && anc!=entry && anc!=content && ![anc isKindOfClass:UIStackView.class];anc=anc.superview) {
+                    if(!anc.clipsToBounds)continue;
+                    HGAEpisodeForegroundState *cs=[byView objectForKey:anc] ?: [HGAEpisodeForegroundState new];
+                    cs.view=anc;
+                    if(!cs.ownsClips)cs.sourceClips=anc.clipsToBounds;
+                    cs.ownsClips=YES;anc.clipsToBounds=NO;
+                    [byView setObject:cs forKey:anc];
+                    if(![active containsObject:cs])[active addObject:cs];
+                }
+                ink=CGRectOffset([badgeWrap.superview convertRect:badgeWrap.frame toView:entry],-glassFrame.origin.x,-glassFrame.origin.y);
+            } else {
+                ink=HGAEpisodeItemInkRect(v,v.frame,entry,glassFrame);
+            }
             [byView setObject:shift forKey:target];
             if(![active containsObject:shift])[active addObject:shift];
         }
@@ -1446,9 +1564,10 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
         CGFloat itemMaxX=actualNum ? MAX(CGRectGetMaxX(ink),CGRectGetMinX(ink)+actualNum.doubleValue) : CGRectGetMaxX(ink);
         groupMinX=MIN(groupMinX,CGRectGetMinX(ink));
         groupMaxX=MAX(groupMaxX,itemMaxX);
-        BOOL besideIcon=[v isKindOfClass:UIImageView.class] ||
-            (i+1<visibleStates.count && [visibleStates[i+1].view isKindOfClass:UIImageView.class]);
-        destX=MAX(destX,itemMaxX)+(besideIcon ? 6.0 : 2.0);
+        UIView *nextVis=(i+1<visibleStates.count) ? visibleStates[i+1].view : nil;
+        BOOL besideIconOrBadge=[v isKindOfClass:UIImageView.class] || badgeWrap!=nil ||
+            (nextVis && ([nextVis isKindOfClass:UIImageView.class] || [badgeWrapByLabel objectForKey:nextVis]!=nil));
+        destX=MAX(destX,itemMaxX)+(besideIconOrBadge ? 6.0 : 2.0);
     }
 
     // When text overflows the capsule (e.g. narrow Dock-matched pill or long album title),
@@ -1523,6 +1642,36 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
             if(HGAEpisodeEnsureAutoLayoutWidth(entry,glassW,anc,reqW,as)) {
                 [byView setObject:as forKey:anc];
                 if(![active containsObject:as])[active addObject:as];
+            }
+        }
+    }
+
+    // Hide any unreferenced trailing badge/pill decoration left overflowing rightLimit
+    // after 440->396 capsule inset so half-sliced color slivers never remain at the right edge.
+    if(content) {
+        for(UIView *cand in HGADescendants(content,48)) {
+            if(cand==content || cand==entry || cand==trailingIcon || HGAOwnView(cand) ||
+               [cand isKindOfClass:UIStackView.class] || HGAEpisodeIsTextNode(cand))continue;
+            if(!HGAEpisodeViewHasPillStyling(cand) && ![cand isKindOfClass:UIImageView.class])continue;
+            BOOL usedByVisible=NO;
+            for(HGAEpisodeForegroundState *vs in visibleStates) {
+                UIView *vv=vs.view;
+                if(!vv)continue;
+                UIView *bw=[badgeWrapByLabel objectForKey:vv];
+                if(cand==vv || cand==bw || [vv isDescendantOfView:cand] ||
+                   (bw && [cand isDescendantOfView:bw])){usedByVisible=YES;break;}
+            }
+            if(usedByVisible)continue;
+            HGAEpisodeForegroundState *os=[byView objectForKey:cand];
+            if(cand.hidden && (!os || !os.ownsHidden))continue;
+            CGRect cInGlass=CGRectOffset([cand.superview convertRect:cand.frame toView:entry],-glassFrame.origin.x,-glassFrame.origin.y);
+            if(CGRectGetMinX(cInGlass)>=glassW*0.65 && CGRectGetMaxX(cInGlass)>rightLimit+0.5) {
+                if(!os){os=[HGAEpisodeForegroundState new];os.view=cand;}
+                if(!os.ownsHidden || !cand.hidden)os.sourceHidden=cand.hidden;
+                os.ownsHidden=YES;
+                if(!cand.hidden)cand.hidden=YES;
+                [byView setObject:os forKey:cand];
+                if(![active containsObject:os])[active addObject:os];
             }
         }
     }

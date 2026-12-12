@@ -298,10 +298,11 @@ static BOOL HGVideoBackdropHasHostMask(UIView *view) {
     return mask && ![mask.name isEqualToString:@"honggo.video.seam-mask"];
 }
 
-static CGFloat HGVideoBackdropSeamExtension(CGFloat advance, CGFloat extra) {
+static CGFloat HGVideoBackdropPageSeamExtension(CGFloat advance, CGFloat extra, CGFloat pageSpan) {
+    CGFloat span = MAX(extra, pageSpan);
     if (extra <= 0.75 || advance <= 0) return MAX(0, extra);
-    if (advance >= extra) return 0;
-    CGFloat u = advance / extra;
+    if (advance >= span) return 0;
+    CGFloat u = advance / span;
     return extra * (1.0 - u * u);
 }
 
@@ -1254,39 +1255,38 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
         topFull.size.height+=extra;
         CGFloat advance=CGRectGetMinY(feed.bounds)-CGRectGetMinY(topFrame);
         topPortrait=[self fillPortraitInCanvas:topCanvas viewport:topCanvas.bounds full:topFull boundary:feed active:active];
+        CGFloat pageSpan=MAX(extra,CGRectGetHeight(topCanvas.bounds));
         if (advance>0 && extra>0.75) {
             BOOL reachedEnd=!cell && CGRectGetMaxY(topFrame)>=feed.contentSize.height-0.75;
             if (topPortrait) {
                 if (reachedEnd) {
                     keepUpperPicture=YES;
-                } else if (advance<extra) {
+                } else if (advance<pageSpan && cell) {
                     CGFloat physicalBottom=CGRectGetMaxY(feed.bounds)+extra;
-                    BOOL bottomHasTopPicture=cell && HGVideoBackdropFirstPictureY(canvas,feed)<=physicalBottom-extra+0.75;
-                    // Use one symmetric continuous seam across [0, extra] for both
-                    // forward and reverse scrolling so neither pops an extra-tall
-                    // band of the lower video on drag start nor leaves a lingering
-                    // residue behind the Dock during deceleration. Keep unmasked
-                    // coverage only while a lower portrait has no first picture yet.
+                    BOOL bottomHasTopPicture=HGVideoBackdropFirstPictureY(canvas,feed)<=physicalBottom-extra+0.75;
+                    // Distribute the +extra Dock extension smoothly across the full
+                    // page stride [0, pageSpan] instead of collapsing [extra -> 0]
+                    // within the first 90pt of drag (which visibly shrank the bottom
+                    // backdrop into the outgoing progress bar). Keep unmasked coverage
+                    // inside [0, extra) while a lower portrait has no first picture yet.
                     keepUpperPicture=YES;
-                    if (!portrait || bottomHasTopPicture) {
+                    if (!portrait || bottomHasTopPicture || advance>=extra) {
+                        CGFloat ext=HGVideoBackdropPageSeamExtension(advance,extra,pageSpan);
                         clipTopSeam=YES;
-                        topClipHeight=CGRectGetHeight(topCanvas.bounds)+HGVideoBackdropSeamExtension(advance,extra);
+                        topClipHeight=CGRectGetHeight(topCanvas.bounds)+ext;
                     }
                 } else if (cell) {
-                    // Past the Dock zone, clip the outgoing portrait strictly at
-                    // its own native bottom edge so its overflow can never bleed
-                    // over a landscape or recycled lower cell regardless of subview order.
                     clipTopSeam=YES;
                     topClipHeight=CGRectGetHeight(topCanvas.bounds);
                 }
-            } else if (advance<extra && cell && (!landscape || portrait) && !HGVideoBackdropLooksPortrait(topCanvas)) {
-                // Extend a landscape top page's opaque matte smoothly across the
-                // Dock transition zone [0, extra] so the lower video never jumps
-                // into the Dock at 1px of drag or lingers during reverse settling.
-                // Never apply this matte to a portrait cell whose renderer is mid-transfer.
+            } else if (advance<pageSpan && (cell || reachedEnd) && (!landscape || portrait) &&
+                       !HGVideoBackdropLooksPortrait(topCanvas)) {
+                // Keep a landscape top page's opaque matte moving 1:1 below its
+                // progress bar across the full page transition [0, pageSpan] so it
+                // never telescopes upward into the progress bar above the Dock.
                 UIColor *candidateMatte=HGVideoBackdropMatte(topCanvas);
                 if (candidateMatte && !HGVideoBackdropHasHostMask(topCell)) {
-                    CGFloat ext=HGVideoBackdropSeamExtension(advance,extra);
+                    CGFloat ext=reachedEnd ? extra : HGVideoBackdropPageSeamExtension(advance,extra,pageSpan);
                     if (ext>0.25) {
                         keepUpperPicture=YES;
                         showTopMatte=YES;
@@ -1297,7 +1297,8 @@ static CAGradientLayer *HGVideoBackdropBottomGradient(UIView *canvas, CGRect vie
             }
         }
     }
-    UIColor *matte=(!portrait || landscape) && extra>0.75 ? HGVideoBackdropMatte(canvas) : nil;
+    UIView *matteCanvas=canvas ?: ((!topPortrait && !cell) ? topCanvas : nil);
+    UIColor *matte=(!portrait || landscape) && extra>0.75 ? HGVideoBackdropMatte(matteCanvas) : nil;
     UIColor *underlayColor=[self pagingMatteForCanvas:canvas frame:cellFrame color:matte
         topCanvas:(landscape && portrait) ? nil : topCanvas topFrame:topFrame];
     [self updateUnderlay:underlayColor];

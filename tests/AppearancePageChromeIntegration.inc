@@ -3697,6 +3697,18 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
          NSStringFromCGRect(r1Pager.frame),NSStringFromCGRect(r1PagerSV.frame),NSStringFromCGPoint(r1PagerSV.contentOffset),
          NSStringFromCGRect(r1RecList.view.frame),NSStringFromCGRect(r1Col.frame),NSStringFromCGSize(r1Flow.itemSize),
          NSStringFromCGRect(r1VerticalFrame),NSStringFromCGRect(r1Render.frame)]);
+    // Return from fullscreen with the feed still laid out for the portrait window.
+    r1Win.mockSceneBounds=CGRectMake(0,0,1180,820);
+    r1Win.frame=r1Win.mockSceneBounds;
+    [r1Win layoutSubviews];
+    [r1RecList viewDidLayoutSubviews];
+    Layout(r1Canvas);
+    Check(CGRectEqualToRect(r1RecList.view.frame,CGRectMake(2360,0,1180,766)) &&
+          fabs(r1PagerSV.contentOffset.x-2360)<1 &&
+          CGSizeEqualToSize(r1Col.bounds.size,CGSizeMake(1180,766)) &&
+          CGSizeEqualToSize(r1Canvas.bounds.size,CGSizeMake(1180,766)),
+          [NSString stringWithFormat:@"iPad landscape fullscreen return keeps the selected feed full width (list=%@ offset=%@ canvas=%@)",
+           NSStringFromCGRect(r1RecList.view.frame),NSStringFromCGPoint(r1PagerSV.contentOffset),NSStringFromCGRect(r1Canvas.frame)]);
     r1Win.hidden=YES;r1Win.rootViewController=nil;r1Win.windowScene=nil;
 
     HGAppearanceApply(saved161b2,nil);

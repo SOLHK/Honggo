@@ -1381,6 +1381,39 @@ static CGFloat HGACommentCellTargetSize(UIView *cell,UIView *view,BOOL inButton,
     if(sourceSize>11.5)return 11.5;
     return 0;
 }
+static BOOL HGAIsCompactEpisodeBadgeLabel(UIView *view,UIView *distRoot) {
+    if(!view || !distRoot)return NO;
+    Class stackCls=UIStackView.class;
+    Class distTextCls=objc_lookUpClass("SSShortVideoBottomDistributionTextView");
+    Class distContentCls=objc_lookUpClass("SSShortVideoDistributionContentView");
+    Class distBaseCls=objc_lookUpClass("SSShortVideoDistributionContentBaseView");
+    for(UIView *anc=view.superview;anc && anc!=distRoot;anc=anc.superview) {
+        if([anc isKindOfClass:stackCls] ||
+           (distTextCls && [anc isKindOfClass:distTextCls]) ||
+           (distContentCls && [anc isKindOfClass:distContentCls]) ||
+           (distBaseCls && [anc isKindOfClass:distBaseCls]))continue;
+        CGRect b=anc.bounds;
+        if(CGRectGetHeight(b)<=0 || CGRectGetHeight(b)>26.0 ||
+           CGRectGetWidth(b)<=0 || CGRectGetWidth(b)>112.0)continue;
+        BOOL styled=(anc.backgroundColor && CGColorGetAlpha(anc.backgroundColor.CGColor)>0.02) ||
+            (anc.layer.backgroundColor && CGColorGetAlpha(anc.layer.backgroundColor)>0.02) ||
+            anc.layer.cornerRadius>0.5 || anc.layer.borderWidth>0.1;
+        if(!styled) {
+            for(CALayer *sub in anc.layer.sublayers) {
+                if(!sub.delegate && ([sub isKindOfClass:CAGradientLayer.class] || [sub isKindOfClass:CAShapeLayer.class] ||
+                   (sub.backgroundColor && CGColorGetAlpha(sub.backgroundColor)>0.02))){styled=YES;break;}
+            }
+        }
+        if(!styled) {
+            for(UIView *sib in anc.subviews) {
+                if(sib!=view && [sib isKindOfClass:UIImageView.class] && !sib.hidden && sib.alpha>0.01 &&
+                   CGRectGetWidth(sib.bounds)>=CGRectGetWidth(b)*0.70){styled=YES;break;}
+            }
+        }
+        if(styled)return YES;
+    }
+    return NO;
+}
 static CGFloat HGAPlayerHarmonizedTargetSizeWithCommentFlag(UIView *view,BOOL *outInComment) {
     if(outInComment)*outInComment=NO;
     if(!view)return 0;
@@ -1511,8 +1544,13 @@ static CGFloat HGAPlayerHarmonizedTargetSizeWithCommentFlag(UIView *view,BOOL *o
         }
         if((distCls && [anc isKindOfClass:distCls]) ||
            (distTextCls && [anc isKindOfClass:distTextCls]) ||
-           (distContentCls && [anc isKindOfClass:distContentCls]))
+           (distContentCls && [anc isKindOfClass:distContentCls])) {
+            if(HGAIsCompactEpisodeBadgeLabel(view,anc)) {
+                CGFloat sourceSize=getSourceSize();
+                return (sourceSize>0 && sourceSize<=12.5) ? 0 : 11.5;
+            }
             return HGAppearanceNumber(@"fonts.episodeSize");
+        }
         if(aiCls && [anc isKindOfClass:aiCls])return 11.5;
         if((tagListCls && [anc isKindOfClass:tagListCls]) ||
            (rcmdViewCls && [anc isKindOfClass:rcmdViewCls]) ||
@@ -4441,7 +4479,9 @@ static BOOL HGAPadViewHasTransposedFullFrame(UIView *view,CGFloat winW,CGFloat w
 static BOOL HGAPadWindowHasTransposedChildContainers(UIWindow *window) {
     if(!window || HGFeedSidebarOwnsLayout(window) || HGAPadWindowHasNativeRotation(window))return NO;
     CGFloat winW=CGRectGetWidth(window.bounds),winH=CGRectGetHeight(window.bounds);
-    if(winW<600.0 || winH-winW<=2.0)return NO;
+    if(MIN(winW,winH)<600.0 || fabs(winH-winW)<=2.0)return NO;
+    CGRect scene=HGAPadEffectiveSceneBounds(window);
+    if(!CGRectIsNull(scene) && !CGSizeEqualToSize(scene.size,window.bounds.size))return NO;
     UIView *rootView=window.rootViewController.viewIfLoaded;
     if(HGAPadViewHasTransposedFullFrame(rootView,winW,winH))return YES;
     Class tabBarCls=objc_lookUpClass("SSTabBar");

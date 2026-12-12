@@ -21,7 +21,7 @@ mkdir -p -- "$(dirname -- "$output")"
 xcrun --sdk iphoneos clang \
     -target arm64-apple-ios15.0.1 -isysroot "$sdk" \
     -O2 -fobjc-arc -fblocks -fvisibility=hidden -Wall -Werror \
-    -dynamiclib -Wl,-install_name,@rpath/Honggo.dylib -Wl,-no_adhoc_codesign \
+    -dynamiclib -Wl,-install_name,@rpath/Honggo.dylib \
     "-Wl,-current_version,$macho_version" -Wl,-compatibility_version,1.0.0 \
     -framework Foundation -framework CoreFoundation -framework UIKit -framework CoreText -framework PhotosUI -framework ImageIO -framework UniformTypeIdentifiers -framework QuartzCore -framework CoreGraphics -lobjc \
     "$source_root/src/Ads.m" "$source_root/src/Honggo.m" \
@@ -29,6 +29,8 @@ xcrun --sdk iphoneos clang \
     "$source_root/src/Controls.m" "$source_root/src/Diagnostics.m" \
     "$source_root/src/AdSceneDiagnostics.m" "$source_root/src/PlaybackDiagnostics.m" -o "$output"
 
+xcrun codesign --force --sign - --timestamp=none --identifier org.honggo.plugin "$output"
+xcrun codesign --verify --strict --verbose=2 "$output"
 xcrun otool -hv "$output"
 xcrun otool -L "$output"
 xcrun vtool -show-build "$output"

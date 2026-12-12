@@ -407,9 +407,9 @@ static void HGAUpdateBottomInfoGroups(HGABottomLayoutState *state,UIView *info,
         for(HGABottomPosition *old in state.groups)if(old.view==child){position=old;break;}
         position=HGABottomPositionForView(position,child);
         CGRect rect=HGABottomNativeRect(child,control,position);
-        if(CGRectIsEmpty(rect) || CGRectGetMinY(rect)<control.bounds.size.height*0.20 ||
+        if(CGRectIsEmpty(rect) || CGRectGetMinY(rect)<control.bounds.size.height*0.18 ||
             CGRectGetMaxY(rect)>CGRectGetMinY(entryRect)+2 ||
-            CGRectGetMaxY(rect)<CGRectGetMinY(entryRect)-180)continue;
+            CGRectGetMaxY(rect)<CGRectGetMinY(entryRect)-260)continue;
         [next addObject:position];
     }
     for(HGABottomPosition *old in state.groups)
@@ -480,6 +480,9 @@ static void HGAUpdateBottomLayoutForView(UIView *view) {
         NSString *role=HGARole(view);
         if (![role isEqual:@"episodes"] && ![role isEqual:@"progress"] && ![role isEqual:@"info"] &&
             ![view isKindOfClass:objc_lookUpClass("FQVShortVideoBaseInsertView")] &&
+            ![view isKindOfClass:objc_lookUpClass("SSShortVideoOutterSeriesInfoView")] &&
+            ![view isKindOfClass:objc_lookUpClass("SSShortVideoDerivateInfoView")] &&
+            ![view isKindOfClass:objc_lookUpClass("SSShortVideoAboveLeftContainerView")] &&
             ![view.superview isKindOfClass:objc_lookUpClass("SSShortVideoOutterSeriesInfoView")]) return;
     }
     UIView *control=isControl ? view : HGABottomControlForView(view.superview);
@@ -585,7 +588,32 @@ static void HGAUpdateBottomLayoutForView(UIView *view) {
     // keeps the exact same vertical clearance for both outgoing and incoming pages.
     CGFloat overlap=NAN;
     CGRect dock=(currentCanvas || movingSideways) ? HGADockRectInView(control) : CGRectNull;
-    if(measured && (currentCanvas || movingSideways) && !CGRectIsNull(dock) && !CGRectIsEmpty(dock) &&
+    BOOL pagingSlotDock=NO;
+    if(CGRectIsNull(dock) && visibleInFeed && feed && control.window) {
+        UIView *canvas=HGAPlayerCanvas(control);
+        CGFloat feedH=CGRectGetHeight(feed.bounds);
+        if(canvas && feedH>120.0 && fabs(CGRectGetHeight(canvas.bounds)-feedH)<=2.0) {
+            CGRect canvasInFeed=[canvas convertRect:canvas.bounds toView:feed];
+            CGFloat nearestPageY=round(CGRectGetMinY(canvasInFeed)/feedH)*feedH;
+            BOOL onPageSlot=fabs(CGRectGetMinY(canvasInFeed)-nearestPageY)<=2.0;
+            BOOL feedPaging=feed.tracking || feed.dragging || feed.decelerating ||
+                feed.contentSize.height>feedH+1.0 ||
+                fabs(feed.contentOffset.y-round(feed.contentOffset.y/feedH)*feedH)>0.5;
+            UIView *coordHost=feed.superview ?: control.window.rootViewController.view ?: control.window;
+            if(onPageSlot && feedPaging && coordHost) {
+                CGRect hostDock=HGADockRectInView(coordHost);
+                if(!CGRectIsNull(hostDock) && !CGRectIsEmpty(hostDock)) {
+                    CGRect viewportInHost=[feed convertRect:feed.bounds toView:coordHost];
+                    CGRect controlInCanvas=[control convertRect:control.bounds toView:canvas];
+                    dock=CGRectOffset(hostDock,
+                        -(CGRectGetMinX(viewportInHost)+CGRectGetMinX(controlInCanvas)),
+                        -(CGRectGetMinY(viewportInHost)+CGRectGetMinY(controlInCanvas)));
+                    pagingSlotDock=YES;
+                }
+            }
+        }
+    }
+    if(measured && (currentCanvas || movingSideways || pagingSlotDock) && !CGRectIsNull(dock) && !CGRectIsEmpty(dock) &&
         CGRectGetMinY(dock)>height*0.65 && CGRectGetMinY(dock)<height+100 &&
         (movingSideways || (CGRectGetMaxX(dock)>width*0.25 && CGRectGetMinX(dock)<width*0.75))) {
         // Small dock-height/lift changes share one offset across the HUD. A

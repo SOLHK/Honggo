@@ -970,12 +970,16 @@ static void RunDockVideoBackdropChecks(SSTabBarController *host) {
         [feed setContentOffset:CGPointMake(0,feedHeight+90) animated:NO];Layout(feed);
         [scrollDriver scrollViewDidScroll:feed];
         CGFloat pastZoneClip = cell.videoWrapper.layer.mask ? CGRectGetMaxY(cell.videoWrapper.layer.mask.frame) : 0;
-        Check(cell.layer.zPosition==0 && nextPortrait.layer.zPosition==1 &&
+        [feed setContentOffset:CGPointMake(0,feedHeight*2-6) animated:NO];Layout(feed);
+        [scrollDriver scrollViewDidScroll:feed];
+        CGFloat nearSettleClip = cell.videoWrapper.layer.mask ? CGRectGetMaxY(cell.videoWrapper.layer.mask.frame) : 0;
+        Check(cell.layer.zPosition==1 && nextPortrait.layer.zPosition==0 &&
             [cell.videoWrapper.layer.mask.name isEqualToString:@"honggo.video.seam-mask"] &&
-            fabs(pastZoneClip - feedHeight) < 0.75 &&
+            pastZoneClip > feedHeight + (height - feedHeight) * 0.90 && pastZoneClip < readyClip &&
+            nearSettleClip >= feedHeight && nearSettleClip < feedHeight + 2.5 &&
             CATransform3DEqualToTransform(cell.renderer.layer.sublayerTransform,fit) &&
             fabs(cell.renderer.layer.sublayerTransform.m11-fit.m11)<0.001,
-            @"crossing past the Dock strip hands drawing order to the incoming portrait and clips the outgoing portrait strictly at its cell edge");
+            @"swiping past 90pt keeps the outgoing portrait bottom uncollapsed below its progress bar and tapers smoothly across the full page stride");
         nextPortrait.player.model=nil;
         [feed setContentOffset:CGPointMake(0,feedHeight) animated:NO];Layout(feed);
         [manager refreshWithBranches:branches root:container.view bar:bar active:YES];
@@ -991,7 +995,7 @@ static void RunDockVideoBackdropChecks(SSTabBarController *host) {
             CGFloat offset=offsets[i];
             [feed setContentOffset:CGPointMake(0,feedHeight+offset) animated:NO];Layout(feed);
             [scrollDriver scrollViewDidScroll:feed];
-            BOOL keepUpper=offset<90;
+            BOOL keepUpper=offset<feedHeight;
             CATransform3D placement=cell.renderer.layer.sublayerTransform;
             stableCoverage &= CATransform3DEqualToTransform(placement,fit) && !feed.clipsToBounds &&
                 (keepUpper ? (cell.layer.zPosition==1 && wideNeighbor.layer.zPosition==0) :
@@ -1026,8 +1030,8 @@ static void RunDockVideoBackdropChecks(SSTabBarController *host) {
         Check(previous && fabs(previousFit.m11-scale)<0.001 && fabs(currentFit.m11-scale)<0.001 &&
             CATransform3DEqualToTransform(previousFit,previous.renderer.layer.sublayerTransform) &&
             CATransform3DEqualToTransform(currentFit,cell.renderer.layer.sublayerTransform) &&
-            previous.layer.zPosition==0 && cell.layer.zPosition==1,
-            @"outgoing and incoming portraits keep stable independent frames and only the bottom page paints above prefetched neighbors");
+            previous.layer.zPosition==1 && cell.layer.zPosition==0,
+            @"outgoing and incoming portraits keep stable independent frames across the full page stride while prefetched neighbors remain masked");
 
         // Keep the trailing cell mounted beneath the lower edge probe.
         [feed setContentOffset:CGPointMake(0,0.5) animated:NO];Layout(feed);
@@ -1206,13 +1210,24 @@ static void RunDockVideoBackdropChecks(SSTabBarController *host) {
             if ([sub.name isEqualToString:@"honggo.video.top-matte"]) { topMatteFwd = sub; break; }
         BOOL landscapeFwd11 = !feed.clipsToBounds && previous.layer.zPosition == 1 &&
             topMatteFwd != nil && CGRectGetMaxY(topMatteFwd.frame) > height - 3;
-        [feed setContentOffset:CGPointMake(0, 90) animated:NO]; Layout(feed);
+        // 1.6.6 regression (图三): at advance=79..90pt, landscape topMatte must NOT collapse
+        // to feedHeight (progress bar position); it stays >90% extended and clears cleanly on settle.
+        [feed setContentOffset:CGPointMake(0, 80) animated:NO]; Layout(feed);
         cell = (id)[feed cellForItemAtIndexPath:[NSIndexPath indexPathForItem:1 inSection:0]];
         Layout(cell); Layout(cell.renderer);
         [scrollDriver scrollViewDidScroll:feed];
-        BOOL landscapeFwdPast = topMatteFwd.superlayer == nil && cell.layer.zPosition == 1 && previous.layer.zPosition == 0;
-        Check(landscapeRev45 && landscapeRev7 && landscapeSettled && landscapeFwd11 && landscapeFwdPast,
-            @"landscape-above-portrait transitions sweep the landscape matte smoothly across the Dock in both directions without lower-video residue");
+        BOOL landscapeFwd80 = topMatteFwd.superlayer == previous.layer && previous.layer.zPosition == 1 &&
+            CGRectGetMaxY(topMatteFwd.frame) > feedHeight + (height - feedHeight) * 0.90;
+        [feed setContentOffset:CGPointMake(0, 90) animated:NO]; Layout(feed);
+        [scrollDriver scrollViewDidScroll:feed];
+        BOOL landscapeFwd90 = topMatteFwd.superlayer == previous.layer && previous.layer.zPosition == 1 &&
+            CGRectGetMaxY(topMatteFwd.frame) > feedHeight + (height - feedHeight) * 0.90;
+        [feed setContentOffset:CGPointMake(0, feedHeight) animated:NO]; Layout(feed);
+        [scrollDriver scrollViewDidScroll:feed];
+        BOOL landscapeFwdSettled = topMatteFwd.superlayer == nil && cell.layer.zPosition == 1 && previous.layer.zPosition == 0;
+        Check(landscapeRev45 && landscapeRev7 && landscapeSettled && landscapeFwd11 &&
+            landscapeFwd80 && landscapeFwd90 && landscapeFwdSettled,
+            @"landscape-above-portrait transitions keep full bottom matte extension below the progress bar during drag and clear cleanly on page settle");
 
         // Portrait above landscape past the Dock zone plus a prefetched third cell:
         // the outgoing portrait is strictly clipped at feedHeight (cannot bleed over the
@@ -1233,9 +1248,9 @@ static void RunDockVideoBackdropChecks(SSTabBarController *host) {
         BOOL prefetchedHidden = [prefetchedCell.layer.mask.name isEqualToString:@"honggo.video.seam-mask"] &&
             CGColorGetAlpha(prefetchedCell.layer.mask.backgroundColor) == 0;
         Check([previous.videoWrapper.layer.mask.name isEqualToString:@"honggo.video.seam-mask"] &&
-            fabs(clippedOutgoing - feedHeight) < 0.75 && prefetchedHidden &&
-            previous.layer.zPosition == 0 && cell.layer.zPosition == 0,
-            @"scrolling into a landscape cell clips the previous portrait at its edge and hides prefetched cells below behind the Dock");
+            clippedOutgoing >= feedHeight && clippedOutgoing < feedHeight + 8.0 && prefetchedHidden &&
+            previous.layer.zPosition == 1 && cell.layer.zPosition == 0,
+            @"scrolling into a landscape cell tapers the previous portrait seam smoothly to its edge while hiding prefetched cells below behind the Dock");
         [feed setContentOffset:CGPointMake(0, feedHeight) animated:NO]; Layout(feed);
         [scrollDriver scrollViewDidScroll:feed];
         Check(feed.clipsToBounds && prefetchedCell.layer.mask == nil,

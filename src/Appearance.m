@@ -1583,7 +1583,9 @@ void HGInstallAppearance(void) {
         [classes addObject:@"FQVTransitionPlayerTopContentView"];
         [classes addObject:@"FQVShortVideoVPlayerSingleSeriesControlView"];
         [classes addObject:@"FQVShortVideoBaseInfoView"];
-        [classes addObjectsFromArray:@[@"SSShortVideoSingleSeriesInfoLeftContainerView",@"SSShortVideoOutterSeriesLeftContainerView"]];
+        [classes addObjectsFromArray:@[@"SSShortVideoOutterSeriesInfoView",@"SSShortVideoDerivateInfoView",
+            @"SSShortVideoAboveLeftContainerView",@"SSShortVideoSingleSeriesInfoLeftContainerView",
+            @"SSShortVideoOutterSeriesLeftContainerView"]];
         [classes addObjectsFromArray:@[@"SSShortVideoDistributionContentView",@"SSShortVideoDistributionContentBaseView",@"SSShortVideoBottomDistributionTextView",@"SSShortVideoRecommendPeopleCardView"]];
         [classes addObjectsFromArray:@[@"FQVShortVideoPlayerCellView",@"FQVPlayer",@"TTPlayerView",@"FQVCollectionView",@"SSTabBar",@"FQVShortVideoBaseInsertView",@"FQVShortVideoGradientLayerView"]];
         for (NSString *name in classes) {
@@ -1612,6 +1614,14 @@ void HGInstallAppearance(void) {
                 for(NSString *selName in @[@"setIsShowEmoticonBoard:",@"setIsShowKeyboard:",@"setIsCurrentShowSelectImageView:"]) {
                     SEL sel=NSSelectorFromString(selName);
                     if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v20@0:8B16",NO);
+                }
+                for(NSString *voidSel in @[@"show",@"showKeyboard",@"updateLayout",@"resetInputView"]) {
+                    SEL sel=NSSelectorFromString(voidSel);
+                    if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v16@0:8",NO);
+                }
+                for(NSString *noteSel in @[@"keyboardWillShow:",@"keyboardWillChangeFrame:",@"keyboardWillHide:"]) {
+                    SEL sel=NSSelectorFromString(noteSel);
+                    if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v24@0:8@16",NO);
                 }
             }
             if([name isEqual:@"FQCShortVideoCommentSectionFooterView"]) {
@@ -1694,8 +1704,11 @@ void HGInstallAppearance(void) {
                     HGAHook(cls,sel_registerName("setVideoDataModel:"),"v24@0:8@16",NO);
             }
             if([name isEqual:@"FQVShortVideoBaseLeftContainerView"] ||
+               [name isEqual:@"SSShortVideoAboveLeftContainerView"] ||
                [name isEqual:@"SSShortVideoSingleSeriesInfoLeftContainerView"] ||
                [name isEqual:@"SSShortVideoOutterSeriesLeftContainerView"] ||
+               [name isEqual:@"SSShortVideoOutterSeriesInfoView"] ||
+               [name isEqual:@"SSShortVideoDerivateInfoView"] ||
                [name isEqual:@"FQVShortVideoBaseInfoView"]) {
                 HGAHook(cls,@selector(didAddSubview:),"v24@0:8@16",NO);
                 for(NSString *objSel in @[@"setVideoDataModel:",@"setModel:",@"refreshUIWithModel:"]) {

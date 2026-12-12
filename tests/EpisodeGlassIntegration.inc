@@ -787,6 +787,59 @@ static void RunEpisodeGlassChecks(UIView *root) {
         [wdEntry removeFromSuperview];
         Check(wdValid,
             @"trailing-constrained AutoLayout episode stack converges immediately across repeated child layout passes with zero watchdog text-rewrite oscillation");
+
+        // 1.6.6 regression (图二右边红圈): 396pt inset capsule inside 440pt wrapper with
+        // [▶ 观看完整漫剧 · 全65集] plus a compact coral badge pill [爆剧] originally positioned
+        // at x=373..409 for 440pt width and an unreferenced trailing pill decoration at x=375..411.
+        // Badge wrapper + label must stay atomic at native 11pt badge font right after the title
+        // (zero 69pt gap, zero bare text) and zero half-cut coral sliver may remain at x=373..380.
+        FQVShortVideoBaseInsertView *bdgWrapper=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(0,808,440,44)];
+        SSShortVideoBottomDistributionView *bdgEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(22,0,396,44)];
+        SSShortVideoDistributionContentView *bdgContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:bdgEntry.bounds];
+        UIStackView *bdgStack=[[UIStackView alloc] initWithFrame:CGRectMake(16,0,408,44)];
+        UIImageView *bdgPlay=[[UIImageView alloc] initWithFrame:CGRectMake(0,14,16,16)];
+        bdgPlay.image=[UIImage systemImageNamed:@"play.rectangle.fill"];
+        SSShortVideoBottomDistributionTextView *bdgTitleView=[[SSShortVideoBottomDistributionTextView alloc] initWithFrame:CGRectMake(22,12,210,20)];
+        UILabel *bdgTitle=[[UILabel alloc] initWithFrame:bdgTitleView.bounds];
+        bdgTitle.font=[UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        bdgTitle.text=@"观看完整漫剧 · 全65集";
+        [bdgTitleView addSubview:bdgTitle];
+        UIView *coralPill=[[UIView alloc] initWithFrame:CGRectMake(357,14,36,16)];
+        coralPill.backgroundColor=[UIColor colorWithRed:0.45 green:0.31 blue:0.30 alpha:1.0];
+        coralPill.layer.cornerRadius=4.0;
+        UILabel *coralLabel=[[UILabel alloc] initWithFrame:CGRectMake(6,1,24,14)];
+        coralLabel.translatesAutoresizingMaskIntoConstraints=NO;
+        coralLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+        coralLabel.text=@"爆剧";
+        [coralPill addSubview:coralLabel];
+        [NSLayoutConstraint activateConstraints:@[
+            [coralLabel.centerXAnchor constraintEqualToAnchor:coralPill.centerXAnchor],
+            [coralLabel.centerYAnchor constraintEqualToAnchor:coralPill.centerYAnchor],
+        ]];
+        [bdgStack addSubview:bdgPlay];[bdgStack addSubview:bdgTitleView];[bdgStack addSubview:coralPill];
+        UIView *orphanCoral=[[UIView alloc] initWithFrame:CGRectMake(375,14,36,16)];
+        orphanCoral.backgroundColor=coralPill.backgroundColor;
+        orphanCoral.layer.cornerRadius=4.0;
+        bdgContent.imageView=bdgPlay;bdgContent.centerStackView=bdgStack;bdgContent.titleView=bdgTitleView;
+        [bdgContent addSubview:bdgStack];[bdgContent addSubview:orphanCoral];
+        bdgEntry.defaultContentView=bdgContent;[bdgEntry addSubview:bdgContent];
+        [bdgWrapper addSubview:bdgEntry];[root addSubview:bdgWrapper];
+        Layout(bdgContent);Layout(bdgEntry);
+        UIView *bdgGlass=Find(bdgEntry,@"honggo.appearance.material") ?: bdgEntry;
+        CGRect titleInkInGlass=HGATestEpisodeInk(bdgTitle,bdgGlass);
+        CGRect pillInGlass=[coralPill convertRect:coralPill.bounds toView:bdgGlass];
+        CGRect pillLabelInPill=[coralLabel convertRect:coralLabel.bounds toView:coralPill];
+        CGFloat titleToPillGap=CGRectGetMinX(pillInGlass)-CGRectGetMaxX(titleInkInGlass);
+        BOOL badgeAtomicClean=!coralPill.hidden && !coralLabel.hidden &&
+            coralLabel.font.pointSize<=12.5 &&
+            CGAffineTransformIsIdentity(coralLabel.transform) &&
+            CGRectContainsRect(CGRectInset(coralPill.bounds,-1.0,-1.0),pillLabelInPill) &&
+            titleToPillGap>=4.0 && titleToPillGap<=10.0 &&
+            CGRectGetMaxX(pillInGlass)<=CGRectGetWidth(bdgGlass.bounds)-16.0 &&
+            orphanCoral.hidden;
+        [bdgWrapper removeFromSuperview];
+        Check(badgeAtomicClean,
+            @"compact episode badge pill [爆剧] stays centered inside its coral pill at 11pt right after the title and hides orphan overflowing pill slivers");
     }@finally {
         [entry removeFromSuperview];[wrapper removeFromSuperview];
         HGAppearanceSet(@"player.episodeGlass",@YES,nil);
