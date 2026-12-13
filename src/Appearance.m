@@ -1222,18 +1222,18 @@ static void HGAPadInstallWindowSceneReconciler(void) {
             }
         };
 
-        void (^reconcileWindowNow)(UIWindow *, CGRect) = ^(UIWindow *win, CGRect sceneBounds) {
-            if (reconciling || !origSetFrame || !origSetBounds || !origSetCenter) return;
+        BOOL (^reconcileWindowNow)(UIWindow *, CGRect) = ^BOOL(UIWindow *win, CGRect sceneBounds) {
+            if (reconciling || !origSetFrame || !origSetBounds || !origSetCenter) return NO;
             CFTimeInterval now = CACurrentMediaTime();
             NSString *sig = [NSString stringWithFormat:@"%.0fx%.0f@%.0f,%.0f",
                 round(sceneBounds.size.width), round(sceneBounds.size.height),
                 round(sceneBounds.origin.x), round(sceneBounds.origin.y)];
             NSMutableDictionary *burst = objc_getAssociatedObject(win, &reconcileBurstKey);
-            if (burst && [burst[@"sig"] isEqual:sig] && now - [burst[@"start"] doubleValue] < 0.18 &&
-                [burst[@"count"] unsignedIntegerValue] >= 4) {
-                return;
+            if (burst && [burst[@"sig"] isEqual:sig] && now - [burst[@"start"] doubleValue] < 0.15 &&
+                [burst[@"count"] unsignedIntegerValue] >= 8) {
+                return NO;
             }
-            if (!burst || ![burst[@"sig"] isEqual:sig] || now - [burst[@"start"] doubleValue] >= 0.18) {
+            if (!burst || ![burst[@"sig"] isEqual:sig] || now - [burst[@"start"] doubleValue] >= 0.15) {
                 burst = [@{@"sig": sig, @"start": @(now), @"count": @1} mutableCopy];
                 objc_setAssociatedObject(win, &reconcileBurstKey, burst, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             } else {
@@ -1258,17 +1258,21 @@ static void HGAPadInstallWindowSceneReconciler(void) {
                 reconciling = NO;
             }
             notifySyncedScene(win, sceneBounds);
+            return YES;
         };
 
         IMP frameHook = imp_implementationWithBlock(^(UIWindow *win, CGRect frame) {
             if (NSThread.isMainThread && !reconciling && HGAPadWindowSceneAllowsReconcile(win)) {
                 CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
                 if (HGAPadRectNeedsSceneReconcile(frame, win.bounds, sceneBounds)) {
-                    reconcileWindowNow(win, sceneBounds);
-                    return;
+                    if (reconcileWindowNow(win, sceneBounds)) return;
                 }
             }
+            CGSize beforeSize = win.bounds.size;
             if (origSetFrame) ((void (*)(id, SEL, CGRect))origSetFrame)(win, @selector(setFrame:), frame);
+            if (NSThread.isMainThread && !reconciling && !CGSizeEqualToSize(beforeSize, win.bounds.size)) {
+                objc_setAssociatedObject(win, &reconcileBurstKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
         });
         origSetFrame = HGInstallVerifiedHook(UIWindow.class, @selector(setFrame:),
             "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", frameHook, @"appearance");
@@ -1278,11 +1282,14 @@ static void HGAPadInstallWindowSceneReconciler(void) {
             if (NSThread.isMainThread && !reconciling && HGAPadWindowSceneAllowsReconcile(win)) {
                 CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
                 if (HGAPadRectNeedsSceneReconcile(win.frame, bounds, sceneBounds)) {
-                    reconcileWindowNow(win, sceneBounds);
-                    return;
+                    if (reconcileWindowNow(win, sceneBounds)) return;
                 }
             }
+            CGSize beforeSize = win.bounds.size;
             if (origSetBounds) ((void (*)(id, SEL, CGRect))origSetBounds)(win, @selector(setBounds:), bounds);
+            if (NSThread.isMainThread && !reconciling && !CGSizeEqualToSize(beforeSize, win.bounds.size)) {
+                objc_setAssociatedObject(win, &reconcileBurstKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
         });
         origSetBounds = HGInstallVerifiedHook(UIWindow.class, @selector(setBounds:),
             "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", boundsHook, @"appearance");

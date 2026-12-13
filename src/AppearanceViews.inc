@@ -3085,7 +3085,7 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
     CFTimeInterval now=CACurrentMediaTime();
     NSString *sizeTag=[NSString stringWithFormat:@"%.0fx%.0f",round(targetW),round(targetH)];
     if(burst && [burst[@"size"] isEqual:sizeTag] && now-[burst[@"start"] doubleValue]<0.18 &&
-       [burst[@"count"] unsignedIntegerValue]>=4) {
+       [burst[@"count"] unsignedIntegerValue]>=6) {
         return NO;
     }
     __block BOOL changed=NO;
@@ -3483,7 +3483,7 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                 objc_setAssociatedObject(col,&resizeCountKey,@0,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
             NSUInteger resizeCount=[objc_getAssociatedObject(col,&resizeCountKey) unsignedIntegerValue];
-            if(resize && resizeCount>=3)resize=NO;
+            if(resize && resizeCount>=4)resize=NO;
             BOOL canInvalidate=objc_getAssociatedObject(col,&invalidatedPageSizeKey)==nil;
             BOOL updateFlow=flow && (resize || canInvalidate) && flow.itemSize.width>=600 && flow.itemSize.height>=500 &&
                 (fabs(flow.itemSize.width-targetW)>2 || fabs(flow.itemSize.height-targetH)>2);
@@ -3596,7 +3596,7 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
             for(UIView *sub in col.subviews) {
                 if(![sub isKindOfClass:UICollectionViewCell.class])continue;
                 UICollectionViewCell *cell=(UICollectionViewCell *)sub;
-                if(resizeCount<3 && CGRectGetWidth(cell.frame)>=600.0 && CGRectGetHeight(cell.frame)>=200.0 &&
+                if(resizeCount<4 && CGRectGetWidth(cell.frame)>=600.0 && CGRectGetHeight(cell.frame)>=200.0 &&
                    (fabs(CGRectGetWidth(cell.frame)-targetW)>2.0 || fabs(CGRectGetHeight(cell.frame)-targetH)>2.0)) {
                     CGRect cellFrame=cell.frame;
                     NSIndexPath *path=[col indexPathForCell:cell];
