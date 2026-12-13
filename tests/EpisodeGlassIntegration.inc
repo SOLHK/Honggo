@@ -760,11 +760,18 @@ static void RunEpisodeGlassChecks(UIView *root) {
         // Alternating HGAApplyEpisodeInset (282pt) and HGAEpisodeEnsureAutoLayoutWidth (child reqW)
         // under host full-width resets must bound layout mutations per view instead of resetting
         // mutationCount to 0 on every width alternation, and must cleanly survive 6+ iPad rotations.
+        id savedOscDockW=HGAppearanceValue(@"dock.width");
+        id savedOscMatch=HGAppearanceValue(@"player.episodeDockWidth");
+        HGAppearanceApply(@{@"dock.enabled":@YES,@"dock.width":@0.01,@"player.episodeDockWidth":@YES,@"player.episodeGlass":@YES},nil);
         UIWindow *oscWin=[[UIWindow alloc] initWithWindowScene:root.window.windowScene];
         oscWin.frame=CGRectMake(0,0,820,1180);
-        UIViewController *oscVC=[UIViewController new];
-        oscWin.rootViewController=oscVC;oscWin.hidden=NO;
-        [oscVC loadViewIfNeeded];oscVC.view.frame=oscWin.bounds;
+        SSTabBarController *oscTab=[SSTabBarController new];
+        oscWin.rootViewController=oscTab;oscWin.hidden=NO;
+        [oscTab loadViewIfNeeded];oscTab.view.frame=oscWin.bounds;
+        SSTabBar *oscBar=oscTab.customTabBar;
+        oscBar.frame=CGRectMake(0,1126,820,54);
+        oscBar.contentView.frame=oscBar.bounds;
+        HGAppearanceLayoutDock(oscBar,oscTab);
         FQVShortVideoBaseInsertView *oscWrap=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(0,1050,820,62)];
         SSShortVideoBottomDistributionView *oscEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:oscWrap.bounds];
         SSShortVideoDistributionContentView *oscContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:oscEntry.bounds];
@@ -791,7 +798,7 @@ static void RunEpisodeGlassChecks(UIView *root) {
         [oscContent addSubview:oscStack];
         oscContent.imageView=oscIcon;oscContent.centerStackView=oscStack;oscContent.titleView=oscTitleWrap;
         oscEntry.defaultContentView=oscContent;
-        [oscEntry addSubview:oscContent];[oscWrap addSubview:oscEntry];[oscVC.view addSubview:oscWrap];
+        [oscEntry addSubview:oscContent];[oscWrap addSubview:oscEntry];[oscTab.view insertSubview:oscWrap belowSubview:oscBar];
         [NSLayoutConstraint activateConstraints:@[
             [oscIcon.widthAnchor constraintEqualToConstant:18],
             [oscIcon.heightAnchor constraintEqualToConstant:18],
@@ -803,10 +810,11 @@ static void RunEpisodeGlassChecks(UIView *root) {
             [oscStack.centerXAnchor constraintEqualToAnchor:oscContent.centerXAnchor],
             [oscStack.centerYAnchor constraintEqualToAnchor:oscContent.centerYAnchor],
         ]];
-        Layout(oscContent);Layout(oscEntry);
+        // Settle initial AutoLayout constraint widening, then verify the next unchanged pass
+        // hits HGAEpisodeLabelsFastMatch without re-attributing text:
+        for(NSUInteger settle=0;settle<3;settle++){Layout(oscContent);Layout(oscEntry);}
         NSAttributedString *settledAttr=oscLabel.attributedText;
         Layout(oscContent);Layout(oscEntry);
-        // Fast-match must keep the exact NSAttributedString instance without re-attributing on unchanged layout:
         BOOL fastPathPreservedAttr=(oscLabel.attributedText==settledAttr);
         // Simulate 24 conflicting host resets within a single viewport: burst cap must bound mutations cleanly:
         for(NSUInteger spin=0;spin<24;spin++) {
@@ -819,18 +827,26 @@ static void RunEpisodeGlassChecks(UIView *root) {
         for(NSUInteger rot=0;rot<6;rot++) {
             BOOL land=(rot%2==0);
             oscWin.frame=land ? CGRectMake(0,0,1180,820) : CGRectMake(0,0,820,1180);
-            oscVC.view.frame=oscWin.bounds;
+            oscTab.view.frame=oscWin.bounds;
+            oscBar.frame=CGRectMake(0,land ? 766 : 1126,land ? 1180 : 820,54);
+            oscBar.contentView.frame=oscBar.bounds;
+            HGAppearanceLayoutDock(oscBar,oscTab);
             oscWrap.frame=CGRectMake(0,land ? 690 : 1050,land ? 1180 : 820,62);
             oscEntry.frame=oscWrap.bounds;
             oscContent.frame=oscEntry.bounds;
-            Layout(oscContent);Layout(oscEntry);
+            for(NSUInteger settle=0;settle<3;settle++){Layout(oscContent);Layout(oscEntry);}
             CGFloat capW=CGRectGetWidth(oscEntry.bounds);
-            multiRotCapsuleValid &= (capW>=200.0 && capW<=CGRectGetWidth(oscWin.bounds)*0.85 &&
+            multiRotCapsuleValid &= (capW>=200.0 && capW<=560.0 &&
                 fabs(oscEntry.center.x-CGRectGetMidX(oscWrap.bounds))<=1.0 &&
                 oscLabel.attributedText.string.length>0);
         }
         [oscWrap removeFromSuperview];
         oscWin.hidden=YES;oscWin.rootViewController=nil;oscWin.windowScene=nil;
+        HGAppearanceApply(@{@"dock.width":savedOscDockW ?: @0.90,@"player.episodeDockWidth":savedOscMatch ?: @NO},nil);
+        if([root.nextResponder isKindOfClass:SSTabBarController.class]) {
+            SSTabBarController *tabHost=(SSTabBarController *)root.nextResponder;
+            HGAppearanceLayoutDock(tabHost.customTabBar,tabHost);
+        }
         Check(fastPathPreservedAttr && multiRotCapsuleValid,
             @"outer-feed AutoLayout episode capsule fast-matches unchanged passes, bounds conflicting host resets, and survives 6+ consecutive iPad rotations centered without oscillation");
     }@finally {
