@@ -243,7 +243,7 @@ static void HGAApplyFinderMaterial(UIView *target,CGRect frame,BOOL shortcut) {
 @implementation HGAPageChromeIcon @end
 static char HGAPageChromeIconKey, HGAPageChromeIconsKey;
 
-static void HGAApplyPageChromeIcons(UIView *owner,NSArray<UIView *> *candidates) {
+static void HGAApplyPageChromeIconsForStyle(UIView *owner,NSArray<UIView *> *candidates,UIUserInterfaceStyle style) {
     NSHashTable<UIImageView *> *previous=objc_getAssociatedObject(owner,&HGAPageChromeIconsKey);
     for(UIImageView *icon in previous) {
         if([candidates containsObject:icon])continue;
@@ -253,8 +253,7 @@ static void HGAApplyPageChromeIcons(UIView *owner,NSArray<UIView *> *candidates)
         objc_setAssociatedObject(icon,&HGAPageChromeIconKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [previous removeAllObjects];
-    UIColor *desired=HGAAdaptivePageStyle(HGAOwner(owner),owner)==UIUserInterfaceStyleDark ?
-        UIColor.whiteColor : UIColor.labelColor;
+    UIColor *desired=(style==UIUserInterfaceStyleDark) ? UIColor.whiteColor : UIColor.labelColor;
     for(UIView *candidate in candidates) {
         if(![candidate isKindOfClass:UIImageView.class])continue;
         UIImageView *icon=(UIImageView *)candidate;
@@ -278,6 +277,9 @@ static void HGAApplyPageChromeIcons(UIView *owner,NSArray<UIView *> *candidates)
         if(![icon.tintColor isEqual:desired])icon.tintColor=desired;
         if(icon.image!=state.templateImage)icon.image=state.templateImage;
     }
+}
+static void HGAApplyPageChromeIcons(UIView *owner,NSArray<UIView *> *candidates) {
+    HGAApplyPageChromeIconsForStyle(owner,candidates,HGAAdaptivePageStyle(HGAOwner(owner),owner));
 }
 
 static char HGAHistoryCellLayersKey;

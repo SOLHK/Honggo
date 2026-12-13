@@ -1594,6 +1594,16 @@ void HGInstallAppearance(void) {
                     SEL sel=NSSelectorFromString(selName);
                     if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v20@0:8B16",NO);
                 }
+                for(NSString *voidSel in @[@"show",@"showKeyboard",@"updateLayout",@"resetInputView"]) {
+                    SEL sel=NSSelectorFromString(voidSel);
+                    if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v16@0:8",NO);
+                }
+                for(NSString *noteSel in @[@"keyboardWillShow:",@"keyboardWillChangeFrame:",@"keyboardWillHide:"]) {
+                    SEL sel=NSSelectorFromString(noteSel);
+                    if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v24@0:8@16",NO);
+                }
+                HGACommentEditorNativeHit=(void *)HGInstallVerifiedHook(cls,@selector(hitTest:withEvent:),
+                    "@40@0:8{CGPoint=dd}16@32",(IMP)HGACommentEditorHit,@"appearance");
             }
             if([name isEqual:@"FQCShortVideoCommentSectionFooterView"]) {
                 HGAHook(cls,sel_registerName("setupTheme"),"v16@0:8",NO);
