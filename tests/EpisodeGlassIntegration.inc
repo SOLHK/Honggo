@@ -760,9 +760,17 @@ static void RunEpisodeGlassChecks(UIView *root) {
         // Alternating HGAApplyEpisodeInset (282pt) and HGAEpisodeEnsureAutoLayoutWidth (child reqW)
         // under host full-width resets must bound layout mutations per view instead of resetting
         // mutationCount to 0 on every width alternation, and must cleanly survive 6+ iPad rotations.
+        id savedOscDockEnabled=HGAppearanceValue(@"dock.enabled");
         id savedOscDockW=HGAppearanceValue(@"dock.width");
+        id savedOscHideStore=HGAppearanceValue(@"dock.hide.store");
         id savedOscMatch=HGAppearanceValue(@"player.episodeDockWidth");
-        HGAppearanceApply(@{@"dock.enabled":@YES,@"dock.width":@0.01,@"player.episodeDockWidth":@YES,@"player.episodeGlass":@YES},nil);
+        BOOL oscApplied=HGAppearanceApply(@{
+            @"dock.enabled":@YES,
+            @"dock.width":@0.55,
+            @"dock.hide.store":@YES,
+            @"player.episodeDockWidth":@YES,
+            @"player.episodeGlass":@YES
+        },nil);
         UIWindow *oscWin=[[UIWindow alloc] initWithWindowScene:root.window.windowScene];
         oscWin.frame=CGRectMake(0,0,820,1180);
         SSTabBarController *oscTab=[SSTabBarController new];
@@ -771,7 +779,7 @@ static void RunEpisodeGlassChecks(UIView *root) {
         SSTabBar *oscBar=oscTab.customTabBar;
         oscBar.frame=CGRectMake(0,1126,820,54);
         oscBar.contentView.frame=oscBar.bounds;
-        HGAppearanceLayoutDock(oscBar,oscTab);
+        HGAppearanceLayoutDock(oscBar,oscTab);Layout(oscBar);
         FQVShortVideoBaseInsertView *oscWrap=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(0,1050,820,62)];
         SSShortVideoBottomDistributionView *oscEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:oscWrap.bounds];
         SSShortVideoDistributionContentView *oscContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:oscEntry.bounds];
@@ -824,30 +832,43 @@ static void RunEpisodeGlassChecks(UIView *root) {
         }
         // Now rotate across 6 consecutive Portrait <-> Landscape transitions (simulating 5+ videos rotated):
         BOOL multiRotCapsuleValid=YES;
+        CGFloat lastOscCapW=0,lastOscCenterX=0,lastOscMidX=0;
         for(NSUInteger rot=0;rot<6;rot++) {
             BOOL land=(rot%2==0);
             oscWin.frame=land ? CGRectMake(0,0,1180,820) : CGRectMake(0,0,820,1180);
             oscTab.view.frame=oscWin.bounds;
             oscBar.frame=CGRectMake(0,land ? 766 : 1126,land ? 1180 : 820,54);
             oscBar.contentView.frame=oscBar.bounds;
-            HGAppearanceLayoutDock(oscBar,oscTab);
+            HGAppearanceLayoutDock(oscBar,oscTab);Layout(oscBar);
             oscWrap.frame=CGRectMake(0,land ? 690 : 1050,land ? 1180 : 820,62);
             oscEntry.frame=oscWrap.bounds;
             oscContent.frame=oscEntry.bounds;
             for(NSUInteger settle=0;settle<3;settle++){Layout(oscContent);Layout(oscEntry);}
-            CGFloat capW=CGRectGetWidth(oscEntry.bounds);
-            multiRotCapsuleValid &= (capW>=200.0 && capW<=560.0 &&
-                fabs(oscEntry.center.x-CGRectGetMidX(oscWrap.bounds))<=1.0 &&
+            lastOscCapW=CGRectGetWidth(oscEntry.bounds);
+            lastOscCenterX=oscEntry.center.x;
+            lastOscMidX=CGRectGetMidX(oscWrap.bounds);
+            multiRotCapsuleValid &= (lastOscCapW>=200.0 && lastOscCapW<=560.0 &&
+                fabs(lastOscCenterX-lastOscMidX)<=1.0 &&
                 oscLabel.attributedText.string.length>0);
+        }
+        if(!(oscApplied && fastPathPreservedAttr && multiRotCapsuleValid)) {
+            NSLog(@"OSC_DIAG applied=%d fast=%d rot=%d capW=%.1f cx=%.1f mid=%.1f textLen=%lu",
+                oscApplied,fastPathPreservedAttr,multiRotCapsuleValid,lastOscCapW,lastOscCenterX,lastOscMidX,
+                (unsigned long)oscLabel.attributedText.string.length);
         }
         [oscWrap removeFromSuperview];
         oscWin.hidden=YES;oscWin.rootViewController=nil;oscWin.windowScene=nil;
-        HGAppearanceApply(@{@"dock.width":savedOscDockW ?: @0.90,@"player.episodeDockWidth":savedOscMatch ?: @NO},nil);
+        HGAppearanceApply(@{
+            @"dock.enabled":savedOscDockEnabled ?: @YES,
+            @"dock.width":savedOscDockW ?: @(HGADockDefaultWidth),
+            @"dock.hide.store":savedOscHideStore ?: @NO,
+            @"player.episodeDockWidth":savedOscMatch ?: @NO
+        },nil);
         if([root.nextResponder isKindOfClass:SSTabBarController.class]) {
             SSTabBarController *tabHost=(SSTabBarController *)root.nextResponder;
             HGAppearanceLayoutDock(tabHost.customTabBar,tabHost);
         }
-        Check(fastPathPreservedAttr && multiRotCapsuleValid,
+        Check(oscApplied && fastPathPreservedAttr && multiRotCapsuleValid,
             @"outer-feed AutoLayout episode capsule fast-matches unchanged passes, bounds conflicting host resets, and survives 6+ consecutive iPad rotations centered without oscillation");
     }@finally {
         [entry removeFromSuperview];[wrapper removeFromSuperview];
