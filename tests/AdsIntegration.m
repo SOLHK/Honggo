@@ -514,6 +514,183 @@ static NSArray *HGGameFeedFixture(SSVideoMiniGameService *service) {
 - (void)enterLiveRoom { manualEntries++; }
 @end
 
+@interface SSWelfareShortVideoPendantManager : NSObject
+@property(nonatomic) NSUInteger showCalls;
+@property(nonatomic) NSUInteger resumeCalls;
+@property(nonatomic) NSUInteger hoverCalls;
+@property(nonatomic) NSUInteger kmpTriggerCalls;
+- (void)tryShowPendant;
+- (void)showAfterHidingTemp;
+- (void)addHoverView;
+- (BOOL)shouldUseKmpShortVideoPendant;
+- (void)triggerKmpPendantIfNeededWithAttachView:(id)view;
+- (BOOL)isCommonCouldShowBubbleWithType:(NSUInteger)type;
+- (BOOL)tryDisplayContinueShortVideoTaskEdgeBubble;
+- (BOOL)tryDisplayRedPacketSplitEdgeBubble;
+@end
+@implementation SSWelfareShortVideoPendantManager
+- (void)tryShowPendant { self.showCalls++; }
+- (void)showAfterHidingTemp { self.resumeCalls++; }
+- (void)addHoverView { self.hoverCalls++; }
+- (BOOL)shouldUseKmpShortVideoPendant { return YES; }
+- (void)triggerKmpPendantIfNeededWithAttachView:(id)view { if (view) self.kmpTriggerCalls++; }
+- (BOOL)isCommonCouldShowBubbleWithType:(NSUInteger)type { return type < 100; }
+- (BOOL)tryDisplayContinueShortVideoTaskEdgeBubble { return YES; }
+- (BOOL)tryDisplayRedPacketSplitEdgeBubble { return YES; }
+@end
+
+@interface SSWelfareGlobalPendantManager : NSObject
+@property(nonatomic) NSUInteger showCalls;
+@property(nonatomic) NSUInteger resumeCalls;
+@property(nonatomic) NSUInteger hoverCalls;
+@property(nonatomic) NSUInteger kmpTriggerCalls;
+- (void)tryShowPendant;
+- (void)showAfterHidingTemp;
+- (void)addHoverView;
+- (BOOL)shouldUseKmpGlobalPendant;
+- (void)triggerKmpPendantIfNeededWithAttachView:(id)view;
+- (BOOL)isCommonCouldShowBubble;
+- (BOOL)tryShowRedpackSplitLoginPendantGuideBubble;
+- (BOOL)tryShowFirstSmallTakeCashPendantGuideBubble;
+- (BOOL)tryShowTreasureBoxPendantBubbleWithConfig:(id)config;
+@end
+@implementation SSWelfareGlobalPendantManager
+- (void)tryShowPendant { self.showCalls++; }
+- (void)showAfterHidingTemp { self.resumeCalls++; }
+- (void)addHoverView { self.hoverCalls++; }
+- (BOOL)shouldUseKmpGlobalPendant { return YES; }
+- (void)triggerKmpPendantIfNeededWithAttachView:(id)view { if (view) self.kmpTriggerCalls++; }
+- (BOOL)isCommonCouldShowBubble { return YES; }
+- (BOOL)tryShowRedpackSplitLoginPendantGuideBubble { return YES; }
+- (BOOL)tryShowFirstSmallTakeCashPendantGuideBubble { return YES; }
+- (BOOL)tryShowTreasureBoxPendantBubbleWithConfig:(id)config { return config != nil; }
+@end
+
+@interface SSWelfareListenPendantManager : NSObject
+@property(nonatomic) NSUInteger hoverCalls;
+@property(nonatomic) NSUInteger kmpTriggerCalls;
+- (BOOL)canShowPendantInVC:(Class)vcClass;
+- (void)addHoverView;
+- (BOOL)shouldUseKmpListenPendant;
+- (void)triggerKmpPendantIfNeededWithAttachView:(id)view;
+@end
+@implementation SSWelfareListenPendantManager
+- (BOOL)canShowPendantInVC:(Class)vcClass { return vcClass != Nil; }
+- (void)addHoverView { self.hoverCalls++; }
+- (BOOL)shouldUseKmpListenPendant { return YES; }
+- (void)triggerKmpPendantIfNeededWithAttachView:(id)view { if (view) self.kmpTriggerCalls++; }
+@end
+
+@interface SSWelfareGoldCoinPendantManager : NSObject
+@property(nonatomic) NSUInteger ecomShowCalls;
+- (BOOL)enableExecuteWithEnterFrom:(id)enterFrom;
+- (void)tryShowEcomDetailPendant:(id)view;
+@end
+@implementation SSWelfareGoldCoinPendantManager
+- (BOOL)enableExecuteWithEnterFrom:(id)enterFrom { return enterFrom != nil; }
+- (void)tryShowEcomDetailPendant:(id)view { if (view) self.ecomShowCalls++; }
+@end
+
+@interface SSWelfareKmpPendantAdapter : NSObject
+- (BOOL)shouldRequestAnyKmpPendant;
+- (BOOL)shouldUseKmpPendant:(id)event;
+@end
+@implementation SSWelfareKmpPendantAdapter
+- (BOOL)shouldRequestAnyKmpPendant { return YES; }
+- (BOOL)shouldUseKmpPendant:(id)event { return event != nil; }
+@end
+
+@interface SSWelfarePendant : NSObject
+@property(nonatomic, strong) UIView *pendantView;
+@property(nonatomic) NSUInteger attachCalls;
+@property(nonatomic) NSUInteger appearCalls;
+@property(nonatomic) NSUInteger subviewShowCalls;
+@property(nonatomic) NSUInteger bubbleCalls;
+@property(nonatomic) NSUInteger tipCalls;
+- (void)attachTo:(UIView *)container;
+- (void)appearWithAnimation;
+- (void)showPendantSubViewsIfNeed;
+- (void)showEdgeBubbleWithConfig:(id)config;
+- (void)showTipsWithConfig:(id)config;
+@end
+@implementation SSWelfarePendant
+- (void)attachTo:(UIView *)container {
+    self.attachCalls++;
+    if (self.pendantView && container) [container addSubview:self.pendantView];
+}
+- (void)appearWithAnimation { self.appearCalls++; }
+- (void)showPendantSubViewsIfNeed { self.subviewShowCalls++; }
+- (void)showEdgeBubbleWithConfig:(id)config { if (config) self.bubbleCalls++; }
+- (void)showTipsWithConfig:(id)config { if (config) self.tipCalls++; }
+@end
+
+@interface SSCyberStudioPendant : SSWelfarePendant
+@end
+@implementation SSCyberStudioPendant
+@end
+
+@interface SSCyberStudioPendantAssembleView : UIView
+@property(nonatomic, strong) id components;
+@property(nonatomic) NSUInteger updateCalls;
+- (instancetype)initWithComponets:(id)components;
+- (instancetype)initWithFrame:(CGRect)frame andComponets:(id)components;
+- (void)updateWithState:(id)state;
+@end
+@implementation SSCyberStudioPendantAssembleView
+- (instancetype)initWithComponets:(id)components {
+    return [self initWithFrame:CGRectMake(0, 0, 32, 32) andComponets:components];
+}
+- (instancetype)initWithFrame:(CGRect)frame andComponets:(id)components {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _components = components;
+        self.backgroundColor = UIColor.redColor;
+    }
+    return self;
+}
+- (void)updateWithState:(id)state {
+    if (state) self.updateCalls++;
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    return [self pointInside:point withEvent:event] ? self : nil;
+}
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    (void)event;
+    return CGRectContainsPoint(self.bounds, point);
+}
+@end
+
+@interface SSPendantAssembleView : UIView
+@property(nonatomic, strong) id components;
+@property(nonatomic) NSUInteger updateCalls;
+- (instancetype)initWithComponets:(id)components;
+- (instancetype)initWithFrame:(CGRect)frame andComponets:(id)components;
+- (void)updateWithState:(id)state;
+@end
+@implementation SSPendantAssembleView
+- (instancetype)initWithComponets:(id)components {
+    return [self initWithFrame:CGRectMake(0, 0, 32, 32) andComponets:components];
+}
+- (instancetype)initWithFrame:(CGRect)frame andComponets:(id)components {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _components = components;
+        self.backgroundColor = UIColor.redColor;
+    }
+    return self;
+}
+- (void)updateWithState:(id)state {
+    if (state) self.updateCalls++;
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    return [self pointInside:point withEvent:event] ? self : nil;
+}
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    (void)event;
+    return CGRectContainsPoint(self.bounds, point);
+}
+@end
+
 // Deliberately incompatible ABI: the installer must preserve this implementation.
 @interface SSBizVideoAdCommonAdClient : NSObject
 - (NSInteger)shouldRequestShortVideoAd:(id)context;
@@ -1176,6 +1353,153 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
         [self finish];
     });
 }
+- (void)checkWelfareRedPacketPendants {
+    SSWelfareShortVideoPendantManager *svMgr = [SSWelfareShortVideoPendantManager new];
+    SSWelfareGlobalPendantManager *globalMgr = [SSWelfareGlobalPendantManager new];
+    SSWelfareListenPendantManager *listenMgr = [SSWelfareListenPendantManager new];
+    SSWelfareGoldCoinPendantManager *coinMgr = [SSWelfareGoldCoinPendantManager new];
+    SSWelfareKmpPendantAdapter *kmp = [SSWelfareKmpPendantAdapter new];
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 32, 32)];
+    container.backgroundColor = UIColor.blackColor;
+    [self.window.rootViewController.view addSubview:container];
+
+    // Disabled HGRedPacket must preserve all welfare pendant managers, controllers, and assemble views.
+    [svMgr tryShowPendant];
+    [svMgr showAfterHidingTemp];
+    [svMgr addHoverView];
+    [svMgr triggerKmpPendantIfNeededWithAttachView:container];
+    [globalMgr tryShowPendant];
+    [globalMgr showAfterHidingTemp];
+    [globalMgr addHoverView];
+    [globalMgr triggerKmpPendantIfNeededWithAttachView:container];
+    [listenMgr addHoverView];
+    [listenMgr triggerKmpPendantIfNeededWithAttachView:container];
+    [coinMgr tryShowEcomDetailPendant:container];
+    SSCyberStudioPendant *disabledPendant = [SSCyberStudioPendant new];
+    SSCyberStudioPendantAssembleView *disabledCyber = [[SSCyberStudioPendantAssembleView alloc]
+        initWithFrame:CGRectMake(0, 0, 32, 32) andComponets:@[@"coin"]];
+    disabledPendant.pendantView = disabledCyber;
+    [disabledPendant attachTo:container];
+    [disabledPendant appearWithAnimation];
+    [disabledPendant showPendantSubViewsIfNeed];
+    [disabledPendant showEdgeBubbleWithConfig:@"bubble"];
+    [disabledPendant showTipsWithConfig:@"tip"];
+    [self check:!HGIsEnabled(HGRedPacket) && svMgr.showCalls == 1 && svMgr.resumeCalls == 1 &&
+        svMgr.hoverCalls == 1 && svMgr.kmpTriggerCalls == 1 && [svMgr shouldUseKmpShortVideoPendant] &&
+        [svMgr isCommonCouldShowBubbleWithType:1] && [svMgr tryDisplayContinueShortVideoTaskEdgeBubble] &&
+        [svMgr tryDisplayRedPacketSplitEdgeBubble] &&
+        globalMgr.showCalls == 1 && globalMgr.resumeCalls == 1 && globalMgr.hoverCalls == 1 &&
+        globalMgr.kmpTriggerCalls == 1 && [globalMgr shouldUseKmpGlobalPendant] &&
+        [globalMgr isCommonCouldShowBubble] && [globalMgr tryShowRedpackSplitLoginPendantGuideBubble] &&
+        [globalMgr tryShowFirstSmallTakeCashPendantGuideBubble] &&
+        [globalMgr tryShowTreasureBoxPendantBubbleWithConfig:@"box"] &&
+        [listenMgr canShowPendantInVC:UIViewController.class] && listenMgr.hoverCalls == 1 &&
+        listenMgr.kmpTriggerCalls == 1 && [listenMgr shouldUseKmpListenPendant] &&
+        [coinMgr enableExecuteWithEnterFrom:@"mall"] && coinMgr.ecomShowCalls == 1 &&
+        [kmp shouldRequestAnyKmpPendant] && [kmp shouldUseKmpPendant:@"short_video"]
+        name:@"disabled red-packet preference preserves welfare pendant managers and KMP adapter"];
+    [self check:disabledPendant.attachCalls == 1 && disabledPendant.appearCalls == 1 &&
+        disabledPendant.subviewShowCalls == 1 && disabledPendant.bubbleCalls == 1 &&
+        disabledPendant.tipCalls == 1 && disabledCyber.superview == container &&
+        !disabledCyber.hidden && disabledCyber.alpha == 1.0 &&
+        [disabledCyber hitTest:CGPointMake(16, 16) withEvent:nil] == disabledCyber &&
+        [disabledCyber pointInside:CGPointMake(16, 16) withEvent:nil] &&
+        HGGameWrapperHasRedPixel(container)
+        name:@"disabled red-packet preference attaches, renders and hit-tests the CyberStudio pendant"];
+    [disabledCyber removeFromSuperview];
+
+    // Enable HGRedPacket and install hooks (plus idempotency check).
+    HGSetEnabled(HGRedPacket, YES);
+    HGInstallAds();
+    HGInstallAds();
+
+    [svMgr tryShowPendant];
+    [svMgr showAfterHidingTemp];
+    [svMgr addHoverView];
+    [svMgr triggerKmpPendantIfNeededWithAttachView:container];
+    [globalMgr tryShowPendant];
+    [globalMgr showAfterHidingTemp];
+    [globalMgr addHoverView];
+    [globalMgr triggerKmpPendantIfNeededWithAttachView:container];
+    [listenMgr addHoverView];
+    [listenMgr triggerKmpPendantIfNeededWithAttachView:container];
+    [coinMgr tryShowEcomDetailPendant:container];
+    [self check:svMgr.showCalls == 1 && svMgr.resumeCalls == 1 && svMgr.hoverCalls == 1 &&
+        svMgr.kmpTriggerCalls == 1 && ![svMgr shouldUseKmpShortVideoPendant] &&
+        ![svMgr isCommonCouldShowBubbleWithType:1] && ![svMgr tryDisplayContinueShortVideoTaskEdgeBubble] &&
+        ![svMgr tryDisplayRedPacketSplitEdgeBubble] &&
+        globalMgr.showCalls == 1 && globalMgr.resumeCalls == 1 && globalMgr.hoverCalls == 1 &&
+        globalMgr.kmpTriggerCalls == 1 && ![globalMgr shouldUseKmpGlobalPendant] &&
+        ![globalMgr isCommonCouldShowBubble] && ![globalMgr tryShowRedpackSplitLoginPendantGuideBubble] &&
+        ![globalMgr tryShowFirstSmallTakeCashPendantGuideBubble] &&
+        ![globalMgr tryShowTreasureBoxPendantBubbleWithConfig:@"box"] &&
+        ![listenMgr canShowPendantInVC:UIViewController.class] && listenMgr.hoverCalls == 1 &&
+        listenMgr.kmpTriggerCalls == 1 && ![listenMgr shouldUseKmpListenPendant] &&
+        ![coinMgr enableExecuteWithEnterFrom:@"mall"] && coinMgr.ecomShowCalls == 1 &&
+        ![kmp shouldRequestAnyKmpPendant] && ![kmp shouldUseKmpPendant:@"short_video"]
+        name:@"enabled red-packet preference declines short-video, global, listen, coin and KMP pendant entries"];
+
+    SSCyberStudioPendant *blockedPendant = [SSCyberStudioPendant new];
+    UIView *markerView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 32, 32)];
+    blockedPendant.pendantView = markerView;
+    [blockedPendant attachTo:container];
+    [blockedPendant appearWithAnimation];
+    [blockedPendant showPendantSubViewsIfNeed];
+    [blockedPendant showEdgeBubbleWithConfig:@"bubble"];
+    [blockedPendant showTipsWithConfig:@"tip"];
+    [self check:blockedPendant.attachCalls == 0 && blockedPendant.appearCalls == 0 &&
+        blockedPendant.subviewShowCalls == 0 && blockedPendant.bubbleCalls == 0 &&
+        blockedPendant.tipCalls == 0 && markerView.superview == nil
+        name:@"enabled red-packet preference prevents SSWelfarePendant and SSCyberStudioPendant attachment and bubbles"];
+
+    // Direct instantiation of SSCyberStudioPendantAssembleView and SSPendantAssembleView stays hidden and touch-transparent.
+    UIView *feedControl = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 32, 32)];
+    [container addSubview:feedControl];
+    CGRect cyberRect = CGRectMake(4, 8, 32, 32);
+    SSCyberStudioPendantAssembleView *cyberFrame = [[SSCyberStudioPendantAssembleView alloc]
+        initWithFrame:cyberRect andComponets:@[@"coin"]];
+    SSCyberStudioPendantAssembleView *cyberShort = [[SSCyberStudioPendantAssembleView alloc]
+        initWithComponets:@[@"coin"]];
+    SSPendantAssembleView *legacyView = [[SSPendantAssembleView alloc]
+        initWithComponets:@[@"legacy"]];
+    for (UIView *pendant in @[cyberFrame, cyberShort, legacyView]) {
+        [container addSubview:pendant];
+        pendant.hidden = NO;
+        pendant.alpha = 1.0;
+        [(id)pendant updateWithState:@"counting"];
+    }
+    [self check:CGRectEqualToRect(cyberFrame.frame, cyberRect) &&
+        [cyberFrame.components isEqual:@[@"coin"]] &&
+        [cyberShort.components isEqual:@[@"coin"]] &&
+        [legacyView.components isEqual:@[@"legacy"]] &&
+        cyberFrame.hidden && cyberFrame.alpha == 0.0 && !cyberFrame.userInteractionEnabled &&
+        cyberFrame.updateCalls == 1 &&
+        cyberShort.hidden && cyberShort.alpha == 0.0 && !cyberShort.userInteractionEnabled &&
+        cyberShort.updateCalls == 1 &&
+        legacyView.hidden && legacyView.alpha == 0.0 && !legacyView.userInteractionEnabled &&
+        legacyView.updateCalls == 1 &&
+        [cyberFrame hitTest:CGPointMake(16, 16) withEvent:nil] == nil &&
+        ![cyberFrame pointInside:CGPointMake(16, 16) withEvent:nil] &&
+        [legacyView hitTest:CGPointMake(16, 16) withEvent:nil] == nil &&
+        ![legacyView pointInside:CGPointMake(16, 16) withEvent:nil] &&
+        [container hitTest:CGPointMake(16, 16) withEvent:nil] == feedControl &&
+        !HGGameWrapperHasRedPixel(container)
+        name:@"direct CyberStudio and legacy assemble views preserve initializer ABI, stay hidden/zero-alpha and pass touches through to feed controls"];
+
+    // Verify UIView itself was NOT mutated by local overrides on pendant assemble views.
+    UIView *ordinary = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 32, 32)];
+    ordinary.backgroundColor = UIColor.redColor;
+    [container addSubview:ordinary];
+    ordinary.hidden = NO;
+    ordinary.alpha = 1.0;
+    [self check:!ordinary.hidden && ordinary.alpha == 1.0 &&
+        [container hitTest:CGPointMake(16, 16) withEvent:nil] == ordinary &&
+        HGGameWrapperHasRedPixel(container)
+        name:@"pendant view guards are scoped to pendant subclasses and leave ordinary UIView visibility untouched"];
+
+    [container removeFromSuperview];
+    HGSetEnabled(HGRedPacket, NO);
+}
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session
         options:(UISceneConnectionOptions *)options {
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
@@ -1366,6 +1690,7 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     [self check:![SSBizVideoAdABTestHelper enableEcomForceCard] && ![back shouldShowAdWithContext:@"context"] &&
         forceRequests == 1
         name:@"cached selector and class gate lookup preserves repeated class and instance decisions"];
+    [self checkWelfareRedPacketPendants];
     [self check:[feed shouldDisableCurrentShortVideoFeedAdByBizRulesWithContext:@"context"] && feedRequests == 1
         name:@"existing feed suppression still returns the host skip decision"];
     [self check:[mismatch shouldRequestShortVideoAd:nil] == 42 &&
