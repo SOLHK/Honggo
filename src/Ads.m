@@ -7,26 +7,36 @@
 #include <string.h>
 
 typedef struct {
+    _Atomic(IMP) original;
+    BOOL installed;
+} HGForwardingAdHook;
+
+typedef struct {
     HGFeature feature;
     const char *className;
     const char *selector;
     const char *encoding;
     IMP replacement;
     BOOL classMethod;
+    HGForwardingAdHook *forwarding;
 } HGGate;
 
 typedef UIView *(*HGDirectGameInitializer)(UIView * __attribute__((ns_consumed)), SEL, CGRect)
     __attribute__((ns_returns_retained));
+typedef UIView *(*HGPendantInitFrameIMP)(UIView * __attribute__((ns_consumed)), SEL, CGRect, id)
+    __attribute__((ns_returns_retained));
+typedef UIView *(*HGPendantInitIMP)(UIView * __attribute__((ns_consumed)), SEL, id)
+    __attribute__((ns_returns_retained));
+typedef void (*HGVoidIMP)(id, SEL);
+typedef void (*HGVoidObjectIMP)(id, SEL, id);
+typedef void (*HGSetBoolIMP)(id, SEL, BOOL);
+typedef void (*HGSetDoubleIMP)(id, SEL, CGFloat);
 
 static void HGAdDecision(id object, SEL selector, BOOL result);
 static void (*HGOriginalDirectGameDidDisplay)(id, SEL);
 typedef void (*HGPatchPresentationIMP)(id, SEL, id, id, id, double,
     void (^)(id), void (^)(void));
 typedef BOOL (*HGNaturalAdInsertIMP)(id, SEL, id);
-typedef struct {
-    _Atomic(IMP) original;
-    BOOL installed;
-} HGForwardingAdHook;
 static HGForwardingAdHook HGPatchPresentationHook;
 static HGForwardingAdHook HGDirectGameInitHook;
 static HGForwardingAdHook HGNaturalAdInsertHook;
@@ -128,6 +138,8 @@ static BOOL HGDirectGameDisplaySupported(Class model) {
 
 static BOOL HGNo(id self, SEL cmd) { HGAdDecision(self, cmd, NO); return NO; }
 static BOOL HGNoObject(id self, SEL cmd, id argument) { HGAdDecision(self, cmd, NO); return NO; }
+static BOOL HGNoClass(id self, SEL cmd, Class viewClass) { (void)viewClass; HGAdDecision(self, cmd, NO); return NO; }
+static BOOL HGNoUnsignedInteger(id self, SEL cmd, NSUInteger value) { (void)value; HGAdDecision(self, cmd, NO); return NO; }
 static BOOL HGNoEpisodeIndex(id self, SEL cmd, NSInteger index) { HGAdDecision(self, cmd, NO); return NO; }
 static BOOL HGNoObjects(id self, SEL cmd, id first, id second) { HGAdDecision(self, cmd, NO); return NO; }
 static BOOL HGNoTimeObject(id self, SEL cmd, double time, id context) { HGAdDecision(self, cmd, NO); return NO; }
@@ -141,8 +153,88 @@ static id HGNoDirectGameModel(id self, SEL cmd, id data, NSInteger source, id ho
     HGAdDecision(self, cmd, NO);
     return nil;
 }
+static void HGSkipVoid(id self, SEL cmd) { HGAdDecision(self, cmd, NO); }
 static void HGSkipSurvey(id self, SEL cmd, NSInteger style, id videoID) { HGAdDecision(self, cmd, NO); }
-static void HGSkipPendant(id self, SEL cmd, UIView *parent) { HGAdDecision(self, cmd, NO); }
+static void HGSkipPendant(id self, SEL cmd, id target) { (void)target; HGAdDecision(self, cmd, NO); }
+static UIView *HGNoHitTest(id self, SEL cmd, CGPoint point, UIEvent *event) {
+    (void)point; (void)event;
+    HGAdDecision(self, cmd, NO);
+    return nil;
+}
+static BOOL HGNoPointInside(id self, SEL cmd, CGPoint point, UIEvent *event) {
+    (void)point; (void)event;
+    HGAdDecision(self, cmd, NO);
+    return NO;
+}
+
+static void HGHidePendantView(UIView *view) {
+    if (!view) return;
+    if (NSThread.isMainThread) {
+        view.hidden = YES;
+        view.alpha = 0.0;
+        view.userInteractionEnabled = NO;
+        return;
+    }
+    __weak UIView *weakView = view;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *strongView = weakView;
+        if (!strongView) return;
+        strongView.hidden = YES;
+        strongView.alpha = 0.0;
+        strongView.userInteractionEnabled = NO;
+    });
+}
+
+#define HG_DEFINE_PENDANT_VIEW_HOOKS(PREFIX) \
+    static HGForwardingAdHook PREFIX##InitFrameHook; \
+    static HGForwardingAdHook PREFIX##InitHook; \
+    static HGForwardingAdHook PREFIX##UpdateHook; \
+    static HGForwardingAdHook PREFIX##DidMoveHook; \
+    static HGForwardingAdHook PREFIX##SetHiddenHook; \
+    static HGForwardingAdHook PREFIX##SetAlphaHook; \
+    __attribute__((ns_returns_retained)) \
+    static UIView *PREFIX##InitFrame(UIView * __attribute__((ns_consumed)) self, SEL cmd, CGRect frame, id components) { \
+        HGPendantInitFrameIMP original = (HGPendantInitFrameIMP)atomic_load_explicit( \
+            &PREFIX##InitFrameHook.original, memory_order_acquire); \
+        UIView *view = original(self, cmd, frame, components); \
+        if (view) { HGHidePendantView(view); HGAdDecision(view, cmd, NO); } \
+        return view; \
+    } \
+    __attribute__((ns_returns_retained)) \
+    static UIView *PREFIX##Init(UIView * __attribute__((ns_consumed)) self, SEL cmd, id components) { \
+        HGPendantInitIMP original = (HGPendantInitIMP)atomic_load_explicit( \
+            &PREFIX##InitHook.original, memory_order_acquire); \
+        UIView *view = original(self, cmd, components); \
+        if (view) { HGHidePendantView(view); HGAdDecision(view, cmd, NO); } \
+        return view; \
+    } \
+    static void PREFIX##Update(UIView *self, SEL cmd, id state) { \
+        HGVoidObjectIMP original = (HGVoidObjectIMP)atomic_load_explicit( \
+            &PREFIX##UpdateHook.original, memory_order_acquire); \
+        if (original) original(self, cmd, state); \
+        HGHidePendantView(self); \
+    } \
+    static void PREFIX##DidMove(UIView *self, SEL cmd) { \
+        HGVoidIMP original = (HGVoidIMP)atomic_load_explicit( \
+            &PREFIX##DidMoveHook.original, memory_order_acquire); \
+        if (original) original(self, cmd); \
+        HGHidePendantView(self); \
+    } \
+    static void PREFIX##SetHidden(UIView *self, SEL cmd, BOOL hidden) { \
+        (void)hidden; \
+        HGSetBoolIMP original = (HGSetBoolIMP)atomic_load_explicit( \
+            &PREFIX##SetHiddenHook.original, memory_order_acquire); \
+        if (original) original(self, cmd, YES); \
+    } \
+    static void PREFIX##SetAlpha(UIView *self, SEL cmd, CGFloat alpha) { \
+        (void)alpha; \
+        HGSetDoubleIMP original = (HGSetDoubleIMP)atomic_load_explicit( \
+            &PREFIX##SetAlphaHook.original, memory_order_acquire); \
+        if (original) original(self, cmd, 0.0); \
+    }
+
+HG_DEFINE_PENDANT_VIEW_HOOKS(HGCyberPendant)
+HG_DEFINE_PENDANT_VIEW_HOOKS(HGLegacyPendant)
 
 typedef BOOL (*HGNewManagerDisableIMP)(id, SEL, NSInteger, NSString * __autoreleasing *);
 static BOOL HGIsDisableNewAdRequest(id self, SEL cmd, NSInteger adType, NSString * __autoreleasing *reason) {
@@ -307,6 +399,73 @@ static const HGGate HGGates[] = {
     {HGFeed, "BDADShortVideoAdStrategyImp", "shouldRequestShortVideoAd:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
     {HGPause, "BDADShortVideoAdStrategyImp", "shouldRequestPauseAd:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
     {HGPatch, "BDADShortVideoAdStrategyImp", "shouldRequestPatchAd:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
+    // Floating welfare red-packet / gold-coin countdown pendants (CyberStudio,
+    // KMP, and legacy assemble views) on short-video, global, listen, and ecom pages.
+    // All entry gates avoid completion-block methods and keep manual welfare tab
+    // navigation and drama playback untouched.
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "tryShowPendant", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "showAfterHidingTemp", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "addHoverView", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "shouldUseKmpShortVideoPendant", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "triggerKmpPendantIfNeededWithAttachView:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "isCommonCouldShowBubbleWithType:", "B24@0:8Q16", (IMP)HGNoUnsignedInteger},
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "tryDisplayContinueShortVideoTaskEdgeBubble", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "tryDisplayRedPacketSplitEdgeBubble", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "tryShowPendant", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "showAfterHidingTemp", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "addHoverView", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "shouldUseKmpGlobalPendant", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "triggerKmpPendantIfNeededWithAttachView:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "isCommonCouldShowBubble", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "tryShowRedpackSplitLoginPendantGuideBubble", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "tryShowFirstSmallTakeCashPendantGuideBubble", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "tryShowTreasureBoxPendantBubbleWithConfig:", "B24@0:8@16", (IMP)HGNoObject},
+    {HGRedPacket, "SSWelfareListenPendantManager", "canShowPendantInVC:", "B24@0:8#16", (IMP)HGNoClass},
+    {HGRedPacket, "SSWelfareListenPendantManager", "addHoverView", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfareListenPendantManager", "shouldUseKmpListenPendant", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareListenPendantManager", "triggerKmpPendantIfNeededWithAttachView:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfareGoldCoinPendantManager", "enableExecuteWithEnterFrom:", "B24@0:8@16", (IMP)HGNoObject},
+    {HGRedPacket, "SSWelfareGoldCoinPendantManager", "tryShowEcomDetailPendant:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfareKmpPendantAdapter", "shouldRequestAnyKmpPendant", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareKmpPendantAdapter", "shouldUseKmpPendant:", "B24@0:8@16", (IMP)HGNoObject},
+    {HGRedPacket, "SSWelfarePendant", "attachTo:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfarePendant", "appearWithAnimation", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfarePendant", "showPendantSubViewsIfNeed", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfarePendant", "showEdgeBubbleWithConfig:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfarePendant", "showTipsWithConfig:", "v24@0:8@16", (IMP)HGSkipPendant},
+    // View-level fallback scoped strictly to Hongguo's welfare pendant assemble
+    // views (SSCyberStudioPendantAssembleView verified live in 7.4.7.32 logs).
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "initWithFrame:andComponets:", "@56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48", (IMP)HGCyberPendantInitFrame, NO, &HGCyberPendantInitFrameHook},
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "initWithComponets:", "@24@0:8@16", (IMP)HGCyberPendantInit, NO, &HGCyberPendantInitHook},
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "updateWithState:", "v24@0:8@16", (IMP)HGCyberPendantUpdate, NO, &HGCyberPendantUpdateHook},
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "didMoveToSuperview", "v16@0:8", (IMP)HGCyberPendantDidMove, NO, &HGCyberPendantDidMoveHook},
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "setHidden:", "v20@0:8B16", (IMP)HGCyberPendantSetHidden, NO, &HGCyberPendantSetHiddenHook},
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "setAlpha:", "v24@0:8d16", (IMP)HGCyberPendantSetAlpha, NO, &HGCyberPendantSetAlphaHook},
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "hitTest:withEvent:", "@40@0:8{CGPoint=dd}16@32", (IMP)HGNoHitTest},
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "pointInside:withEvent:", "B40@0:8{CGPoint=dd}16@32", (IMP)HGNoPointInside},
+    {HGRedPacket, "SSPendantAssembleView", "initWithFrame:andComponets:", "@56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48", (IMP)HGLegacyPendantInitFrame, NO, &HGLegacyPendantInitFrameHook},
+    {HGRedPacket, "SSPendantAssembleView", "initWithComponets:", "@24@0:8@16", (IMP)HGLegacyPendantInit, NO, &HGLegacyPendantInitHook},
+    {HGRedPacket, "SSPendantAssembleView", "updateWithState:", "v24@0:8@16", (IMP)HGLegacyPendantUpdate, NO, &HGLegacyPendantUpdateHook},
+    {HGRedPacket, "SSPendantAssembleView", "didMoveToSuperview", "v16@0:8", (IMP)HGLegacyPendantDidMove, NO, &HGLegacyPendantDidMoveHook},
+    {HGRedPacket, "SSPendantAssembleView", "setHidden:", "v20@0:8B16", (IMP)HGLegacyPendantSetHidden, NO, &HGLegacyPendantSetHiddenHook},
+    {HGRedPacket, "SSPendantAssembleView", "setAlpha:", "v24@0:8d16", (IMP)HGLegacyPendantSetAlpha, NO, &HGLegacyPendantSetAlphaHook},
+    {HGRedPacket, "SSPendantAssembleView", "hitTest:withEvent:", "@40@0:8{CGPoint=dd}16@32", (IMP)HGNoHitTest},
+    {HGRedPacket, "SSPendantAssembleView", "pointInside:withEvent:", "B40@0:8{CGPoint=dd}16@32", (IMP)HGNoPointInside},
+    // Additional welfare red-packet / reach / sign-in / ice-breaker popup gates
+    // that bypass SSWelfareRedPacketPopupAdapter -couldShowRedPacket on 7.4.7+.
+    // Every gate below is a pure boolean decision or callback-free trigger.
+    {HGRedPacket, "SSWelfareRedPacketPopupAdapter", "shouldForceShow:", "B24@0:8@16", (IMP)HGNoObject},
+    {HGRedPacket, "SSWelfareForcePopupBigRedPacketKmpBridgeImp", "popupBigRedPacketForceTaskKey:", "B24@0:8@16", (IMP)HGNoObject},
+    {HGRedPacket, "SSWelfarePopupReachAdapter", "couldShowPopup", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfarePopupReachAdapter", "fireTopVCPopupEvent:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfarePopupReachAdapter", "triggerScenePopup:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfareDailySignInPopupManager", "couldDailySignInPopupShow", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareKMPIcePopupService", "shouldShowIcePopupWithKey:position:", "B32@0:8@16@24", (IMP)HGNoObjects},
+    {HGRedPacket, "SSWelfareLoginOptHalfScreenPopupManager", "tryShowLoginOptHalfScreenPopup", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareShortVideoCollectTaskPopupHandler", "tryShowCollectTaskRemindPopup", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareExitWPageLocatePopupResourceHandler", "canDisplayExitWalfarePageLocatePopup", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareExitWPageLocatePopupResourceHandler", "canDisplayExitWalfarePageLocatePopup:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
+    {HGRedPacket, "SSWelfareExitWPageLocatePopupResourceHandler", "canShowExitWPageLocatePopup:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
 };
 
 typedef struct {
@@ -808,10 +967,13 @@ void HGInstallAds(void) {
                 @"reason": @"natural ad data method ABI mismatch"});
             continue;
         }
-        HGForwardingAdHook *forwarding = gate->replacement == (IMP)HGForwardPatchPresentation ?
-            &HGPatchPresentationHook : gate->replacement == (IMP)HGDirectGameInit ?
-            &HGDirectGameInitHook : naturalAdInsert ? &HGNaturalAdInsertHook : NULL;
-        if (gate->replacement == (IMP)HGSetSidebarLayout) forwarding = &HGSidebarLayoutHook;
+        HGForwardingAdHook *forwarding = gate->forwarding;
+        if (!forwarding) {
+            forwarding = gate->replacement == (IMP)HGForwardPatchPresentation ?
+                &HGPatchPresentationHook : gate->replacement == (IMP)HGDirectGameInit ?
+                &HGDirectGameInitHook : naturalAdInsert ? &HGNaturalAdInsertHook : NULL;
+            if (gate->replacement == (IMP)HGSetSidebarLayout) forwarding = &HGSidebarLayoutHook;
+        }
         IMP original = forwarding ?
             HGInstallForwardingAdHook(target, selector, gate->encoding, gate->replacement, forwarding) :
             HGInstallVerifiedHook(target, selector, gate->encoding, gate->replacement, @"ads");

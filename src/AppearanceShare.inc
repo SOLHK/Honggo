@@ -820,6 +820,7 @@ static void HGAApplyPageChromeIconsForStyle(UIView *owner,NSArray<UIView *> *can
 @property(nonatomic,strong) NSHashTable<UIView *> *shiftedViews;
 @property(nonatomic,weak) UIView *maskedStrip;
 @property(nonatomic,strong) CAShapeLayer *stripMask;
+@property(nonatomic) BOOL pendingPostLayout;
 @end
 @implementation HGACommentComposerState
 - (instancetype)init {
@@ -1497,13 +1498,15 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
 
     UIView *emojiStrip=nil;
     NSMutableArray<UIView *> *icons=[NSMutableArray array];
+    CGFloat innerEdgePad=14.0;
     for(UIView *child in inputCard.subviews) {
         if(HGAOwnView(child))continue;
         NSString *cname=NSStringFromClass(child.class);
         CGRect r=child.frame;
         HGAViewState *vs=HGAState(child,NO);
-        CGRect baseR=(vs.geometry && CGAffineTransformEqualToTransform(child.transform,vs.appliedTransform)) ?
-            CGRectOffset(r,-(vs.appliedTransform.tx-vs.sourceTransform.tx),0) : r;
+        BOOL ownsGeom=vs.geometry && CGAffineTransformEqualToTransform(child.transform,vs.appliedTransform);
+        CGFloat curTx=ownsGeom ? (vs.appliedTransform.tx-vs.sourceTransform.tx) : 0.0;
+        CGRect baseR=ownsGeom ? CGRectOffset(r,-curTx,0) : r;
         if(child.subviews.count==0 && CGRectGetWidth(baseR)>=cardW*0.80 && CGRectGetHeight(baseR)<=1.5) {
             if(![state.hiddenViews objectForKey:child])[state.hiddenViews setObject:@(child.hidden) forKey:child];
             if(!child.hidden)child.hidden=YES;
@@ -1532,22 +1535,39 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
         } else if([cname containsString:@"InnerRightView"] ||
                   (CGRectGetMinX(baseR)<32 && CGRectGetHeight(baseR)<=40 && CGRectGetWidth(baseR)>=60 && CGRectGetWidth(baseR)<=cardW*0.65)) {
             HGAComposerClearBackground(state,child,UIColor.clearColor);
-            if(CGRectGetMinX(baseR)<insetX+10.0) {
-                HGASetGeometry(child,8.0,0,1.0);
+            CGFloat desiredMinX=insetX+innerEdgePad;
+            CGFloat deltaTx=desiredMinX-CGRectGetMinX(r);
+            CGFloat targetTx=curTx+MAX(-24.0,MIN(24.0,deltaTx));
+            if(targetTx>0.5) {
+                targetTx=MIN(48.0,targetTx);
+                HGASetGeometry(child,targetTx,0,1.0);
                 [state.shiftedViews addObject:child];
             }
             for(UIView *sub in HGADescendants(child,24))
                 if([sub isKindOfClass:UIImageView.class])[icons addObject:sub];
         } else if([cname containsString:@"GradientButton"] ||
                   (CGRectGetMaxX(baseR)>cardW-24 && CGRectGetWidth(baseR)<=88 && CGRectGetHeight(baseR)<=40)) {
-            CGFloat desiredMaxX=cardW-insetX-10.0;
-            CGFloat dx=MAX(-14.0,MIN(-8.0,desiredMaxX-CGRectGetMaxX(baseR)));
-            HGASetGeometry(child,dx,0,1.0);
-            [state.shiftedViews addObject:child];
+            CGFloat desiredMaxX=cardW-insetX-(innerEdgePad+2.0);
+            CGFloat deltaTx=desiredMaxX-CGRectGetMaxX(r);
+            CGFloat targetTx=curTx+MAX(-24.0,MIN(24.0,deltaTx));
+            if(targetTx<-0.5) {
+                targetTx=MAX(-48.0,targetTx);
+                HGASetGeometry(child,targetTx,0,1.0);
+                [state.shiftedViews addObject:child];
+            }
         }
     }
 
     if(emojiStrip && !emojiStrip.hidden) {
+        if(CGRectGetWidth(emojiStrip.bounds)>cardW+2.0) {
+            CGPoint savedCenter=emojiStrip.center;
+            CGFloat savedH=CGRectGetHeight(emojiStrip.frame);
+            HGARestoreGeometry(emojiStrip);
+            emojiStrip.bounds=CGRectMake(0,0,cardW,savedH>16.0 ? savedH : 48.0);
+            emojiStrip.center=savedCenter;
+        }
+        HGASetGeometry(emojiStrip,0,-2.0,0.93);
+        [state.shiftedViews addObject:emojiStrip];
         if(!state.stripMask)state.stripMask=[CAShapeLayer layer];
         CGRect stripInCard=[emojiStrip convertRect:emojiStrip.bounds toView:inputCard];
         CGRect clipInCard=CGRectIntersection(stripInCard,CGRectMake(insetX,0,cardW-insetX*2.0,cardH));
@@ -1587,6 +1607,19 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
     HGAApplyAdaptiveControlInk(inputCard,appearance,dark);
     HGAApplyPageChromeIconsForStyle(editor,dark ? icons : nil,appearance);
     [CATransaction commit];
+    if(!HGAUpdatingCommentEditors && !state.pendingPostLayout) {
+        state.pendingPostLayout=YES;
+        __weak UIView *weakEditor=editor;
+        CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{
+            UIView *liveEditor=weakEditor;
+            if(!liveEditor)return;
+            HGACommentComposerState *liveState=objc_getAssociatedObject(liveEditor,&HGACommentComposerKey);
+            if(liveState)liveState.pendingPostLayout=NO;
+            if(!liveEditor.window || liveEditor.hidden || CGRectIsEmpty(liveEditor.bounds))return;
+            HGARefreshLiveCommentEditors();
+        });
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+    }
 }
 
 static void HGAUpdateCommentSurface(UIView *surfaceView) {

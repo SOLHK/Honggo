@@ -773,26 +773,36 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
         phBright && [sibIcon.tintColor isEqual:UIColor.whiteColor] &&
         fabs(CGRectGetMinY(sibEditorGlass.frame)+8.0)<0.01 &&
         fabs(CGRectGetMaxY(sibCardWin)-(kbTop-16.0))<0.5 &&
-        CGRectGetMaxX(sibSendBtn.frame)<=width-22.0+0.1;
+        CGRectGetMinX(sibInnerRight.frame)>=25.5 &&
+        CGRectGetMaxX(sibSendBtn.frame)<=width-27.5 &&
+        CGRectGetMinX(sibEmojiStrip.frame)>=12.0 &&
+        CGRectGetMaxX(sibEmojiStrip.frame)<=width-12.0;
     UIView *hitTopText=[sibEditor hitTest:CGPointMake(width*0.5,kbTop-156.0) withEvent:nil];
     UIView *hitHeadroom=[sibEditor hitTest:CGPointMake(width*0.5,kbTop-184.0) withEvent:nil];
     UIView *hitOutside=[sibEditor hitTest:CGPointMake(width*0.5,120.0) withEvent:nil];
     UIView *hitKbGap=[sibEditor hitTest:CGPointMake(width*0.5,kbTop-8.0) withEvent:nil];
     BOOL sibHitTestClean=(hitTopText==sibText || [hitTopText isDescendantOfView:sibText]) &&
         hitHeadroom==sibCard && hitOutside==sibScrim && hitKbGap==sibSliding;
-    // Simulate host keyboard animation re-applying btd_addCorner: mask without changing editor.bounds.
+    // Simulate host keyboard animation re-applying btd_addCorner: mask and resetting child frames.
     sibSliding.layer.mask=hostTopCornerMask;
+    sibInnerRight.frame=CGRectMake(16,78,156,28);
+    sibSendBtn.frame=CGRectMake(width-72,78,56,28);
     [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillChangeFrameNotification object:nil
         userInfo:@{UIKeyboardFrameEndUserInfoKey:[NSValue valueWithCGRect:kbScreen]}];
     CGRect sibCardWinAfter=[sibCard convertRect:sibCard.bounds toView:root.window];
     BOOL sibAfterKeyboardClean=sibSliding.layer.mask==nil &&
         sibEditorGlass.overrideUserInterfaceStyle==UIUserInterfaceStyleDark &&
-        fabs(CGRectGetMaxY(sibCardWinAfter)-(kbTop-16.0))<0.5;
+        fabs(CGRectGetMaxY(sibCardWinAfter)-(kbTop-16.0))<0.5 &&
+        CGRectGetMinX(sibInnerRight.frame)>=25.5 &&
+        CGRectGetMaxX(sibSendBtn.frame)<=width-27.5 &&
+        CGRectGetMinX(sibEmojiStrip.frame)>=12.0 &&
+        CGRectGetMaxX(sibEmojiStrip.frame)<=width-12.0;
     HGAppearanceSet(@"panels.commentDetachedInput",@NO,nil);Layout(sibEditor);
     CGFloat phRestoredWhite=0,phRestoredAlpha=0;
     BOOL phRestored=[sibPlaceholder.textColor getWhite:&phRestoredWhite alpha:&phRestoredAlpha] && fabs(phRestoredWhite-0.35)<0.02;
     BOOL sibRestored=(sibSliding.layer.mask==hostTopCornerMask) && (sibCard.layer.mask==hostCardMask) &&
-        CGAffineTransformIsIdentity(sibCard.transform) && !sibHairline.hidden &&
+        CGAffineTransformIsIdentity(sibCard.transform) &&
+        CGAffineTransformIsIdentity(sibEmojiStrip.transform) && !sibHairline.hidden &&
         [sibText.textColor isEqual:UIColor.blackColor] &&
         [sibText.placeholderColor isEqual:UIColor.darkGrayColor] &&
         phRestored && [sibIcon.tintColor isEqual:UIColor.blackColor];
