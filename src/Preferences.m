@@ -32,7 +32,7 @@ static const HGFeatureDefinition HGFeatureDefinitions[HGFeatureCount] = {
     [HGPatch] = {@"patch", @"拦截播放插播广告", @"贴片 中插 退出播放 patch", YES},
     [HGEcommerce] = {@"commerce", @"拦截启动电商推广", @"购物 电商 开机 commerce", YES},
     [HGMarketing] = {@"marketing", @"拦截商业与直播领券弹窗", @"推广 营销 直播 优惠券 弹窗 popup", YES},
-    [HGRedPacket] = {@"redPacket", @"拦截福利红包弹窗与挂件", @"福利 奖励 红包 金币 浮窗 悬浮 挂件 popup pendant", YES},
+    [HGRedPacket] = {@"redPacket", @"拦截福利红包弹窗", @"福利 奖励 红包 popup", YES},
     [HGBookstoreAd] = {@"bookstoreAd", @"拦截书城底部广告", @"书城 横幅 banner", YES},
     [HGCouponPendant] = {@"couponPendant", @"拦截领券悬浮挂件", @"优惠券 浮窗 pendant coupon", YES},
     [HGMiniGamePendant] = {@"miniGamePendant", @"拦截小游戏悬浮挂件", @"游戏 浮窗 pendant game", YES},
@@ -87,7 +87,6 @@ BOOL HGIsEnabled(HGFeature feature) {
 }
 
 NSString *const HGSidebarGameChanged = @"Honggo.sidebarGameChanged";
-NSString *const HGFeaturePreferencesChanged = @"Honggo.featurePreferencesChanged";
 
 BOOL HGSetEnabled(HGFeature feature, BOOL enabled) {
     if (feature==HGGlass || feature==HGGlassControls) {
@@ -95,15 +94,12 @@ BOOL HGSetEnabled(HGFeature feature, BOOL enabled) {
     }
     NSString *key = HGPreferenceKey(feature);
     if (!key) return NO;
-    BOOL refresh=NO, changed=NO;
+    BOOL refresh=NO;
     @synchronized (HGPreferenceLock()) {
-        BOOL previous=[NSUserDefaults.standardUserDefaults boolForKey:key];
-        changed=previous!=enabled;
-        if (feature==HGSidebarGameCenter) refresh=changed;
+        if (feature==HGSidebarGameCenter) refresh=[NSUserDefaults.standardUserDefaults boolForKey:key]!=enabled;
         [NSUserDefaults.standardUserDefaults setBool:enabled forKey:key];
     }
     if (refresh) [NSNotificationCenter.defaultCenter postNotificationName:HGSidebarGameChanged object:nil];
-    if (changed) [NSNotificationCenter.defaultCenter postNotificationName:HGFeaturePreferencesChanged object:nil];
     return YES;
 }
 
@@ -206,22 +202,18 @@ BOOL HGPreferencesApply(NSDictionary<NSString *, NSNumber *> *features, NSError 
         if (validated[@"glass"].boolValue) appearance[@"dock.enabled"]=@YES;
         if (!HGAppearanceApply(appearance, error)) return NO;
     }
-    BOOL refresh=NO, changed=NO;
+    BOOL refresh=NO;
     @synchronized (HGPreferenceLock()) {
         for (NSString *identifier in validated) {
             HGFeature feature = HGFeatureForIdentifier(identifier);
             if (feature==HGGlass || feature==HGGlassControls) continue;
-            BOOL nextValue=validated[identifier].boolValue;
-            if (HGIsEnabled(feature)!=nextValue) {
-                changed=YES;
-                if (feature==HGSidebarGameCenter) refresh=YES;
-            }
-            [NSUserDefaults.standardUserDefaults setBool:nextValue
+            if (feature==HGSidebarGameCenter)
+                refresh=HGIsEnabled(feature)!=validated[identifier].boolValue;
+            [NSUserDefaults.standardUserDefaults setBool:validated[identifier].boolValue
                 forKey:HGPreferenceKey(feature)];
         }
     }
     if (refresh) [NSNotificationCenter.defaultCenter postNotificationName:HGSidebarGameChanged object:nil];
-    if (changed) [NSNotificationCenter.defaultCenter postNotificationName:HGFeaturePreferencesChanged object:nil];
     return YES;
 }
 
@@ -253,5 +245,4 @@ void HGPreferencesReset(void) {
         refresh=sidebarBefore!=HGIsEnabled(HGSidebarGameCenter);
     }
     if (refresh) [NSNotificationCenter.defaultCenter postNotificationName:HGSidebarGameChanged object:nil];
-    [NSNotificationCenter.defaultCenter postNotificationName:HGFeaturePreferencesChanged object:nil];
 }

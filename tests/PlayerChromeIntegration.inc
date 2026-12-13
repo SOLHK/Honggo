@@ -317,37 +317,6 @@ static void RunDetailNavigationChromeChecks(UIViewController *host) {
     Check(!Find(navigation.navBar,@"honggo.appearance.material") && [detail.navLeftLabel.text isEqual:@"第2集"],
         @"disabling detail navigation glass preserves the native episode title");
     HGAppearanceSet(@"player.controlsGlass",@YES,nil);
-
-    // Top-right playRate capsule font harmonization (1.8.0): oversized iPad ~21pt
-    // caption harmonizes to 14.5pt, scales with fonts.scale, preserves <=14.5pt native
-    // sizes, and restores cleanly when Appearance is disabled.
-    NSDictionary *savedRatePrefs=[HGAppearanceValues() copy];
-    UIFont *bigRateFont=[UIFont systemFontOfSize:21 weight:UIFontWeightMedium];
-    navigation.playRateLabel.text=@"倍速";
-    navigation.playRateLabel.font=bigRateFont;
-    HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@NO},nil);
-    [navigation updateNavgationBarLeftView];
-    BOOL harmonizedBigRate=fabs(navigation.playRateLabel.font.pointSize-14.5)<0.05;
-    HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@YES,@"fonts.scale":@1.15},nil);
-    [navigation updateNavgationBarLeftView];
-    BOOL scaledBigRate=fabs(navigation.playRateLabel.font.pointSize-14.5*1.15)<0.05;
-    HGAppearanceSet(@"enabled",@NO,nil);
-    [navigation updateNavgationBarLeftView];
-    BOOL restoredBigRate=fabs(navigation.playRateLabel.font.pointSize-21.0)<0.05;
-    UILabel *smallRateLabel=[[UILabel alloc] initWithFrame:CGRectMake(20,5,42,20)];
-    smallRateLabel.text=@"倍速";
-    smallRateLabel.font=[UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
-    [navigation.playRateLabel removeFromSuperview];
-    navigation.playRateLabel=smallRateLabel;
-    [navigation.playRateView addSubview:smallRateLabel];
-    HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@NO},nil);
-    [navigation updateNavgationBarLeftView];
-    BOOL preservedSmallRate=fabs(smallRateLabel.font.pointSize-13.5)<0.05;
-    HGAppearanceApply(savedRatePrefs,nil);
-    Check(harmonizedBigRate && scaledBigRate && restoredBigRate && preservedSmallRate,
-        [NSString stringWithFormat:@"detail navigation harmonizes oversized playRate captions to 14.5pt, follows fonts.scale, restores when disabled, and preserves <=14.5pt native fonts (big=%d scale=%d rst=%d small=%d)",
-         harmonizedBigRate,scaledBigRate,restoredBigRate,preservedSmallRate]);
-
     [detail willMoveToParentViewController:nil];
     [detail.view removeFromSuperview];
     [detail removeFromParentViewController];

@@ -100,9 +100,6 @@ static void HGCaptureMask(UIViewController *page, NSString *reason, BOOL cancell
             n[@"inset"] = NSStringFromUIEdgeInsets(s.contentInset);
             n[@"adjustedInset"] = NSStringFromUIEdgeInsets(s.adjustedContentInset);
             n[@"dragging"] = @(s.dragging); n[@"decelerating"] = @(s.decelerating);
-            n[@"scrollEnabled"] = @(s.scrollEnabled); n[@"bounces"] = @(s.bounces);
-            n[@"userInteraction"] = @(s.userInteractionEnabled);
-            n[@"panEnabled"] = @(s.panGestureRecognizer ? s.panGestureRecognizer.enabled : NO);
             for (NSString *key in @[@"topEdgeEffect", @"bottomEdgeEffect"]) {
                 id edge = HGObject(s, key.UTF8String);
                 if ([edge respondsToSelector:sel_registerName("isHidden")])

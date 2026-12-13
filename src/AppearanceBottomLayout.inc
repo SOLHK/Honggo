@@ -283,10 +283,12 @@ static BOOL HGAIsFullWindowCategoryPager(UIView *pager) {
     if (!window) return NO;
     CGRect rect = [pager convertRect:pager.bounds toView:window];
     CGRect bounds = window.bounds;
+    CGFloat bottomGap = CGRectGetMaxY(bounds) - CGRectGetMaxY(rect);
+    BOOL hasVideoFeed = [(NSHashTable *)objc_getAssociatedObject(pager, &HGCategoryFeedsKey) count] > 0;
     return fabs(CGRectGetMinX(rect) - CGRectGetMinX(bounds)) <= 1.0 &&
         fabs(CGRectGetMaxX(rect) - CGRectGetMaxX(bounds)) <= 1.0 &&
         fabs(CGRectGetMinY(rect) - CGRectGetMinY(bounds)) <= 1.0 &&
-        fabs(CGRectGetMaxY(rect) - CGRectGetMaxY(bounds)) <= 1.0;
+        (fabs(bottomGap) <= 1.0 || (hasVideoFeed && bottomGap >= -1.0 && bottomGap <= 120.0));
 }
 
 static void HGACategoryPagerDidScroll(UIView *pager, UIScrollView *scroll) {

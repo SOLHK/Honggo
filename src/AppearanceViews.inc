@@ -657,7 +657,7 @@ static void HGAApplyAdaptiveControlInk(UIView *view,UIUserInterfaceStyle appeara
     }
     if(!state.adaptiveInk)state.adaptiveInk=[NSMapTable weakToStrongObjectsMapTable];
     NSHashTable<UIView *> *seen=[NSHashTable weakObjectsHashTable];
-    for(UIView *node in HGADescendants(view,64)) {
+    for(UIView *node in HGADescendants(view,28)) {
         if([node isKindOfClass:UILabel.class]) {
             UILabel *label=(UILabel *)node;
             HGAAdaptiveInkEntry *entry=[state.adaptiveInk objectForKey:label];
@@ -1062,7 +1062,7 @@ static void HGAApplyIcon(UIView *root,NSString *role,BOOL flat,BOOL sparkles,BOO
 @property(nonatomic) BOOL hadIgnoreCommon;
 @end
 @implementation HGATextState @end
-static char HGATextKey, HGAPlayerNavTitleTagKey, HGAPlayerNavRateTagKey;
+static char HGATextKey, HGAPlayerNavTitleTagKey;
 static NSHashTable<UIView *> *HGATexts;
 static BOOL HGAIsCommentRow(UIView *view);
 static BOOL HGAIsCommentSurface(UIView *view);
@@ -1385,10 +1385,6 @@ static CGFloat HGAPlayerHarmonizedTargetSizeWithCommentFlag(UIView *view,BOOL *o
     if(outInComment)*outInComment=NO;
     if(!view)return 0;
     if([objc_getAssociatedObject(view,&HGAPlayerNavTitleTagKey) boolValue])return 15.5;
-    if([objc_getAssociatedObject(view,&HGAPlayerNavRateTagKey) boolValue]) {
-        CGFloat sourceSize=HGAOriginalSourceFontSize(view);
-        return (sourceSize>0 && sourceSize<=14.5) ? 0 : 14.5;
-    }
     static Class leftCls,aiCls,epInfoCls,insertCls,landRightCls,distCls,distTextCls,distContentCls;
     static Class tagListCls,rcmdViewCls,rcmdTagCls,danmakuCls,rightRailCls,baseInfoCls,cellViewCls;
     static Class selectCellCls,speedCellCls,defaultRateCls;
@@ -3051,6 +3047,8 @@ static void HGAPadSyncPlaceholderController(UIViewController *controller) {
     }
 }
 
+#include "PadVideoPaging.h"
+
 static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
     static BOOL reconcilingCellSubtree=NO;
     if(!cellOrCanvas || reconcilingCellSubtree)return NO;
@@ -3069,16 +3067,9 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
     }
     CGRect targetBounds=cell ? cell.bounds : (canvas.superview ? canvas.superview.bounds : CGRectZero);
     CGFloat targetW=CGRectGetWidth(targetBounds),targetH=CGRectGetHeight(targetBounds);
-    if(targetW<600.0 || targetH<500.0 || fabs(targetW-targetH)<=2.0)return NO;
     UIWindow *win=cellOrCanvas.window;
-    BOOL windowRotating=win && HGAPadWindowHasNativeRotation(win);
-    if(inRotation || windowRotating) {
-        CGSize ws=win ? win.bounds.size : CGSizeZero;
-        if(MIN(ws.width,ws.height)<600.0 || fabs(ws.width-ws.height)<=2.0 ||
-           (targetW>targetH)!=(ws.width>ws.height) || fabs(targetW-ws.width)>2.0 ||
-           ws.height-targetH<-2.0 || ws.height-targetH>160.0)
-            return NO;
-    }
+    CGSize ws=win ? win.bounds.size : CGSizeZero;
+    if(!HGAPadRootViewportMatchesWindow(targetW,targetH,ws.width,ws.height))return NO;
     static char HGAPadCellBurstKey;
     UIView *burstTarget=canvas ?: (UIView *)cell;
     NSMutableDictionary *burst=objc_getAssociatedObject(burstTarget,&HGAPadCellBurstKey);
@@ -3139,15 +3130,18 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                     if(!inRotation)HGAStripLayerGeometryAnimations(child.layer);
                     child.frame=cvBounds;
                     [child setNeedsLayout];
+                    if(isControl && !HGALayoutReceiver)[child layoutIfNeeded];
                     cellChildrenChanged=YES;
                 } else if(isControl && enteredPortraitFromLandscape && !splitVisible) {
                     [child setNeedsLayout];
+                    if(!HGALayoutReceiver)[child layoutIfNeeded];
                 }
                 if(isPlayer) {
                     if(cellChildrenChanged) {
                         HGAPadInvokeVoidIfPresent(child,"updatePlayerLayout");
                         HGAPadInvokeVoidIfPresent(child,"refreshPlayerViewLayout");
                         [child setNeedsLayout];
+                        if(!HGALayoutReceiver)[child layoutIfNeeded];
                     }
                     HGAPadRepairMountedMedia(child,keepSplitFull);
                 } else if(isPlainWrapper && playerCls) {
@@ -3163,6 +3157,7 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                             HGAPadInvokeVoidIfPresent(grand,"updatePlayerLayout");
                             HGAPadInvokeVoidIfPresent(grand,"refreshPlayerViewLayout");
                             [grand setNeedsLayout];
+                            if(!HGALayoutReceiver)[grand layoutIfNeeded];
                             cellChildrenChanged=YES;
                         }
                         HGAPadRepairMountedMedia(grand,keepSplitFull);
@@ -3204,6 +3199,7 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                         if([NSStringFromClass(node.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(node))
                             HGAApplyFullScreen(node);
                 }
+                if(HGALayoutReceiver!=sub)[sub setNeedsLayout];
                 changed=YES;
             }
         }
@@ -3233,8 +3229,6 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
     }
     return changed;
 }
-
-#include "PadVideoPaging.h"
 
 // The first cell may be detached when the host caches a video frame. The
 // owning list already knows its scene and the page height reserved for tabs.
@@ -3391,16 +3385,114 @@ static CGSize HGAPadVideoSize(id component, SEL selector) {
     if(![owner isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")] ||
        HGAPadNativeListRotation(owner))return native;
     UIView *root=owner.viewIfLoaded;
-    CGSize size=root.bounds.size;
-    if(!root.window || !CGSizeEqualToSize(root.window.bounds.size,size) || MIN(size.width,size.height)<600 ||
-       (fabs(native.width-size.width)>2 && fabs(native.width-size.height)>2))return native;
-    CGFloat height=HGAPadPageHeight(size.width,size.height,native.height);
+    UIWindow *win=root.window;
+    if(!win || HGAPadWindowHasNativeRotation(win))return native;
+    CGSize size=root.bounds.size,winSize=win.bounds.size;
+    if(!HGAPadRootViewportMatchesWindow(size.width,size.height,winSize.width,winSize.height) ||
+       (fabs(native.width-size.width)>2 && fabs(native.width-size.height)>2 &&
+        fabs(native.width-winSize.height)>2))return native;
+    CGFloat height=HGAPadResolvedPageHeight(size.width,size.height,winSize.width,winSize.height,native.height);
     // The native scroll component also uses videoSize to calculate its
     // proposed offset by episode index. Keep that stride in step with UIKit.
     if(fabs(height-native.height)>2 ||
-       (fabs(native.width-size.width)>2 && size.height-height>=-2 && size.height-height<=120))
+       (fabs(native.width-size.width)>2 && winSize.height-height>=-2 && winSize.height-height<=120))
         return CGSizeMake(size.width,height);
     return native;
+}
+
+static void HGAPadReconcileOuterCategoryPager(UIView *pager) {
+    if(!pager || !pager.window || HGAPadWindowHasNativeRotation(pager.window))return;
+    UIViewController *pagerOwner=HGAOwner(pager);
+    if(pagerOwner.transitionCoordinator!=nil)return;
+    CGSize winSize=pager.window.bounds.size;
+    if(MIN(winSize.width,winSize.height)<600.0 || fabs(winSize.width-winSize.height)<=2.0)return;
+    UIView *pagerSuper=pager.superview;
+    if(pagerSuper && fabs(pager.frame.origin.x)<1.0 && fabs(pager.frame.origin.y)<1.0) {
+        CGFloat psW=CGRectGetWidth(pagerSuper.bounds),psH=CGRectGetHeight(pagerSuper.bounds);
+        CGFloat pgW=CGRectGetWidth(pager.frame),pgH=CGRectGetHeight(pager.frame);
+        if(fabs(psW-winSize.width)<=2.0 && psH>=500.0 && winSize.height-psH>=-2.0 && winSize.height-psH<=160.0 &&
+           pgW>=600.0 && pgH>=500.0) {
+            CGFloat targetPgH=HGAPadResolvedPageHeight(psW,psH,winSize.width,winSize.height,pgH);
+            if(fabs(pgW-psW)>2.0 || fabs(pgH-targetPgH)>2.0) {
+                [UIView performWithoutAnimation:^{ pager.frame=CGRectMake(0,0,psW,targetPgH); }];
+            }
+        }
+    }
+    CGFloat pagerW=CGRectGetWidth(pager.bounds),pagerH=CGRectGetHeight(pager.bounds);
+    if(!HGAPadRootViewportMatchesWindow(pagerW,pagerH,winSize.width,winSize.height))return;
+    UIScrollView *sv=(id)(HGAViewGetter(pager,"contentScrollView",pager) ?: HGAViewGetter(pager,"scrollView",pager));
+    if(![sv isKindOfClass:UIScrollView.class] || !sv.pagingEnabled || sv.dragging || sv.decelerating || sv.tracking)return;
+    CGFloat oldSvW=CGRectGetWidth(sv.frame);
+    [UIView performWithoutAnimation:^{
+        if(sv.superview && sv.superview!=pager &&
+           fabs(sv.superview.frame.origin.x)<1.0 && fabs(sv.superview.frame.origin.y)<1.0 &&
+           !CGRectEqualToRect(sv.superview.frame,pager.bounds)) {
+            sv.superview.frame=pager.bounds;
+        }
+        if(fabs(sv.frame.origin.x)<1.0 && fabs(sv.frame.origin.y)<1.0 &&
+           !CGRectEqualToRect(sv.frame,pager.bounds)) {
+            sv.frame=pager.bounds;
+        }
+    }];
+    CGFloat svW=CGRectGetWidth(sv.bounds),svH=CGRectGetHeight(sv.bounds);
+    if(svW<600.0 || svH<500.0)return;
+    NSInteger currentIdx=-1;
+    SEL idxSel=sel_registerName("currentIndex");
+    Method im=class_getInstanceMethod(object_getClass(pager),idxSel);
+    if(im && !strcmp(method_getTypeEncoding(im),"q16@0:8"))
+        currentIdx=((NSInteger(*)(id,SEL))objc_msgSend)(pager,idxSel);
+    NSDictionary *validDict=HGReadObjectGetter(pager,"validListDict");
+    if(![validDict isKindOfClass:NSDictionary.class])validDict=nil;
+    [UIView performWithoutAnimation:^{
+        CGFloat contentW=sv.contentSize.width;
+        if(oldSvW>=600.0 && fabs(oldSvW-svW)>2.0 && contentW>=oldSvW-1.0 && fabs(remainder(contentW,oldSvW))<=2.0) {
+            contentW=fmax(1.0,round(contentW/oldSvW))*svW;
+            sv.contentSize=CGSizeMake(contentW,svH);
+        }
+        for(UIView *slot in sv.subviews) {
+            CGFloat slotW=CGRectGetWidth(slot.frame),slotH=CGRectGetHeight(slot.frame);
+            if(slotW<600.0 || slotH<500.0 || fabs(slot.frame.origin.y)>=1.0)continue;
+            long long authIdx=-1;
+            if(validDict) {
+                for(id key in validDict) {
+                    if(![key respondsToSelector:@selector(longLongValue)])continue;
+                    id item=validDict[key];
+                    UIView *itemView=HGAViewGetter(item,"listView",nil) ?:
+                        ([item isKindOfClass:UIViewController.class] ? ((UIViewController *)item).viewIfLoaded :
+                         ([item isKindOfClass:UIView.class] ? (UIView *)item : nil));
+                    if(itemView && (itemView==slot || [itemView isDescendantOfView:slot])) {
+                        authIdx=[key longLongValue];
+                        break;
+                    }
+                }
+            }
+            double nextX=HGAPadResolveHorizontalPageOriginX(slot.frame.origin.x,slotW,svW,authIdx);
+            if(nextX<0)continue;
+            if(fabs(slotW-svW)>2.0 && contentW>=slotW-1.0 && fabs(remainder(contentW,slotW))<=2.0) {
+                CGFloat pages=fmax(round(nextX/svW)+1.0,round(contentW/slotW));
+                contentW=pages*svW;
+                sv.contentSize=CGSizeMake(contentW,svH);
+            }
+            if(contentW>=nextX+svW-1.0) {
+                CGRect targetSlot=CGRectMake(nextX,0,svW,svH);
+                if(!CGRectEqualToRect(slot.frame,targetSlot))slot.frame=targetSlot;
+                for(UIView *inner in slot.subviews) {
+                    if([inner.nextResponder isKindOfClass:UIViewController.class] &&
+                       fabs(inner.frame.origin.x)<1.0 && fabs(inner.frame.origin.y)<1.0 &&
+                       CGRectGetWidth(inner.frame)>=600.0 && CGRectGetHeight(inner.frame)>=500.0 &&
+                       (fabs(CGRectGetWidth(inner.frame)-svW)>2.0 || fabs(CGRectGetHeight(inner.frame)-svH)>2.0)) {
+                        inner.frame=slot.bounds;
+                    }
+                }
+            }
+        }
+        if(currentIdx>=0) {
+            CGFloat expectedX=(CGFloat)currentIdx*svW;
+            if(sv.contentSize.width>=expectedX+svW-1.0 && fabs(sv.contentOffset.x-expectedX)>2.0) {
+                [sv setContentOffset:CGPointMake(expectedX,0) animated:NO];
+            }
+        }
+    }];
 }
 
 static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, UICollectionView *mountedFeed) {
@@ -3409,24 +3501,46 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
     // orientation animation has restored player and offset updates.
     if(!listRoot || HGAPadNativeListRotation(controller) ||
        (listRoot.window && HGAPadWindowHasNativeRotation(listRoot.window)))return;
+    Class pagerCls=objc_lookUpClass("FQRJXCategoryListContainerView");
+    if(pagerCls) {
+        for(UIView *anc=listRoot.superview;anc;anc=anc.superview) {
+            if([anc isKindOfClass:pagerCls]) {
+                HGAPadReconcileOuterCategoryPager(anc);
+                break;
+            }
+        }
+    }
+    CGSize winSize=listRoot.window ? listRoot.window.bounds.size : CGSizeZero;
     UIView *rootParent=listRoot.superview;
     if(rootParent) {
-        BOOL horizontalPagerParent=[rootParent isKindOfClass:UIScrollView.class] &&
-            (((UIScrollView *)rootParent).contentSize.width>CGRectGetWidth(rootParent.bounds)+2.0 ||
-             fabs(rootParent.bounds.origin.x)>1.0);
         CGFloat supW=CGRectGetWidth(rootParent.bounds),supH=CGRectGetHeight(rootParent.bounds);
+        CGFloat curX=CGRectGetMinX(listRoot.frame),curY=CGRectGetMinY(listRoot.frame);
         CGFloat curW=CGRectGetWidth(listRoot.frame),curH=CGRectGetHeight(listRoot.frame);
-        if(!horizontalPagerParent && MIN(supW,supH)>=600.0 && fabs(supW-supH)>2.0 &&
-           fabs(listRoot.frame.origin.x)<1.0 && fabs(listRoot.frame.origin.y)<1.0 &&
-           curW>=600.0 && curH>=500.0 &&
-           (fabs(curW-supH)<2.0 || (fabs(curH-supW)<2.0 && fabs(supH-supW)>2.0))) {
-            CGRect nextRoot=CGRectMake(listRoot.frame.origin.x,listRoot.frame.origin.y,supW,supH);
-            [UIView performWithoutAnimation:^{ listRoot.frame=nextRoot; }];
+        BOOL parentMatchesWindow=HGAPadRootViewportMatchesWindow(supW,supH,winSize.width,winSize.height);
+        BOOL staleWidth=fabs(curW-supH)<=122.0 || (winSize.height>=600.0 && fabs(curW-winSize.height)<=2.0);
+        BOOL staleHeight=fabs(curH-supW)<=122.0 || (winSize.width>=600.0 && fabs(curH-winSize.width)<=122.0) ||
+            (fabs(curW-supW)<=2.0 && fabs(curH-supH)>2.0 && fabs(curH-supH)<=420.0);
+        if(parentMatchesWindow && fabs(curY)<1.0 && curW>=600.0 && curH>=500.0 &&
+           (staleWidth || staleHeight) && (fabs(curW-supW)>2.0 || fabs(curH-supH)>2.0)) {
+            if([rootParent isKindOfClass:UIScrollView.class]) {
+                UIScrollView *sv=(UIScrollView *)rootParent;
+                if(!sv.dragging && !sv.decelerating && !sv.tracking) {
+                    double nextX=HGAPadResolveHorizontalPageOriginX(curX,curW,supW,-1);
+                    if(nextX>=0 && sv.contentSize.width>=nextX+supW-1.0) {
+                        [UIView performWithoutAnimation:^{
+                            listRoot.frame=CGRectMake(nextX,0,supW,supH);
+                        }];
+                    }
+                }
+            } else if(fabs(curX)<1.0) {
+                [UIView performWithoutAnimation:^{
+                    listRoot.frame=CGRectMake(0,0,supW,supH);
+                }];
+            }
         }
     }
     CGFloat targetW=CGRectGetWidth(listRoot.bounds),targetRootH=CGRectGetHeight(listRoot.bounds);
-    if(MIN(targetW,targetRootH)<600.0 || fabs(targetW-targetRootH)<=2.0)return;
-    CGSize winSize=listRoot.window ? listRoot.window.bounds.size : CGSizeZero;
+    if(!HGAPadRootViewportMatchesWindow(targetW,targetRootH,winSize.width,winSize.height))return;
     BOOL useWinHeight=winSize.width>=600.0 && winSize.height>=500.0 &&
         fabs(winSize.width-targetW)<=2.0 &&
         winSize.height-targetRootH>=-2.0 && winSize.height-targetRootH<=120.0;
@@ -3447,11 +3561,16 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
             if(touchIgnoreCls && [direct isKindOfClass:touchIgnoreCls] &&
                fabs(direct.frame.origin.x)<1.0 && fabs(direct.frame.origin.y)<1.0 &&
                CGRectGetWidth(direct.frame)>=600.0 && CGRectGetHeight(direct.frame)>=500.0 &&
-               (fabs(CGRectGetWidth(direct.frame)-targetRootH)<2.0 ||
-                fabs(CGRectGetHeight(direct.frame)-targetW)<2.0)) {
+               (fabs(CGRectGetWidth(direct.frame)-targetW)>2.0 || fabs(CGRectGetHeight(direct.frame)-targetRootH)>2.0) &&
+               (fabs(CGRectGetWidth(direct.frame)-targetRootH)<=122.0 ||
+                fabs(CGRectGetWidth(direct.frame)-refH)<=2.0 ||
+                fabs(CGRectGetHeight(direct.frame)-targetW)<=122.0)) {
                 direct.frame=listRoot.bounds;
             } else if(navBarCls && [direct isKindOfClass:navBarCls] &&
-                      fabs(direct.frame.origin.x)<1.0 && fabs(CGRectGetWidth(direct.frame)-targetRootH)<2.0) {
+                      fabs(direct.frame.origin.x)<1.0 &&
+                      fabs(CGRectGetWidth(direct.frame)-targetW)>2.0 &&
+                      (fabs(CGRectGetWidth(direct.frame)-targetRootH)<=122.0 ||
+                       fabs(CGRectGetWidth(direct.frame)-refH)<=2.0)) {
                 CGRect nf=direct.frame;nf.size.width=targetW;direct.frame=nf;
             }
         }
@@ -3461,7 +3580,7 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
             if(HGAOwner(col)!=controller)continue;
             CGFloat oldW=CGRectGetWidth(col.frame),oldH=CGRectGetHeight(col.frame);
             if(fabs(col.frame.origin.x)>=1.0 || fabs(col.frame.origin.y)>=1.0 || oldW<600.0 || oldH<500.0)continue;
-            CGFloat targetH=MIN(targetRootH,HGAPadPageHeight(targetW,refH,oldH));
+            CGFloat targetH=HGAPadResolvedPageHeight(targetW,targetRootH,winSize.width,winSize.height,oldH);
             CGFloat oldStride=oldH;
             CGPoint oldOffset=col.contentOffset;
             UICollectionViewLayout *layout=col.collectionViewLayout;
@@ -3471,19 +3590,15 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                 targetH=targetRootH;
             CGSize targetSize=CGSizeMake(targetW,targetH);
             BOOL resize=fabs(oldW-targetW)>2 || fabs(oldH-targetH)>2;
-            static char lastPageSizeKey, invalidatedPageSizeKey, pendingPageOffsetKey, resizeCountKey;
+            static char lastPageSizeKey, invalidatedPageSizeKey, pendingPageOffsetKey;
             NSValue *lastSize=objc_getAssociatedObject(col,&lastPageSizeKey);
             BOOL newViewport=!lastSize || !CGSizeEqualToSize(lastSize.CGSizeValue,targetSize);
             // A native layout may return its old item size on repeated callbacks.
-            // Invalidate at most once per viewport and bound repeated resizes so
-            // a conflicting host constraint can never trigger a 100% CPU loop.
+            // Invalidate at most once per viewport and let UIKit lay it out.
             if(newViewport) {
                 objc_setAssociatedObject(col,&invalidatedPageSizeKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 objc_setAssociatedObject(col,&pendingPageOffsetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                objc_setAssociatedObject(col,&resizeCountKey,@0,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
-            NSUInteger resizeCount=[objc_getAssociatedObject(col,&resizeCountKey) unsignedIntegerValue];
-            if(resize && resizeCount>=4)resize=NO;
             BOOL canInvalidate=objc_getAssociatedObject(col,&invalidatedPageSizeKey)==nil;
             BOOL updateFlow=flow && (resize || canInvalidate) && flow.itemSize.width>=600 && flow.itemSize.height>=500 &&
                 (fabs(flow.itemSize.width-targetW)>2 || fabs(flow.itemSize.height-targetH)>2);
@@ -3491,7 +3606,7 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
             BOOL mutated=updateFlow || resize;
             if(newViewport && lastSize && fabs(oldStride-targetH)<=2 &&
                fabs(lastSize.CGSizeValue.width-refH)<=2 &&
-               fabs(MIN(targetRootH,HGAPadPageHeight(targetW,refH,lastSize.CGSizeValue.height))-targetH)<=2)
+               fabs(HGAPadResolvedPageHeight(targetW,targetRootH,winSize.width,winSize.height,lastSize.CGSizeValue.height)-targetH)<=2)
                 oldStride=lastSize.CGSizeValue.height;
             if(newViewport)objc_setAssociatedObject(col,&lastPageSizeKey,[NSValue valueWithCGSize:targetSize],
                                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -3502,13 +3617,12 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                 NSIndexPath *first=[NSIndexPath indexPathForItem:0 inSection:0];
                 CGSize cached=[layout layoutAttributesForItemAtIndexPath:first].size;
                 if(cached.width>=600 && cached.height>=500 && fabs(cached.height-targetH)>2 &&
-                   fabs(MIN(targetRootH,HGAPadPageHeight(targetW,refH,cached.height))-targetH)<=2) {
+                   fabs(HGAPadResolvedPageHeight(targetW,targetRootH,winSize.width,winSize.height,cached.height)-targetH)<=2) {
                     oldStride=cached.height;
                     mutated=YES;
                 }
             }
             if(resize) {
-                objc_setAssociatedObject(col,&resizeCountKey,@(resizeCount+1),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 for(UIView *sib in col.superview.subviews) {
                     if(sib==col)continue;
                     if(sib.class==UIView.class && fabs(sib.frame.origin.x)<1.0 && fabs(sib.frame.origin.y)<1.0 &&
@@ -3596,7 +3710,7 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
             for(UIView *sub in col.subviews) {
                 if(![sub isKindOfClass:UICollectionViewCell.class])continue;
                 UICollectionViewCell *cell=(UICollectionViewCell *)sub;
-                if(resizeCount<4 && CGRectGetWidth(cell.frame)>=600.0 && CGRectGetHeight(cell.frame)>=200.0 &&
+                if(CGRectGetWidth(cell.frame)>=600.0 && CGRectGetHeight(cell.frame)>=200.0 &&
                    (fabs(CGRectGetWidth(cell.frame)-targetW)>2.0 || fabs(CGRectGetHeight(cell.frame)-targetH)>2.0)) {
                     CGRect cellFrame=cell.frame;
                     NSIndexPath *path=[col indexPathForCell:cell];
@@ -3985,20 +4099,7 @@ void HGAppearanceProcessController(UIViewController *controller) {
                 Class pagerCls=objc_lookUpClass("FQRJXCategoryListContainerView");
                 for(UIView *node in HGADescendants(feedView,16)) {
                     if(pagerCls && [node isKindOfClass:pagerCls]) {
-                        UIScrollView *sv=(id)HGAViewGetter(node,"scrollView",node);
-                        NSInteger idx=0;
-                        SEL idxSel=sel_registerName("currentIndex");
-                        Method im=class_getInstanceMethod(object_getClass(node),idxSel);
-                        if([sv isKindOfClass:UIScrollView.class] && sv.pagingEnabled && CGRectGetWidth(sv.bounds)>=600.0 &&
-                           im && !strcmp(method_getTypeEncoding(im),"q16@0:8")) {
-                            idx=((NSInteger(*)(id,SEL))objc_msgSend)(node,idxSel);
-                            CGFloat svW=CGRectGetWidth(sv.bounds);
-                            CGFloat expectedX=(CGFloat)MAX(0,idx)*svW;
-                            if(!sv.dragging && !sv.decelerating &&
-                               sv.contentSize.width>=expectedX+svW-1.0 &&
-                               fabs(sv.contentOffset.x-expectedX)>2.0)
-                                [sv setContentOffset:CGPointMake(expectedX,0) animated:NO];
-                        }
+                        HGAPadReconcileOuterCategoryPager(node);
                     }
                 }
             }

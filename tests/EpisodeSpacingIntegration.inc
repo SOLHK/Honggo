@@ -78,6 +78,7 @@
 @property(nonatomic) NSUInteger nativeSelectionRepairs;
 - (void)didClickSelectedItemAtIndex:(NSInteger)index;
 @property(nonatomic,strong) UIScrollView *contentScrollView;
+@property(nonatomic,copy) NSDictionary *validListDict;
 @end
 @implementation FQRJXCategoryListContainerView
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)scroll { self.nativeEnds++; }

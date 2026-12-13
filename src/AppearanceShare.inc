@@ -799,24 +799,17 @@ static void HGAUpdateCommentRow(UIView *row) {
     }
 }
 static void HGAApplyPageChromeIcons(UIView *owner,NSArray<UIView *> *candidates);
-static void HGAApplyPageChromeIconsForStyle(UIView *owner,NSArray<UIView *> *candidates,UIUserInterfaceStyle style);
 
 @interface HGACommentComposerState : NSObject
 @property(nonatomic,strong) HGAAppearanceMaterial *primaryGlass;
 @property(nonatomic,strong) HGAAppearanceMaterial *secondaryGlass;
-@property(nonatomic,weak) UIView *activeInputCard;
-@property(nonatomic,weak) UIView *scrimView;
 @property(nonatomic,strong) NSMapTable<UIView *,UIColor *> *backgrounds;
 @property(nonatomic,strong) NSMapTable<UIVisualEffectView *,UIVisualEffect *> *effects;
 @property(nonatomic,strong) NSMapTable<UIView *,NSNumber *> *hiddenViews;
 @property(nonatomic,strong) NSMapTable<UIView *,NSNumber *> *clips;
-@property(nonatomic,strong) NSMapTable<CALayer *,NSNumber *> *layerMasksToBounds;
-@property(nonatomic,strong) NSMapTable<UIView *,CALayer *> *layerMasks;
-@property(nonatomic,strong) NSMapTable<CAShapeLayer *,UIColor *> *shapeFills;
 @property(nonatomic,strong) NSMapTable<CALayer *,UIColor *> *layerPaints;
 @property(nonatomic,strong) NSMapTable<CALayer *,NSNumber *> *borderWidths;
 @property(nonatomic,strong) NSMapTable<UITextView *,UIColor *> *textViewColors;
-@property(nonatomic,strong) NSMapTable<UITextView *,UIColor *> *placeholderColors;
 @property(nonatomic,strong) NSHashTable<UIView *> *shiftedViews;
 @property(nonatomic,weak) UIView *maskedStrip;
 @property(nonatomic,strong) CAShapeLayer *stripMask;
@@ -828,162 +821,15 @@ static void HGAApplyPageChromeIconsForStyle(UIView *owner,NSArray<UIView *> *can
         _effects=[NSMapTable weakToStrongObjectsMapTable];
         _hiddenViews=[NSMapTable weakToStrongObjectsMapTable];
         _clips=[NSMapTable weakToStrongObjectsMapTable];
-        _layerMasksToBounds=[NSMapTable weakToStrongObjectsMapTable];
-        _layerMasks=[NSMapTable weakToStrongObjectsMapTable];
-        _shapeFills=[NSMapTable weakToStrongObjectsMapTable];
         _layerPaints=[NSMapTable weakToStrongObjectsMapTable];
         _borderWidths=[NSMapTable weakToStrongObjectsMapTable];
         _textViewColors=[NSMapTable weakToStrongObjectsMapTable];
-        _placeholderColors=[NSMapTable weakToStrongObjectsMapTable];
         _shiftedViews=[NSHashTable weakObjectsHashTable];
     }
     return self;
 }
 @end
 static char HGACommentComposerKey;
-static NSHashTable<UIView *> *HGALiveCommentEditors;
-static BOOL HGAUpdatingCommentEditors;
-static CGRect HGALastKeyboardScreenFrame;
-static BOOL HGAKeyboardVisible;
-static void HGAUpdateCommentDetachedEditor(UIView *editor);
-
-static UIView *(*HGACommentEditorNativeHit)(id,SEL,CGPoint,UIEvent *);
-static UIView *HGACommentEditorHit(UIView *self,SEL _cmd,CGPoint point,UIEvent *event) {
-    UIView *nativeHit=HGACommentEditorNativeHit ? HGACommentEditorNativeHit(self,_cmd,point,event) : nil;
-    if(NSThread.isMainThread && self.userInteractionEnabled && !self.hidden && self.alpha>0.01) {
-        HGACommentComposerState *state=objc_getAssociatedObject(self,&HGACommentComposerKey);
-        UIView *card=state.activeInputCard;
-        if(card && card!=self && card.window==self.window && [card isDescendantOfView:self] &&
-           !card.hidden && card.alpha>0.01 && card.userInteractionEnabled &&
-           (!nativeHit || nativeHit==self || nativeHit==state.scrimView)) {
-            CGPoint ptInCard=[self convertPoint:point toView:card];
-            BOOL inCard=CGRectContainsPoint(card.bounds,ptInCard);
-            BOOL inGlass=state.primaryGlass && state.primaryGlass.superview==card &&
-                CGRectContainsPoint(state.primaryGlass.frame,ptInCard);
-            if(inCard || inGlass) {
-                UIView *hit=[card hitTest:ptInCard withEvent:event];
-                return hit ?: card;
-            }
-        }
-    }
-    return nativeHit;
-}
-
-static void HGARefreshLiveCommentEditors(void) {
-    if(!NSThread.isMainThread || HGAUpdatingCommentEditors || !HGALiveCommentEditors.count)return;
-    HGAUpdatingCommentEditors=YES;
-    @try {
-        [UIView performWithoutAnimation:^{
-            [CATransaction begin];
-            [CATransaction setDisableActions:YES];
-            for(UIView *editor in HGALiveCommentEditors.allObjects) {
-                if(!editor.window || editor.hidden || CGRectIsEmpty(editor.bounds))continue;
-                HGAUpdateCommentDetachedEditor(editor);
-            }
-            [CATransaction commit];
-        }];
-    } @finally {
-        HGAUpdatingCommentEditors=NO;
-    }
-}
-
-static void HGAEnsureCommentEditorKeyboardObserver(UIView *editor) {
-    if(!editor)return;
-    static dispatch_once_t once;
-    static BOOL refreshPending;
-    dispatch_once(&once,^{
-        HGALiveCommentEditors=[NSHashTable weakObjectsHashTable];
-        NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
-        void (^scheduleRefresh)(void)=^{
-            if(!HGALiveCommentEditors.count)return;
-            HGARefreshLiveCommentEditors();
-            if(refreshPending)return;
-            refreshPending=YES;
-            CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{
-                refreshPending=NO;
-                HGARefreshLiveCommentEditors();
-            });
-            CFRunLoopWakeUp(CFRunLoopGetMain());
-        };
-        void (^onKeyboardFrame)(NSNotification *)=^(NSNotification *note) {
-            void (^apply)(void)=^{
-                NSValue *endVal=note.userInfo[UIKeyboardFrameEndUserInfoKey];
-                if([endVal isKindOfClass:NSValue.class]) {
-                    CGRect kbEnd=endVal.CGRectValue;
-                    if(!CGRectIsEmpty(kbEnd) && isfinite(kbEnd.origin.y) &&
-                       isfinite(kbEnd.size.height) && kbEnd.size.height>=80.0) {
-                        HGALastKeyboardScreenFrame=kbEnd;
-                        HGAKeyboardVisible=YES;
-                    } else {
-                        HGALastKeyboardScreenFrame=CGRectZero;
-                        HGAKeyboardVisible=NO;
-                    }
-                }
-                scheduleRefresh();
-            };
-            if(NSThread.isMainThread)apply();
-            else dispatch_async(dispatch_get_main_queue(),apply);
-        };
-        void (^onKeyboardHide)(NSNotification *)=^(__unused NSNotification *note) {
-            void (^apply)(void)=^{
-                HGALastKeyboardScreenFrame=CGRectZero;
-                HGAKeyboardVisible=NO;
-                scheduleRefresh();
-            };
-            if(NSThread.isMainThread)apply();
-            else dispatch_async(dispatch_get_main_queue(),apply);
-        };
-        [nc addObserverForName:UIKeyboardWillShowNotification object:nil queue:nil usingBlock:onKeyboardFrame];
-        [nc addObserverForName:UIKeyboardDidShowNotification object:nil queue:nil usingBlock:onKeyboardFrame];
-        [nc addObserverForName:UIKeyboardWillChangeFrameNotification object:nil queue:nil usingBlock:onKeyboardFrame];
-        [nc addObserverForName:UIKeyboardDidChangeFrameNotification object:nil queue:nil usingBlock:onKeyboardFrame];
-        [nc addObserverForName:UIKeyboardWillHideNotification object:nil queue:nil usingBlock:onKeyboardHide];
-        [nc addObserverForName:UIKeyboardDidHideNotification object:nil queue:nil usingBlock:onKeyboardHide];
-    });
-    [HGALiveCommentEditors addObject:editor];
-}
-
-static CGFloat HGACurrentKeyboardTopInWindow(UIWindow *win) {
-    if(!win)return NAN;
-    CGFloat winH=CGRectGetHeight(win.bounds),winW=CGRectGetWidth(win.bounds);
-    if(winH<240.0 || winW<200.0)return NAN;
-    CGFloat bestTop=NAN;
-    if(HGAKeyboardVisible && !CGRectIsEmpty(HGALastKeyboardScreenFrame)) {
-        CGRect kbWin=[win convertRect:HGALastKeyboardScreenFrame fromWindow:nil];
-        if(CGRectGetHeight(kbWin)>=80.0 && CGRectGetHeight(kbWin)<=winH*0.75 &&
-           CGRectGetMinY(kbWin)>80.0 && CGRectGetMinY(kbWin)<winH-60.0 &&
-           CGRectGetMaxY(kbWin)>=winH-48.0) {
-            bestTop=CGRectGetMinY(kbWin);
-        }
-    }
-    // Inspect live system keyboard windows (UITextEffectsWindow / UIRemoteKeyboardWindow)
-    // because on iOS 26/27 UIKeyboardItemContainerView can sit higher (e.g. Writing Tools /
-    // Siri bar) than the host editor's cached keyboard inset.
-    NSArray<UIWindow *> *sceneWindows=nil;
-    if(@available(iOS 13.0,*))sceneWindows=win.windowScene.windows;
-    for(UIWindow *kw in sceneWindows) {
-        if(!kw || kw==win || kw.hidden || kw.alpha<0.01)continue;
-        NSString *wname=NSStringFromClass(kw.class);
-        if(![wname containsString:@"TextEffects"] && ![wname containsString:@"RemoteKeyboard"])continue;
-        for(UIView *node in HGADescendants(kw,48)) {
-            if(node.hidden || node.alpha<0.01)continue;
-            NSString *nname=NSStringFromClass(node.class);
-            if(![nname containsString:@"KeyboardItemContainer"] &&
-               ![nname containsString:@"InputSetHost"] &&
-               ![nname containsString:@"RemoteKeyboardPlaceholder"])continue;
-            CGRect rInKw=[node convertRect:node.bounds toView:kw];
-            CGRect rInWin=[win convertRect:rInKw fromWindow:kw];
-            if(CGRectGetWidth(rInWin)>=winW*0.70 &&
-               CGRectGetHeight(rInWin)>=80.0 && CGRectGetHeight(rInWin)<=winH*0.75 &&
-               CGRectGetMinY(rInWin)>80.0 && CGRectGetMinY(rInWin)<winH-60.0 &&
-               CGRectGetMaxY(rInWin)>=winH-48.0) {
-                CGFloat top=CGRectGetMinY(rInWin);
-                if(!isfinite(bestTop) || top<bestTop)bestTop=top;
-            }
-        }
-    }
-    return bestTop;
-}
 
 static void HGAComposerClearBackground(HGACommentComposerState *state,UIView *view,UIColor *replacement) {
     if(!view)return;
@@ -1010,82 +856,15 @@ static void HGAComposerClearLayerPaint(HGACommentComposerState *state,CALayer *l
             [state.borderWidths setObject:@(layer.borderWidth) forKey:layer];
         layer.borderWidth=0;
     }
-    for(CALayer *sub in layer.sublayers) {
-        if(sub.delegate || sub==state.stripMask)continue;
-        if([sub isKindOfClass:CAShapeLayer.class]) {
-            CAShapeLayer *shape=(CAShapeLayer *)sub;
-            if(shape.fillColor && CGColorGetAlpha(shape.fillColor)>0.001 &&
-               CGRectGetWidth(shape.bounds)>=CGRectGetWidth(layer.bounds)*0.80) {
-                if(![state.shapeFills objectForKey:shape])
-                    [state.shapeFills setObject:[UIColor colorWithCGColor:shape.fillColor] forKey:shape];
-                shape.fillColor=nil;
-            }
-        }
-    }
 }
 
 static void HGAComposerSetUnclipped(HGACommentComposerState *state,UIView *view) {
     if(!view)return;
     if(![state.clips objectForKey:view])[state.clips setObject:@(view.clipsToBounds) forKey:view];
     if(view.clipsToBounds)view.clipsToBounds=NO;
-    CALayer *layer=view.layer;
-    if(layer) {
-        if(![state.layerMasksToBounds objectForKey:layer])
-            [state.layerMasksToBounds setObject:@(layer.masksToBounds) forKey:layer];
-        if(layer.masksToBounds)layer.masksToBounds=NO;
-        CALayer *mask=layer.mask;
-        if(mask && mask!=state.stripMask) {
-            if(![state.layerMasks objectForKey:view])[state.layerMasks setObject:mask forKey:view];
-            layer.mask=nil;
-        }
-    }
-}
-
-static void HGAComposerStyleTextView(HGACommentComposerState *state,UITextView *tv,BOOL dark) {
-    if(!tv)return;
-    HGAComposerClearBackground(state,tv,UIColor.clearColor);
-    HGAComposerClearLayerPaint(state,tv.layer);
-    for(UIView *tvSub in tv.subviews) {
-        NSString *subName=NSStringFromClass(tvSub.class);
-        if([subName containsString:@"Selection"] || [subName containsString:@"Caret"] ||
-           CGRectGetWidth(tvSub.bounds)<=8.0)continue;
-        if([tvSub isKindOfClass:UILabel.class] || CGRectGetWidth(tvSub.bounds)>=CGRectGetWidth(tv.bounds)*0.70) {
-            HGAComposerClearBackground(state,tvSub,UIColor.clearColor);
-            HGAComposerClearLayerPaint(state,tvSub.layer);
-        }
-    }
-    if(dark) {
-        UIColor *currentColor=tv.textColor;
-        if(!currentColor || ![currentColor isEqual:UIColor.whiteColor]) {
-            if(![state.textViewColors objectForKey:tv])
-                [state.textViewColors setObject:(currentColor ?: UIColor.labelColor) forKey:tv];
-            tv.textColor=UIColor.whiteColor;
-        }
-    } else if([tv.textColor isEqual:UIColor.whiteColor] && [state.textViewColors objectForKey:tv]) {
-        tv.textColor=[state.textViewColors objectForKey:tv];
-    }
-    SEL phGet=sel_registerName("placeholderColor");
-    SEL phSet=sel_registerName("setPlaceholderColor:");
-    Method mGet=class_getInstanceMethod(object_getClass(tv),phGet);
-    Method mSet=class_getInstanceMethod(object_getClass(tv),phSet);
-    if(mGet && mSet &&
-       !strcmp(method_getTypeEncoding(mGet),"@16@0:8") &&
-       !strcmp(method_getTypeEncoding(mSet),"v24@0:8@16")) {
-        UIColor *phLight=[UIColor colorWithWhite:1.0 alpha:0.60];
-        id curPh=((id (*)(id,SEL))objc_msgSend)(tv,phGet);
-        if(dark) {
-            if([curPh isKindOfClass:UIColor.class] && ![curPh isEqual:phLight]) {
-                if(![state.placeholderColors objectForKey:tv])[state.placeholderColors setObject:curPh forKey:tv];
-                ((void (*)(id,SEL,id))objc_msgSend)(tv,phSet,phLight);
-            }
-        } else if([curPh isEqual:phLight] && [state.placeholderColors objectForKey:tv]) {
-            ((void (*)(id,SEL,id))objc_msgSend)(tv,phSet,[state.placeholderColors objectForKey:tv]);
-        }
-    }
 }
 
 static void HGARestoreCommentComposer(UIView *owner) {
-    if(owner && HGALiveCommentEditors)[HGALiveCommentEditors removeObject:owner];
     HGACommentComposerState *state=objc_getAssociatedObject(owner,&HGACommentComposerKey);
     if(!state)return;
     [state.primaryGlass removeFromSuperview];
@@ -1093,11 +872,6 @@ static void HGARestoreCommentComposer(UIView *owner) {
     if(state.maskedStrip && state.maskedStrip.layer.mask==state.stripMask)
         state.maskedStrip.layer.mask=nil;
     for(UIView *shifted in state.shiftedViews.allObjects)HGARestoreGeometry(shifted);
-    for(UIView *view in state.layerMasks.keyEnumerator.allObjects) {
-        if(!view.layer.mask)view.layer.mask=[state.layerMasks objectForKey:view];
-    }
-    for(CALayer *layer in state.layerMasksToBounds.keyEnumerator.allObjects)
-        layer.masksToBounds=[[state.layerMasksToBounds objectForKey:layer] boolValue];
     for(UIView *view in state.clips.keyEnumerator.allObjects)
         view.clipsToBounds=[[state.clips objectForKey:view] boolValue];
     for(UIView *view in state.hiddenViews.keyEnumerator.allObjects)
@@ -1109,9 +883,6 @@ static void HGARestoreCommentComposer(UIView *owner) {
         if(!view.backgroundColor || [view.backgroundColor isEqual:UIColor.clearColor])
             view.backgroundColor=saved;
     }
-    for(CAShapeLayer *shape in state.shapeFills.keyEnumerator.allObjects)
-        if(!shape.fillColor || CGColorGetAlpha(shape.fillColor)==0)
-            shape.fillColor=[state.shapeFills objectForKey:shape].CGColor;
     for(CALayer *layer in state.layerPaints.keyEnumerator.allObjects)
         if(!layer.backgroundColor || CGColorGetAlpha(layer.backgroundColor)==0)
             layer.backgroundColor=[state.layerPaints objectForKey:layer].CGColor;
@@ -1119,14 +890,6 @@ static void HGARestoreCommentComposer(UIView *owner) {
         if(layer.borderWidth==0)layer.borderWidth=[[state.borderWidths objectForKey:layer] doubleValue];
     for(UITextView *tv in state.textViewColors.keyEnumerator.allObjects)
         if([tv.textColor isEqual:UIColor.whiteColor])tv.textColor=[state.textViewColors objectForKey:tv];
-    SEL phSet=sel_registerName("setPlaceholderColor:");
-    for(UITextView *tv in state.placeholderColors.keyEnumerator.allObjects) {
-        Method mSet=class_getInstanceMethod(object_getClass(tv),phSet);
-        if(mSet && !strcmp(method_getTypeEncoding(mSet),"v24@0:8@16"))
-            ((void (*)(id,SEL,id))objc_msgSend)(tv,phSet,[state.placeholderColors objectForKey:tv]);
-    }
-    if(state.activeInputCard && state.activeInputCard!=owner)
-        HGAApplyAdaptiveControlInk(state.activeInputCard,UIUserInterfaceStyleLight,NO);
     HGAApplyAdaptiveControlInk(owner,UIUserInterfaceStyleLight,NO);
     HGAApplyPageChromeIcons(owner,nil);
     objc_setAssociatedObject(owner,&HGACommentComposerKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1141,38 +904,6 @@ static UIUserInterfaceStyle HGACommentComposerAppearance(UIView *view) {
                 return UIUserInterfaceStyleDark;
             break;
         }
-    }
-    // 7.4.7 mounts FQCShortVideoNewEditorView on SSTabBarController.view as a sibling
-    // of FQVTransitionView rather than inside FQCShortVideoCommentListViewController.view.
-    // Inherit Dark appearance from any visible comment/action sheet in the same container
-    // or window, or from an active dark short-video player canvas behind the editor.
-    UIWindow *win=view.window;
-    if(win) {
-        Class feedCls=objc_lookUpClass("FQVCollectionView");
-        Class cellCanvasCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
-        BOOL hasActiveVideoSurface=NO;
-        NSArray<UIView *> *roots=(view.superview && view.superview!=win) ? @[view.superview,win] : @[win];
-        for(UIView *searchRoot in roots) {
-            for(UIView *node in HGADescendants(searchRoot,160)) {
-                if(node==view || node.hidden || node.alpha<0.01)continue;
-                HGAActionSheetState *sheet=objc_getAssociatedObject(node,&HGAActionSheetKey);
-                if(sheet && sheet.surface && sheet.surface.window==win &&
-                   !sheet.surface.hidden && sheet.surface.alpha>0.01) {
-                    if(sheet.surface.overrideUserInterfaceStyle==UIUserInterfaceStyleDark ||
-                       sheet.surface.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark)
-                        return UIUserInterfaceStyleDark;
-                    return UIUserInterfaceStyleLight;
-                }
-                if(!hasActiveVideoSurface && !CGRectIsEmpty(node.bounds) &&
-                   ((feedCls && [node isKindOfClass:feedCls]) ||
-                    (cellCanvasCls && [node isKindOfClass:cellCanvasCls]))) {
-                    hasActiveVideoSurface=YES;
-                }
-            }
-        }
-        Class editorCls=objc_lookUpClass("FQCShortVideoNewEditorView");
-        if(hasActiveVideoSurface && editorCls && [view isKindOfClass:editorCls])
-            return UIUserInterfaceStyleDark;
     }
     BOOL hostDark=NO;
     if(HGAHostExplicitDarkMode(view,&hostDark))return hostDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
@@ -1345,7 +1076,7 @@ static void HGAUpdateCommentBottomBar(UIView *toolbar) {
     if(state.primaryGlass.superview!=toolbar)
         [toolbar insertSubview:state.primaryGlass atIndex:MIN(insertIdx,toolbar.subviews.count)];
     HGAApplyAdaptiveControlInk(toolbar,appearance,appearance==UIUserInterfaceStyleDark);
-    HGAApplyPageChromeIconsForStyle(toolbar,appearance==UIUserInterfaceStyleDark ? icons : nil,appearance);
+    HGAApplyPageChromeIcons(toolbar,appearance==UIUserInterfaceStyleDark ? icons : nil);
 }
 
 static void HGAUpdateCommentDetachedEditor(UIView *editor) {
@@ -1423,11 +1154,6 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
         state=[HGACommentComposerState new];
         objc_setAssociatedObject(editor,&HGACommentComposerKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    state.activeInputCard=inputCard;
-    state.scrimView=scrim;
-    HGAEnsureCommentEditorKeyboardObserver(editor);
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
     if(scrim)HGAComposerClearBackground(state,scrim,UIColor.clearColor);
     HGAComposerSetUnclipped(state,editor);
     if(edH<=380 && editor.superview && CGRectGetHeight(editor.superview.bounds)<=420)
@@ -1449,6 +1175,8 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
             HGAComposerClearLayerPaint(state,wrap.layer);
             HGAComposerSetUnclipped(state,wrap);
         }
+        HGAComposerClearBackground(state,anchorText,UIColor.clearColor);
+        HGAComposerClearLayerPaint(state,anchorText.layer);
     }
 
     BOOL emojiOpen=emoticonBoard && !emoticonBoard.hidden && emoticonBoard.alpha>0.01;
@@ -1456,32 +1184,8 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
     BOOL dark=(appearance==UIUserInterfaceStyleDark);
     CGFloat cardW=CGRectGetWidth(inputCard.bounds),cardH=CGRectGetHeight(inputCard.bounds);
     CGFloat insetX=12.0,radius=24.0;
-    CGFloat topExtend=cardH>=96.0 ? 8.0 : 4.0;
 
-    if(anchorText)HGAComposerStyleTextView(state,anchorText,dark);
-
-    CGFloat liftY=emojiOpen ? -8.0 : -16.0;
-    if(!emojiOpen) {
-        HGAViewState *cardVS=HGAState(inputCard,NO);
-        CGFloat currentAppliedTy=(cardVS.geometry &&
-            CGAffineTransformEqualToTransform(inputCard.transform,cardVS.appliedTransform)) ?
-            (cardVS.appliedTransform.ty-cardVS.sourceTransform.ty) : 0.0;
-        CGRect currentCardInWin=[inputCard convertRect:inputCard.bounds toView:editor.window];
-        CGRect baseCardInWin=CGRectOffset(currentCardInWin,0,-currentAppliedTy);
-        CGFloat kbTop=HGACurrentKeyboardTopInWindow(editor.window);
-        if(isfinite(kbTop)) {
-            CGFloat overlap=CGRectGetMaxY(baseCardInWin)-kbTop;
-            if(overlap>=-24.0 && overlap<=96.0) {
-                CGFloat desiredBottom=kbTop-16.0;
-                liftY=MIN(0.0,desiredBottom-CGRectGetMaxY(baseCardInWin));
-            }
-        }
-        CGFloat safeTop=editor.window.safeAreaInsets.top+8.0;
-        CGFloat minLift=(safeTop+topExtend)-CGRectGetMinY(baseCardInWin);
-        if(liftY<minLift)liftY=MIN(0.0,minLift);
-        if(liftY<-64.0)liftY=-64.0;
-    }
-    HGASetGeometry(inputCard,0,liftY,1.0);
+    HGASetGeometry(inputCard,0,emojiOpen ? -8.0 : -16.0,1.0);
     [state.shiftedViews addObject:inputCard];
     if(anchorText && cardH>=96.0) {
         UIView *textTarget=anchorText;
@@ -1504,30 +1208,26 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
         HGAViewState *vs=HGAState(child,NO);
         CGRect baseR=(vs.geometry && CGAffineTransformEqualToTransform(child.transform,vs.appliedTransform)) ?
             CGRectOffset(r,-(vs.appliedTransform.tx-vs.sourceTransform.tx),0) : r;
-        if(child.subviews.count==0 && CGRectGetWidth(baseR)>=cardW*0.80 && CGRectGetHeight(baseR)<=1.5) {
-            if(![state.hiddenViews objectForKey:child])[state.hiddenViews setObject:@(child.hidden) forKey:child];
-            if(!child.hidden)child.hidden=YES;
-            continue;
-        }
         if([child isKindOfClass:UITextView.class]) {
-            if(child!=anchorText)HGAComposerStyleTextView(state,(UITextView *)child,dark);
+            UITextView *tv=(UITextView *)child;
+            HGAComposerClearBackground(state,tv,UIColor.clearColor);
+            HGAComposerClearLayerPaint(state,tv.layer);
+            if(dark) {
+                if(tv.textColor && ![tv.textColor isEqual:UIColor.whiteColor]) {
+                    if(![state.textViewColors objectForKey:tv])[state.textViewColors setObject:tv.textColor forKey:tv];
+                    tv.textColor=UIColor.whiteColor;
+                }
+            } else if([tv.textColor isEqual:UIColor.whiteColor] && [state.textViewColors objectForKey:tv]) {
+                tv.textColor=[state.textViewColors objectForKey:tv];
+            }
         } else if([cname containsString:@"EmojiPanel"] ||
                   (CGRectGetMinY(baseR)>=70 && CGRectGetHeight(baseR)>=32 && CGRectGetHeight(baseR)<=64 && CGRectGetWidth(baseR)>=cardW*0.85)) {
             emojiStrip=child;
             HGAComposerClearBackground(state,child,UIColor.clearColor);
             HGAComposerClearLayerPaint(state,child.layer);
-            for(UIView *inner in HGADescendants(child,20)) {
-                if(inner==child || HGAOwnView(inner) || [inner isKindOfClass:UICollectionViewCell.class] ||
-                   [inner isKindOfClass:UIImageView.class] || [inner isKindOfClass:UILabel.class])continue;
-                if(inner.subviews.count==0 && CGRectGetWidth(inner.bounds)>=cardW*0.80 && CGRectGetHeight(inner.bounds)<=1.5) {
-                    if(![state.hiddenViews objectForKey:inner])[state.hiddenViews setObject:@(inner.hidden) forKey:inner];
-                    if(!inner.hidden)inner.hidden=YES;
-                    continue;
-                }
-                if([inner isKindOfClass:UIScrollView.class] || CGRectGetWidth(inner.bounds)>=cardW*0.70) {
+            for(UIView *inner in child.subviews) {
+                if([inner isKindOfClass:UICollectionView.class] || inner.class==UIView.class)
                     HGAComposerClearBackground(state,inner,UIColor.clearColor);
-                    HGAComposerClearLayerPaint(state,inner.layer);
-                }
             }
         } else if([cname containsString:@"InnerRightView"] ||
                   (CGRectGetMinX(baseR)<32 && CGRectGetHeight(baseR)<=40 && CGRectGetWidth(baseR)>=60 && CGRectGetWidth(baseR)<=cardW*0.65)) {
@@ -1540,9 +1240,7 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
                 if([sub isKindOfClass:UIImageView.class])[icons addObject:sub];
         } else if([cname containsString:@"GradientButton"] ||
                   (CGRectGetMaxX(baseR)>cardW-24 && CGRectGetWidth(baseR)<=88 && CGRectGetHeight(baseR)<=40)) {
-            CGFloat desiredMaxX=cardW-insetX-10.0;
-            CGFloat dx=MAX(-14.0,MIN(-8.0,desiredMaxX-CGRectGetMaxX(baseR)));
-            HGASetGeometry(child,dx,0,1.0);
+            HGASetGeometry(child,-8.0,0,1.0);
             [state.shiftedViews addObject:child];
         }
     }
@@ -1563,6 +1261,7 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
         state.maskedStrip=nil;
     }
 
+    CGFloat topExtend=cardH>=96.0 ? 8.0 : 4.0;
     CGRect glassRect=CGRectMake(insetX,-topExtend,MAX(0,cardW-insetX*2.0),cardH+topExtend);
     state.primaryGlass=HGAConfigureComposerMaterial(state.primaryGlass,@"honggo.appearance.comment.editor",
         glassRect,radius,appearance,NO,nil);
@@ -1585,8 +1284,7 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
     }
 
     HGAApplyAdaptiveControlInk(inputCard,appearance,dark);
-    HGAApplyPageChromeIconsForStyle(editor,dark ? icons : nil,appearance);
-    [CATransaction commit];
+    HGAApplyPageChromeIcons(editor,dark ? icons : nil);
 }
 
 static void HGAUpdateCommentSurface(UIView *surfaceView) {

@@ -192,6 +192,7 @@ static char HGAPadNativeSettlementKey, HGAPadPreRotationWindowSizeKey;
 static CGRect HGAPadEffectiveSceneBounds(UIWindow *window);
 static BOOL HGAPadIsMainContentWindow(UIWindow *window);
 static BOOL HGAPadWindowHasNativeRotation(UIWindow *window);
+static BOOL HGAPadNativeListRotation(UIViewController *controller);
 #include "AppearanceViews.inc"
 #include "AppearanceBottomLayout.inc"
 #include "AppearanceDockIcons.inc"
@@ -968,7 +969,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             } else if(controller) {
                 if([className isEqual:@"SSMine737KMPViewController"] &&
                    (selector==@selector(viewWillAppear:) || selector==@selector(viewDidAppear:)))
-                    HGAMineSetControllerAppearing(object,selector==@selector(viewWillAppear:));
+                    HGAMineSetControllerDisappeared(object,NO);
                 if([className isEqual:@"FQVSplitSecondaryViewController"] &&
                    (selector==@selector(viewWillAppear:) || selector==@selector(viewDidAppear:)))
                     HGAPadHandleSplitSecondaryLifecycle(object,selector);
@@ -1147,6 +1148,15 @@ static void HGAPadSetTransitioning(id component,SEL selector,BOOL transitioning)
             return;
         }
         if(CGRectIsNull(sceneBounds) || CGSizeEqualToSize(liveWindow.bounds.size,sceneBounds.size)) {
+            Class feedCls=objc_lookUpClass("SSVideoSeriesFeedViewController");
+            if(feedCls) {
+                for(UIViewController *anc=live.parentViewController;anc;anc=anc.parentViewController) {
+                    if([anc isKindOfClass:feedCls]) {
+                        HGAppearanceProcessController(anc);
+                        break;
+                    }
+                }
+            }
             HGAppearanceProcessController(live);
         }
     });
@@ -1262,16 +1272,20 @@ static void HGAPadInstallWindowSceneReconciler(void) {
         };
 
         IMP frameHook = imp_implementationWithBlock(^(UIWindow *win, CGRect frame) {
-            if (NSThread.isMainThread && !reconciling && HGAPadWindowSceneAllowsReconcile(win)) {
-                CGRect sceneBounds = HGAPadEffectiveSceneBounds(win);
-                if (HGAPadRectNeedsSceneReconcile(frame, win.bounds, sceneBounds)) {
-                    if (reconcileWindowNow(win, sceneBounds)) return;
-                }
+            BOOL canReconcile = NSThread.isMainThread && !reconciling && HGAPadWindowSceneAllowsReconcile(win);
+            CGRect sceneBounds = canReconcile ? HGAPadEffectiveSceneBounds(win) : CGRectNull;
+            if (canReconcile && !CGRectIsNull(sceneBounds) && !CGRectEqualToRect(frame, sceneBounds) &&
+                HGAPadRectNeedsSceneReconcile(frame, win.bounds, sceneBounds)) {
+                if (reconcileWindowNow(win, sceneBounds)) return;
             }
             CGSize beforeSize = win.bounds.size;
             if (origSetFrame) ((void (*)(id, SEL, CGRect))origSetFrame)(win, @selector(setFrame:), frame);
             if (NSThread.isMainThread && !reconciling && !CGSizeEqualToSize(beforeSize, win.bounds.size)) {
                 objc_setAssociatedObject(win, &reconcileBurstKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            if (canReconcile && !CGRectIsNull(sceneBounds) &&
+                HGAPadRectNeedsSceneReconcile(win.frame, win.bounds, sceneBounds)) {
+                reconcileWindowNow(win, sceneBounds);
             }
         });
         origSetFrame = HGInstallVerifiedHook(UIWindow.class, @selector(setFrame:),
@@ -1637,16 +1651,6 @@ void HGInstallAppearance(void) {
                     SEL sel=NSSelectorFromString(selName);
                     if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v20@0:8B16",NO);
                 }
-                for(NSString *voidSel in @[@"show",@"showKeyboard",@"updateLayout",@"resetInputView"]) {
-                    SEL sel=NSSelectorFromString(voidSel);
-                    if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v16@0:8",NO);
-                }
-                for(NSString *noteSel in @[@"keyboardWillShow:",@"keyboardWillChangeFrame:",@"keyboardWillHide:"]) {
-                    SEL sel=NSSelectorFromString(noteSel);
-                    if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v24@0:8@16",NO);
-                }
-                HGACommentEditorNativeHit=(void *)HGInstallVerifiedHook(cls,@selector(hitTest:withEvent:),
-                    "@40@0:8{CGPoint=dd}16@32",(IMP)HGACommentEditorHit,@"appearance");
             }
             if([name isEqual:@"FQCShortVideoCommentSectionFooterView"]) {
                 HGAHook(cls,sel_registerName("setupTheme"),"v16@0:8",NO);
@@ -2272,7 +2276,6 @@ void HGInstallAppearance(void) {
                 [HGADockScrollObserver.shared scanWindowsForMountedScrollViews];
             });
             NSArray *notifications=@[HGAppearanceDidChangeNotification,
-                HGFeaturePreferencesChanged,
                 UIAccessibilityReduceTransparencyStatusDidChangeNotification,
                 UIAccessibilityReduceMotionStatusDidChangeNotification,
                 UIAccessibilityVoiceOverStatusDidChangeNotification];

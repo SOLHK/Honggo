@@ -755,6 +755,84 @@ static void RunEpisodeGlassChecks(UIView *root) {
         [symEntry removeFromSuperview];
         Check(symClean && symRestored,
             @"narrow overflowing episode pill shows whole characters with no half-cut glyphs, keeps equal left and right margins, and restores full text on disable");
+
+        // AutoLayout outer-feed episode capsule burst & fast-path regression:
+        // Alternating HGAApplyEpisodeInset (282pt) and HGAEpisodeEnsureAutoLayoutWidth (child reqW)
+        // under host full-width resets must bound layout mutations per view instead of resetting
+        // mutationCount to 0 on every width alternation, and must cleanly survive 6+ iPad rotations.
+        UIWindow *oscWin=[[UIWindow alloc] initWithWindowScene:root.window.windowScene];
+        oscWin.frame=CGRectMake(0,0,820,1180);
+        UIViewController *oscVC=[UIViewController new];
+        oscWin.rootViewController=oscVC;oscWin.hidden=NO;
+        [oscVC loadViewIfNeeded];oscVC.view.frame=oscWin.bounds;
+        FQVShortVideoBaseInsertView *oscWrap=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(0,1050,820,62)];
+        SSShortVideoBottomDistributionView *oscEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:oscWrap.bounds];
+        SSShortVideoDistributionContentView *oscContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:oscEntry.bounds];
+        UIStackView *oscStack=[UIStackView new];
+        oscStack.axis=UILayoutConstraintAxisHorizontal;
+        oscStack.alignment=UIStackViewAlignmentCenter;
+        oscStack.spacing=6.0;
+        oscStack.translatesAutoresizingMaskIntoConstraints=NO;
+        UIImageView *oscIcon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"play.rectangle.fill"]];
+        oscIcon.translatesAutoresizingMaskIntoConstraints=NO;
+        SSShortVideoBottomDistributionTextView *oscTitleWrap=[SSShortVideoBottomDistributionTextView new];
+        oscTitleWrap.translatesAutoresizingMaskIntoConstraints=NO;
+        oscTitleWrap.clipsToBounds=YES;
+        UILabel *oscLabel=[UILabel new];
+        oscLabel.translatesAutoresizingMaskIntoConstraints=NO;
+        oscLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        NSString *oscFull=@"别人末世我重生 · 观看完整短剧 · 全212集";
+        oscLabel.attributedText=[[NSAttributedString alloc] initWithString:oscFull
+            attributes:@{NSFontAttributeName:oscLabel.font,NSForegroundColorAttributeName:UIColor.whiteColor}];
+        [oscTitleWrap addSubview:oscLabel];
+        oscTitleWrap.textLabel=oscLabel;
+        [oscStack addArrangedSubview:oscIcon];
+        [oscStack addArrangedSubview:oscTitleWrap];
+        [oscContent addSubview:oscStack];
+        oscContent.imageView=oscIcon;oscContent.centerStackView=oscStack;oscContent.titleView=oscTitleWrap;
+        oscEntry.defaultContentView=oscContent;
+        [oscEntry addSubview:oscContent];[oscWrap addSubview:oscEntry];[oscVC.view addSubview:oscWrap];
+        [NSLayoutConstraint activateConstraints:@[
+            [oscIcon.widthAnchor constraintEqualToConstant:18],
+            [oscIcon.heightAnchor constraintEqualToConstant:18],
+            [oscLabel.leadingAnchor constraintEqualToAnchor:oscTitleWrap.leadingAnchor],
+            [oscLabel.trailingAnchor constraintEqualToAnchor:oscTitleWrap.trailingAnchor],
+            [oscLabel.topAnchor constraintEqualToAnchor:oscTitleWrap.topAnchor],
+            [oscLabel.bottomAnchor constraintEqualToAnchor:oscTitleWrap.bottomAnchor],
+            [oscTitleWrap.widthAnchor constraintLessThanOrEqualToConstant:160],
+            [oscStack.centerXAnchor constraintEqualToAnchor:oscContent.centerXAnchor],
+            [oscStack.centerYAnchor constraintEqualToAnchor:oscContent.centerYAnchor],
+        ]];
+        Layout(oscContent);Layout(oscEntry);
+        NSAttributedString *settledAttr=oscLabel.attributedText;
+        Layout(oscContent);Layout(oscEntry);
+        // Fast-match must keep the exact NSAttributedString instance without re-attributing on unchanged layout:
+        BOOL fastPathPreservedAttr=(oscLabel.attributedText==settledAttr);
+        // Simulate 24 conflicting host resets within a single viewport: burst cap must bound mutations cleanly:
+        for(NSUInteger spin=0;spin<24;spin++) {
+            oscEntry.frame=oscWrap.bounds;
+            oscContent.frame=oscEntry.bounds;
+            Layout(oscContent);Layout(oscEntry);
+        }
+        // Now rotate across 6 consecutive Portrait <-> Landscape transitions (simulating 5+ videos rotated):
+        BOOL multiRotCapsuleValid=YES;
+        for(NSUInteger rot=0;rot<6;rot++) {
+            BOOL land=(rot%2==0);
+            oscWin.frame=land ? CGRectMake(0,0,1180,820) : CGRectMake(0,0,820,1180);
+            oscVC.view.frame=oscWin.bounds;
+            oscWrap.frame=CGRectMake(0,land ? 690 : 1050,land ? 1180 : 820,62);
+            oscEntry.frame=oscWrap.bounds;
+            oscContent.frame=oscEntry.bounds;
+            Layout(oscContent);Layout(oscEntry);
+            CGFloat capW=CGRectGetWidth(oscEntry.bounds);
+            multiRotCapsuleValid &= (capW>=200.0 && capW<=CGRectGetWidth(oscWin.bounds)*0.85 &&
+                fabs(oscEntry.center.x-CGRectGetMidX(oscWrap.bounds))<=1.0 &&
+                oscLabel.attributedText.string.length>0);
+        }
+        [oscWrap removeFromSuperview];
+        oscWin.hidden=YES;oscWin.rootViewController=nil;oscWin.windowScene=nil;
+        Check(fastPathPreservedAttr && multiRotCapsuleValid,
+            @"outer-feed AutoLayout episode capsule fast-matches unchanged passes, bounds conflicting host resets, and survives 6+ consecutive iPad rotations centered without oscillation");
     }@finally {
         [entry removeFromSuperview];[wrapper removeFromSuperview];
         HGAppearanceSet(@"player.episodeGlass",@YES,nil);

@@ -898,8 +898,7 @@ static BOOL HGAIsHorizontalHostPushPan(UIGestureRecognizer *other,UIScrollView *
         [other isKindOfClass:UIScreenEdgePanGestureRecognizer.class] ||
         [other isKindOfClass:HGAFixedChannelPan.class]) return NO;
     if([other.delegate isKindOfClass:HGAPlayerGestures.class] &&
-       ([(HGAPlayerGestures *)other.delegate landscapeEpisode]==other ||
-        [(HGAPlayerGestures *)other.delegate portraitEpisode]==other))return NO;
+       [(HGAPlayerGestures *)other.delegate landscapeEpisode]==other)return NO;
     if ([other.view isKindOfClass:UIScrollView.class] &&
         ((UIScrollView *)other.view).panGestureRecognizer==other) return NO;
     if ([other.view.accessibilityIdentifier hasPrefix:@"honggo.appearance."]) return NO;
@@ -1451,8 +1450,10 @@ static BOOL HGAHiddenChannelIndex(HGAHeaderChannelLayout *plan,NSInteger index) 
 
 static void HGASettleHomeChannel(UIView *categories) {
     HGAHeaderChannelLayout *plan=objc_getAssociatedObject(categories,&HGAHeaderLayoutKey);
-    if (!plan || !categories.window || !HGAppearanceEnabled() ||
-        HGFeedSidebarOwnsLayout(categories.window) || !HGAIsHomeChannel(categories) ||
+    UIWindow *win=categories.window;
+    if (!plan || !win || !HGAppearanceEnabled() ||
+        HGFeedSidebarOwnsLayout(win) || !HGAIsHomeChannel(categories) ||
+        HGAPadWindowHasNativeRotation(win) || HGAOwner(categories).transitionCoordinator!=nil ||
         HGAHeaderScrollInFlight(categories,plan.collection)) return;
     HGAFixedChannelPager *state=objc_getAssociatedObject(categories,&HGAHeaderPagerKey);
     [state updateNativePan];
@@ -1470,16 +1471,18 @@ static void HGASettleHomeChannel(UIView *categories) {
     }
     UIScrollView *scroll=HGAHomeChannelScroll(categories);
     CGFloat stride=scroll ? CGRectGetWidth(scroll.bounds) : 0;
-    if (selected>=0 && selected<(NSInteger)plan.frames.count && !HGAHiddenChannelIndex(plan,selected) && stride>0) {
+    if (selected>=0 && selected<(NSInteger)plan.frames.count && !HGAHiddenChannelIndex(plan,selected) && stride>0 &&
+        !scroll.dragging && !scroll.decelerating && !scroll.tracking) {
         CGFloat page=scroll.contentOffset.x/stride;
         UIView *container=HGReadObjectGetter(categories,"listContainer");
         SEL current=sel_registerName("currentIndex"), click=sel_registerName("didClickSelectedItemAtIndex:");
         Method currentMethod=class_getInstanceMethod(object_getClass(container),current);
         BOOL hasCurrent=currentMethod && !strcmp(method_getTypeEncoding(currentMethod),"q16@0:8");
         NSInteger nativeIndex=hasCurrent ? ((NSInteger (*)(id,SEL))objc_msgSend)(container,current) : NSNotFound;
-        BOOL hiddenOffset=isfinite(page) && page>=0 && page<(CGFloat)plan.frames.count &&
+        BOOL contentCoversSelected=scroll.contentSize.width>=stride*(CGFloat)(selected+1)-1.0;
+        BOOL hiddenOffset=contentCoversSelected && isfinite(page) && page>=0 && page<(CGFloat)plan.frames.count &&
             HGAHiddenChannelIndex(plan,lround(page));
-        if (hiddenOffset || HGAHiddenChannelIndex(plan,nativeIndex)) {
+        if ((hiddenOffset || HGAHiddenChannelIndex(plan,nativeIndex)) && contentCoversSelected) {
             // The selection veto can preserve the previous visible title
             // while the native scroll view has already reached a hidden page.
             // Restore its verified width × index position, then let the list

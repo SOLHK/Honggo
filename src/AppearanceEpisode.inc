@@ -397,7 +397,9 @@ static void HGAInstallSeriesNavigation(void) {
 @interface HGAEpisodeLayoutBurstState : NSObject
 @property(nonatomic) CFTimeInterval windowStart;
 @property(nonatomic) CGFloat lastTargetWidth;
+@property(nonatomic) CGSize windowSize;
 @property(nonatomic) NSUInteger mutationCount;
+@property(nonatomic) NSUInteger totalWindowCount;
 @end
 @implementation HGAEpisodeLayoutBurstState @end
 static char HGAEpisodeLayoutBurstKey;
@@ -405,23 +407,32 @@ static void HGAEpisodeResetLayoutBurst(UIView *entry) {
     if(!entry)return;
     objc_setAssociatedObject(entry,&HGAEpisodeLayoutBurstKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-static BOOL HGAEpisodeAllowLayoutMutation(UIView *entry,CGFloat targetWidth) {
-    if(!entry)return NO;
-    HGAEpisodeLayoutBurstState *burst=objc_getAssociatedObject(entry,&HGAEpisodeLayoutBurstKey);
+static BOOL HGAEpisodeAllowLayoutMutation(UIView *target,CGFloat targetWidth) {
+    if(!target)return NO;
+    HGAEpisodeLayoutBurstState *burst=objc_getAssociatedObject(target,&HGAEpisodeLayoutBurstKey);
     CFTimeInterval now=CACurrentMediaTime();
+    CGSize winSize=target.window ? target.window.bounds.size : CGSizeZero;
     if(!burst) {
         burst=[HGAEpisodeLayoutBurstState new];
         burst.windowStart=now;
         burst.lastTargetWidth=targetWidth;
-        objc_setAssociatedObject(entry,&HGAEpisodeLayoutBurstKey,burst,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        burst.windowSize=winSize;
+        objc_setAssociatedObject(target,&HGAEpisodeLayoutBurstKey,burst,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if(now-burst.windowStart>0.15 || fabs(burst.lastTargetWidth-targetWidth)>0.5) {
+    BOOL windowChanged=!CGSizeEqualToSize(burst.windowSize,winSize);
+    if(now-burst.windowStart>0.15 || windowChanged) {
         burst.windowStart=now;
+        burst.lastTargetWidth=targetWidth;
+        burst.windowSize=winSize;
+        burst.mutationCount=0;
+        burst.totalWindowCount=0;
+    } else if(fabs(burst.lastTargetWidth-targetWidth)>0.5) {
         burst.lastTargetWidth=targetWidth;
         burst.mutationCount=0;
     }
-    if(burst.mutationCount>=16)return NO;
+    if(burst.mutationCount>=16 || burst.totalWindowCount>=12)return NO;
     burst.mutationCount++;
+    burst.totalWindowCount++;
     return YES;
 }
 static char HGAEpisodeInsetKey;
@@ -536,7 +547,8 @@ static void HGAApplyEpisodeInset(UIView *entry,BOOL enabled) {
     if(sizeChanged) {
         if(!HGAEpisodeAllowLayoutMutation(entry,CGRectGetWidth(bounds)))return;
         entry.bounds=bounds;
-        if(HGALayoutReceiver!=entry)[entry setNeedsLayout];
+        BOOL rotating=window && (HGAPadWindowHasNativeRotation(window) || HGAPadNativeListRotation(HGAOwner(entry)));
+        if(!rotating && HGALayoutReceiver!=entry)[entry setNeedsLayout];
     }
     if(fabs(entry.center.x-targetCenter)>0.001)entry.center=CGPointMake(targetCenter,entry.center.y);
     state.appliedFrame=entry.frame;
@@ -613,6 +625,7 @@ static BOOL HGAEpisodeCanResizeFrame(UIView *view) {
 }
 static void HGAEpisodeRestoreWidthConstraints(HGAEpisodeForegroundState *state) {
     if(!state)return;
+    if(state.view)HGAEpisodeResetLayoutBurst(state.view);
     if(state.ownsWidthConstraint && state.widthConstraint) {
         if(fabs(state.widthConstraint.constant-state.appliedWidthConstant)<0.5)
             state.widthConstraint.constant=state.sourceWidthConstant;
@@ -638,6 +651,8 @@ static NSLayoutConstraint *HGAEpisodeFindExplicitWidthConstraint(UIView *view,NS
 }
 static BOOL HGAEpisodeEnsureAutoLayoutWidth(UIView *entry,UIView *view,CGFloat reqW,HGAEpisodeForegroundState *state) {
     if(!view || !state || reqW<=1.0)return NO;
+    UIWindow *win=entry.window ?: view.window;
+    BOOL rotating=win && (HGAPadWindowHasNativeRotation(win) || HGAPadNativeListRotation(HGAOwner(entry ?: view)));
     NSLayoutConstraint *c=(state.ownsWidthConstraint && state.widthConstraint.active) ?
         state.widthConstraint : HGAEpisodeFindExplicitWidthConstraint(view,state.minWidthConstraint);
     if(c) {
@@ -652,18 +667,23 @@ static BOOL HGAEpisodeEnsureAutoLayoutWidth(UIView *entry,UIView *view,CGFloat r
             state.sourceWidthConstant=baseConst;
             state.appliedWidthConstant=reqW;
             state.ownsWidthConstraint=YES;
-            if(fabs(c.constant-reqW)>0.25 && HGAEpisodeAllowLayoutMutation(entry,reqW)) {
+            if(fabs(c.constant-reqW)>0.25 && HGAEpisodeAllowLayoutMutation(view,reqW)) {
                 c.constant=reqW;
-                [view setNeedsLayout];
-                [view.superview setNeedsLayout];
+                if(!rotating) {
+                    [view setNeedsLayout];
+                    [view.superview setNeedsLayout];
+                }
             }
             return YES;
         }
         if(state.ownsWidthConstraint && state.widthConstraint==c) {
-            if(fabs(c.constant-state.appliedWidthConstant)<0.5 && HGAEpisodeAllowLayoutMutation(entry,state.sourceWidthConstant)) {
+            if(fabs(c.constant-state.appliedWidthConstant)<0.5 &&
+               HGAEpisodeAllowLayoutMutation(view,state.sourceWidthConstant)) {
                 c.constant=state.sourceWidthConstant;
-                [view setNeedsLayout];
-                [view.superview setNeedsLayout];
+                if(!rotating) {
+                    [view setNeedsLayout];
+                    [view.superview setNeedsLayout];
+                }
             }
             state.ownsWidthConstraint=NO;state.widthConstraint=nil;
             state.sourceWidthConstant=0;state.appliedWidthConstant=0;
@@ -679,21 +699,25 @@ static BOOL HGAEpisodeEnsureAutoLayoutWidth(UIView *entry,UIView *view,CGFloat r
          [((UIStackView *)view.superview).arrangedSubviews containsObject:view]);
     if(!usesConstraints)return NO;
     if(state.minWidthConstraint) {
-        if(fabs(state.minWidthConstraint.constant-reqW)>0.5 && HGAEpisodeAllowLayoutMutation(entry,reqW)) {
+        if(fabs(state.minWidthConstraint.constant-reqW)>0.5 && HGAEpisodeAllowLayoutMutation(view,reqW)) {
             state.minWidthConstraint.constant=reqW;
-            [view setNeedsLayout];
-            [view.superview setNeedsLayout];
+            if(!rotating && CGRectGetWidth(view.bounds)<reqW-0.5) {
+                [view setNeedsLayout];
+                [view.superview setNeedsLayout];
+            }
         }
         if(!state.minWidthConstraint.active)state.minWidthConstraint.active=YES;
         return YES;
     }
-    if(CGRectGetWidth(view.bounds)<reqW-0.5 && HGAEpisodeAllowLayoutMutation(entry,reqW)) {
+    if(CGRectGetWidth(view.bounds)<reqW-0.5 && HGAEpisodeAllowLayoutMutation(view,reqW)) {
         NSLayoutConstraint *mc=[view.widthAnchor constraintGreaterThanOrEqualToConstant:reqW];
         mc.priority=900.0f;
         mc.active=YES;
         state.minWidthConstraint=mc;
-        [view setNeedsLayout];
-        [view.superview setNeedsLayout];
+        if(!rotating) {
+            [view setNeedsLayout];
+            [view.superview setNeedsLayout];
+        }
         return YES;
     }
     return NO;

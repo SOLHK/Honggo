@@ -181,16 +181,6 @@
 @implementation FQCShortVideoBottomToolBar @end
 @interface FQCShortVideoNewEditorView : UIView @end
 @implementation FQCShortVideoNewEditorView @end
-@interface FQCWTextView : UITextView
-@property(nonatomic,strong) UIColor *placeholderColor;
-@end
-@implementation FQCWTextView @end
-@interface FQCShortVideoNewEditorInputInnerRightView : UIView @end
-@implementation FQCShortVideoNewEditorInputInnerRightView @end
-@interface FQCShortVideoNewEditorGradientButton : UIButton @end
-@implementation FQCShortVideoNewEditorGradientButton @end
-@interface FQCCommunitySubEmojiPanelView : UIView @end
-@implementation FQCCommunitySubEmojiPanelView @end
 @interface HGATestYYTextLayout : NSObject
 @property(nonatomic,copy) NSAttributedString *text;
 @end
@@ -703,106 +693,6 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
         @"comment child surface layout attaches sheet material and clears opaque modal nav wrapper even when controller layout did not rerun");
     [lateComment.view removeFromSuperview];[lateComment removeFromParentViewController];
     [lateTransition removeFromSuperview];
-
-    // 1.7.0 regression (real 7.4.7.32 / iOS 27.3 detached comment composer):
-    // Sibling FQCShortVideoNewEditorView over Dark comment sheet with CAShapeLayer top-corner
-    // mask on slidingBox (tucked 16pt behind keyboard), Light system appearance, and lifted
-    // hit-testing above slidingBox.bounds.
-    CGFloat rootH=CGRectGetHeight(root.bounds);
-    CGFloat kbH=348.0,kbTop=rootH-kbH;
-    FQVTransitionView *sibTransition=[[FQVTransitionView alloc] initWithFrame:root.bounds];
-    UIView *sibContainer=[[UIView alloc] initWithFrame:CGRectMake(0,382,width,rootH-382)];
-    [sibTransition addSubview:sibContainer];[root addSubview:sibTransition];
-    FQCShortVideoCommentListViewController *sibComment=[FQCShortVideoCommentListViewController_hmd_subfix_ new];
-    [host addChildViewController:sibComment];[sibComment loadViewIfNeeded];
-    sibComment.view.frame=sibContainer.bounds;sibComment.view.backgroundColor=UIColor.blackColor;
-    sibComment.view.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
-    FQCShortVideoBottomToolBar *sibBar=[[FQCShortVideoBottomToolBar alloc] initWithFrame:CGRectMake(0,sibContainer.bounds.size.height-90,width,90)];
-    [sibComment.view addSubview:sibBar];
-    [sibContainer addSubview:sibComment.view];[sibComment didMoveToParentViewController:host];
-    Layout(sibComment.view);Layout(sibBar);
-
-    FQCShortVideoNewEditorView *sibEditor=[[FQCShortVideoNewEditorView alloc] initWithFrame:root.bounds];
-    UIView *sibScrim=[[UIView alloc] initWithFrame:sibEditor.bounds];
-    sibScrim.backgroundColor=[UIColor colorWithWhite:0 alpha:0.35];[sibEditor addSubview:sibScrim];
-    UIView *sibSliding=[[UIView alloc] initWithFrame:CGRectMake(0,kbTop-148.0,width,rootH-(kbTop-148.0))];
-    sibSliding.backgroundColor=UIColor.whiteColor;sibSliding.clipsToBounds=YES;
-    CAShapeLayer *hostTopCornerMask=[CAShapeLayer layer];
-    hostTopCornerMask.path=[UIBezierPath bezierPathWithRoundedRect:sibSliding.bounds
-        byRoundingCorners:UIRectCornerTopLeft|UIRectCornerTopRight cornerRadii:CGSizeMake(12,12)].CGPath;
-    sibSliding.layer.mask=hostTopCornerMask;
-    [sibEditor addSubview:sibSliding];
-    UIView *sibCard=[[UIView alloc] initWithFrame:CGRectMake(0,0,width,164)];
-    sibCard.backgroundColor=UIColor.whiteColor;sibCard.clipsToBounds=YES;
-    CAShapeLayer *hostCardMask=[CAShapeLayer layer];
-    hostCardMask.path=[UIBezierPath bezierPathWithRect:sibCard.bounds].CGPath;
-    sibCard.layer.mask=hostCardMask;
-    [sibSliding addSubview:sibCard];
-    FQCWTextView *sibText=[[FQCWTextView alloc] initWithFrame:CGRectMake(16,12,width-32,56)];
-    sibText.backgroundColor=UIColor.whiteColor;sibText.textColor=UIColor.blackColor;
-    sibText.placeholderColor=UIColor.darkGrayColor;
-    UILabel *sibPlaceholder=[[UILabel alloc] initWithFrame:CGRectMake(8,8,width-48,20)];
-    sibPlaceholder.text=@"有趣评论千千万，不如你也来一条？";
-    sibPlaceholder.textColor=[UIColor colorWithWhite:0.35 alpha:1.0];
-    [sibText addSubview:sibPlaceholder];
-    [sibCard addSubview:sibText];
-    FQCShortVideoNewEditorInputInnerRightView *sibInnerRight=[[FQCShortVideoNewEditorInputInnerRightView alloc] initWithFrame:CGRectMake(8,78,156,28)];
-    UIImageView *sibIcon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"photo"]];
-    sibIcon.frame=CGRectMake(4,2,24,24);sibIcon.tintColor=UIColor.blackColor;
-    [sibInnerRight addSubview:sibIcon];[sibCard addSubview:sibInnerRight];
-    FQCShortVideoNewEditorGradientButton *sibSendBtn=[[FQCShortVideoNewEditorGradientButton alloc] initWithFrame:CGRectMake(width-64,78,56,28)];
-    [sibCard addSubview:sibSendBtn];
-    FQCCommunitySubEmojiPanelView *sibEmojiStrip=[[FQCCommunitySubEmojiPanelView alloc] initWithFrame:CGRectMake(0,116,width,48)];
-    sibEmojiStrip.backgroundColor=UIColor.whiteColor;
-    UIView *sibHairline=[[UIView alloc] initWithFrame:CGRectMake(0,0,width,0.5)];
-    sibHairline.backgroundColor=UIColor.separatorColor;[sibEmojiStrip addSubview:sibHairline];
-    [sibCard addSubview:sibEmojiStrip];
-    [root addSubview:sibEditor];Layout(sibEditor);
-    CGRect kbScreen=[root.window convertRect:CGRectMake(0,kbTop,width,kbH) toWindow:nil];
-    [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillShowNotification object:nil
-        userInfo:@{UIKeyboardFrameEndUserInfoKey:[NSValue valueWithCGRect:kbScreen]}];
-    UIVisualEffectView *sibEditorGlass=(id)Find(sibCard,@"honggo.appearance.comment.editor");
-    CGRect sibCardWin=[sibCard convertRect:sibCard.bounds toView:root.window];
-    CGFloat phWhite=0,phAlpha=0;
-    BOOL phBright=[sibPlaceholder.textColor getWhite:&phWhite alpha:&phAlpha] && phWhite>=0.75;
-    BOOL sibInitialClean=sibEditorGlass && sibSliding.layer.mask==nil && sibCard.layer.mask==nil &&
-        !sibSliding.layer.masksToBounds && !sibCard.layer.masksToBounds && sibHairline.hidden &&
-        sibEditorGlass.overrideUserInterfaceStyle==UIUserInterfaceStyleDark &&
-        [sibText.textColor isEqual:UIColor.whiteColor] &&
-        [sibText.placeholderColor isEqual:[UIColor colorWithWhite:1.0 alpha:0.60]] &&
-        phBright && [sibIcon.tintColor isEqual:UIColor.whiteColor] &&
-        fabs(CGRectGetMinY(sibEditorGlass.frame)+8.0)<0.01 &&
-        fabs(CGRectGetMaxY(sibCardWin)-(kbTop-16.0))<0.5 &&
-        CGRectGetMaxX(sibSendBtn.frame)<=width-22.0+0.1;
-    UIView *hitTopText=[sibEditor hitTest:CGPointMake(width*0.5,kbTop-156.0) withEvent:nil];
-    UIView *hitHeadroom=[sibEditor hitTest:CGPointMake(width*0.5,kbTop-184.0) withEvent:nil];
-    UIView *hitOutside=[sibEditor hitTest:CGPointMake(width*0.5,120.0) withEvent:nil];
-    UIView *hitKbGap=[sibEditor hitTest:CGPointMake(width*0.5,kbTop-8.0) withEvent:nil];
-    BOOL sibHitTestClean=(hitTopText==sibText || [hitTopText isDescendantOfView:sibText]) &&
-        hitHeadroom==sibCard && hitOutside==sibScrim && hitKbGap==sibSliding;
-    // Simulate host keyboard animation re-applying btd_addCorner: mask without changing editor.bounds.
-    sibSliding.layer.mask=hostTopCornerMask;
-    [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillChangeFrameNotification object:nil
-        userInfo:@{UIKeyboardFrameEndUserInfoKey:[NSValue valueWithCGRect:kbScreen]}];
-    CGRect sibCardWinAfter=[sibCard convertRect:sibCard.bounds toView:root.window];
-    BOOL sibAfterKeyboardClean=sibSliding.layer.mask==nil &&
-        sibEditorGlass.overrideUserInterfaceStyle==UIUserInterfaceStyleDark &&
-        fabs(CGRectGetMaxY(sibCardWinAfter)-(kbTop-16.0))<0.5;
-    HGAppearanceSet(@"panels.commentDetachedInput",@NO,nil);Layout(sibEditor);
-    CGFloat phRestoredWhite=0,phRestoredAlpha=0;
-    BOOL phRestored=[sibPlaceholder.textColor getWhite:&phRestoredWhite alpha:&phRestoredAlpha] && fabs(phRestoredWhite-0.35)<0.02;
-    BOOL sibRestored=(sibSliding.layer.mask==hostTopCornerMask) && (sibCard.layer.mask==hostCardMask) &&
-        CGAffineTransformIsIdentity(sibCard.transform) && !sibHairline.hidden &&
-        [sibText.textColor isEqual:UIColor.blackColor] &&
-        [sibText.placeholderColor isEqual:UIColor.darkGrayColor] &&
-        phRestored && [sibIcon.tintColor isEqual:UIColor.blackColor];
-    HGAppearanceSet(@"panels.commentDetachedInput",@YES,nil);
-    [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardDidHideNotification object:nil];
-    [sibEditor removeFromSuperview];
-    [sibComment.view removeFromSuperview];[sibComment removeFromParentViewController];
-    [sibTransition removeFromSuperview];
-    Check(sibInitialClean && sibHitTestClean && sibAfterKeyboardClean && sibRestored,
-        @"sibling detached comment editor strips host CAShapeLayer masks, maintains 16pt keyboard clearance, routes lifted hit-tests to UITextView, inherits Dark sheet ink/icons, and restores cleanly");
 
     // iPad landscape split-view comment panel ([790, 0, 390, 820] inside 1180x820 window,
     // hosted by FQVSplitViewBackgroundViewController -> FQVSplitSecondaryViewController without FQVTransitionView):

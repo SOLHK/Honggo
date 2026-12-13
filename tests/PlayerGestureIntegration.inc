@@ -196,50 +196,6 @@ static void HGACheckLandscapeEpisodeAndTray(void) {
     Check(manager.opens==2 && ![player.gestureRecognizers containsObject:installed] &&
         fabs(labels[0].font.pointSize-13.5)<0.01 && fabs(labels[1].font.pointSize-13.5)<0.01 && fabs(labels[2].font.pointSize-13.5)<0.01,
         @"portrait matches landscape 13.5pt tray captions and removes the landscape left episode gesture");
-
-    // 1.8.0 Portrait left-swipe fallback (works even with Appearance master OFF,
-    // yields to channel pager when a right channel exists, yields to native horizontal
-    // interactive push pan, disables inside detail VC, and honors disableEpisodeSwipe):
-    HGAppearanceApply(@{@"enabled":@NO,@"gestures.landscapeRightEpisode":@NO,@"player.disableEpisodeSwipe":@NO},nil);
-    pager.frame=portrait;
-    pager.contentSize=CGSizeMake(portrait.size.width*4,portrait.size.height);
-    pager.contentOffset=CGPointMake(portrait.size.width*3,0);
-    player.frame=CGRectMake(portrait.size.width*3,0,portrait.size.width,portrait.size.height);
-    HGAppearanceProcessView(player);
-    UIPanGestureRecognizer *portraitInstalled=nil;
-    for(UIGestureRecognizer *gesture in player.gestureRecognizers)
-        if([gesture.name isEqual:@"Honggo.PortraitLeftEpisode"])portraitInstalled=(id)gesture;
-    id<HGAGestureFixtureActions> pDriver=(id)portraitInstalled.delegate;
-    HGALandscapeEpisodePanFixture *pPan=[HGALandscapeEpisodePanFixture new];
-    [(NSObject *)pDriver setValue:pPan forKey:@"portraitEpisode"];
-    touch.hit=player;touch.point=CGPointMake(400,500);
-    BOOL pRecvRightmost=[pDriver gestureRecognizer:pPan shouldReceiveTouch:touch];
-    BOOL pBlocksPager=[pDriver gestureRecognizer:pPan shouldBeRequiredToFailByGestureRecognizer:pager.panGestureRecognizer];
-    UIPanGestureRecognizer *nativePushPan=[UIPanGestureRecognizer new];
-    [window.rootViewController.view addGestureRecognizer:nativePushPan];
-    BOOL pYieldsToNativePush=[pDriver gestureRecognizer:pPan shouldRequireFailureOfGestureRecognizer:nativePushPan];
-    [window.rootViewController.view removeGestureRecognizer:nativePushPan];
-    pPan.vel=CGPointMake(-260,10);pPan.travel=CGPointMake(-20,1);
-    BOOL pBeginsLeft=[pDriver gestureRecognizerShouldBegin:pPan];
-    pPan.vel=CGPointMake(260,10);pPan.travel=CGPointMake(20,1);
-    BOOL pBlocksRight=![pDriver gestureRecognizerShouldBegin:pPan];
-    pPan.phase=UIGestureRecognizerStateBegan;[pDriver swipedLeft:pPan];
-    pPan.travel=CGPointMake(-84,4);pPan.phase=UIGestureRecognizerStateEnded;[pDriver swipedLeft:pPan];
-    BOOL pOpenedRightmost=(manager.opens==3);
-    pager.contentOffset=CGPointMake(portrait.size.width,0);
-    pPan.vel=CGPointMake(-260,10);pPan.travel=CGPointMake(-20,1);
-    BOOL pYieldsToChannel=![pDriver gestureRecognizer:pPan shouldReceiveTouch:touch] &&
-        ![pDriver gestureRecognizerShouldBegin:pPan];
-    pager.contentOffset=CGPointMake(portrait.size.width*3,0);
-    [(NSObject *)pDriver setValue:portraitInstalled forKey:@"portraitEpisode"];
-    HGAppearanceSet(@"player.disableEpisodeSwipe",@YES,nil);
-    HGAppearanceProcessView(player);
-    BOOL pRemovedWhenOff=![player.gestureRecognizers containsObject:portraitInstalled];
-    Check(portraitInstalled!=nil && pRecvRightmost && pBlocksPager && pYieldsToNativePush &&
-        pBeginsLeft && pBlocksRight && pOpenedRightmost && pYieldsToChannel && pRemovedWhenOff,
-        [NSString stringWithFormat:@"portrait left-swipe opens full episodes even when Appearance master is OFF, yields to native push and right channels, and removes when disableEpisodeSwipe is ON (inst=%d recv=%d pg=%d push=%d l=%d r=%d open=%d ch=%d off=%d)",
-         portraitInstalled!=nil,pRecvRightmost,pBlocksPager,pYieldsToNativePush,pBeginsLeft,pBlocksRight,pOpenedRightmost,pYieldsToChannel,pRemovedWhenOff]);
-
     window.hidden=YES;HGAppearanceApply(saved,nil);
 }
 static BOOL HGAGestureChromeCovered(UIView *view) {

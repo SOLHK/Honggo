@@ -80,13 +80,6 @@ static void RunEpisodeMediaChecks(void) {
     HGAUpdateEpisodeMedia(YES);HGAppearanceSet(@"player.hideNowPlayingIsland",@NO,nil);HGAUpdateEpisodeMedia(YES);
     [activity applicationWillResignActiveForShortVideo:nil];
     Check([system.nowPlayingInfo isEqual:second] && activity.presentations==1,@"enabling the Island restores the two native publishers");
-    // 1.8.0 Re-enabling Island after cold start (no held association yet) still refreshes Now Playing.
-    HGAppearanceSet(@"player.hideNowPlayingIsland",@YES,nil);HGAUpdateEpisodeMedia(YES);
-    objc_setAssociatedObject(center,&HGAHeldEpisodeMediaKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    system.nowPlayingInfo=nil;
-    HGAppearanceSet(@"player.hideNowPlayingIsland",@NO,nil);HGAUpdateEpisodeMedia(YES);
-    Check([system.nowPlayingInfo isEqual:second],
-        @"turning Island back ON refreshes Now Playing even without a prior held-publication record");
     system.nowPlayingInfo=foreign;HGAppearanceSet(@"player.hideNowPlayingIsland",@YES,nil);HGAUpdateEpisodeMedia(YES);
     [center setNowPlayingInfo:second];HGAUpdateEpisodeMedia(NO);
     Check([system.nowPlayingInfo isEqual:foreign],@"hiding and restoring a drama never replace the audio that took ownership");

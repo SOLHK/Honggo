@@ -657,8 +657,6 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
 
 @interface HGAMineShortcutFixture : NSObject
 @property(nonatomic,copy) NSString *title;
-@property(nonatomic,copy) NSString *subtitle;
-@property(nonatomic,copy) NSString *backgroundPic;
 @end
 @implementation HGAMineShortcutFixture @end
 
@@ -1913,30 +1911,6 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceSet(@"mine.hide.shortcut.more",@NO,nil);
     Check([functions.getFunctionSnapshot isEqual:items],@"Mine restores the original function card ordering");
 
-    // 1.8.0 Mine shortcut promotional banner/card filter (e.g., 周末追剧社):
-    HGAMineShortcutFixture *promoText=[HGAMineShortcutFixture new];
-    promoText.title=@"周末追剧社";
-    promoText.subtitle=@"破200万预约 周末更多好剧 >";
-    HGAMineShortcutFixture *promoBanner=[HGAMineShortcutFixture new];
-    promoBanner.title=@"";
-    promoBanner.backgroundPic=@"https://example.invalid/weekend-banner.png";
-    HGAMineShortcutFixture *welfare=[HGAMineShortcutFixture new];
-    welfare.title=@"福利";
-    welfare.subtitle=@"去领取";
-    NSArray *mixedMineItems=@[promoText,promoBanner,welfare,items[0],items[1],items[5]];
-    functions.items=mixedMineItems;
-    BOOL savedMkt=HGIsEnabled(HGMarketing),savedFeed=HGIsEnabled(HGFeed),savedEcom=HGIsEnabled(HGEcommerce);
-    HGSetEnabled(HGMarketing,YES);
-    NSArray *filteredPromoSnap=functions.getFunctionSnapshot;
-    BOOL promoFiltered=[filteredPromoSnap isEqual:@[welfare,items[0],items[1],items[5]]] &&
-        [functions.functionItems isEqual:mixedMineItems];
-    HGSetEnabled(HGMarketing,NO);HGSetEnabled(HGFeed,NO);HGSetEnabled(HGEcommerce,NO);
-    BOOL promoRestored=[functions.getFunctionSnapshot isEqual:mixedMineItems];
-    HGSetEnabled(HGMarketing,savedMkt);HGSetEnabled(HGFeed,savedFeed);HGSetEnabled(HGEcommerce,savedEcom);
-    functions.items=items;
-    Check(promoFiltered && promoRestored,
-        @"Mine filters promotional shortcut cards like 周末追剧社 and banner items while preserving standard shortcuts and restoring when ad switches are off");
-
     SSMineWorksKMPPublishEntranceController *publish=[SSMineWorksKMPPublishEntranceController new];
     publish.hostView=[UIView new];publish.publishButton=[UIButton new];
     [publish.hostView addSubview:publish.publishButton];
@@ -2002,33 +1976,6 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Check([drawer.controllerHandle[@129] isEqual:@NO],@"restoring the scanner preserves the host's own hidden state");
     [drawer setSidebarItemVisibleForCellType:129 visible:YES];
     Check([drawer.controllerHandle[@129] isEqual:@YES],@"host can show the scanner again after its switch is cleared");
-
-    // 1.8.0 Mine drawer creator-center hiding resilience:
-    // Handles pre-attached controllerHandle (mounted before hooks), host visible=YES
-    // calls before first apply, and host resets right before opening the sidebar.
-    NSUInteger savedSidebarOpens=nativeMine.sidebarOpens;
-    SSMinePageKMPDepend *preAttached=[SSMinePageKMPDepend new];
-    preAttached.controllerHandle=[NSMutableDictionary dictionary];
-    HGAppearanceSet(@"mine.drawer.creator",@YES,nil);
-    [preAttached setSidebarItemVisibleForCellType:117 visible:YES];
-    BOOL blockedBeforeApply=[preAttached.controllerHandle[@117] isEqual:@NO];
-    nativeMine.minePageKMPDepend=preAttached;
-    HGAppearanceProcessController(nativeMine);
-    BOOL appliedPreAttached=[preAttached.controllerHandle[@117] isEqual:@NO] &&
-        [preAttached.controllerHandle[@126] isEqual:@NO];
-    preAttached.controllerHandle[@117]=@YES;
-    preAttached.controllerHandle[@126]=@YES;
-    [nativeMine minePageKMPDepend:preAttached setSidebarOpen:YES];
-    BOOL enforcedOnOpen=[preAttached.controllerHandle[@117] isEqual:@NO] &&
-        [preAttached.controllerHandle[@126] isEqual:@NO];
-    HGAppearanceSet(@"mine.drawer.creator",@NO,nil);
-    BOOL restoredCreator=[preAttached.controllerHandle[@117] isEqual:@YES] &&
-        [preAttached.controllerHandle[@126] isEqual:@YES];
-    [preAttached attachControllerHandle:nil];
-    nativeMine.minePageKMPDepend=drawer;
-    nativeMine.sidebarOpens=savedSidebarOpens;
-    Check(blockedBeforeApply && appliedPreAttached && enforcedOnOpen && restoredCreator,
-        @"Mine drawer creator-center hiding blocks pre-apply host resets, covers pre-attached handles, enforces on sidebar open, and restores cleanly");
     drawer.badgeVisibility=[NSMutableDictionary dictionary];
     [drawer updateSidebarItemRedDotForCellType:135 show:YES];
     [drawer updateSidebarItemRedDotForCellType:105 show:YES];
@@ -2433,12 +2380,11 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         @"foreground notifications cannot re-wake an offscreen Mine Compose scheduler");
     NSUInteger redrawsBeforeReturn=mineCompose.redrawCount;
     [quiesceMine viewWillAppear:NO];
-    BOOL activeDuringWillAppear=!mineCompose.disableRendering && mineCompose.isApplicationActive;
     [root addSubview:quiesceMine.view];
     [quiesceMine viewDidAppear:NO];
-    Check(activeDuringWillAppear && !mineCompose.disableRendering && mineCompose.isApplicationActive &&
+    Check(!mineCompose.disableRendering && mineCompose.isApplicationActive &&
         mineCompose.redrawCount>redrawsBeforeReturn,
-        @"returning to Mine immediately restores active rendering during viewWillAppear before window attachment and schedules frame-0 redraw");
+        @"returning to Mine immediately restores active rendering and schedules frame-0 redraw");
     [otherCompose removeFromSuperview];
     [quiesceMine willMoveToParentViewController:nil];
     [quiesceMine.view removeFromSuperview];
@@ -3662,79 +3608,228 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     jumpInnerWin.hidden=YES;jumpInnerWin.rootViewController=nil;jumpInnerWin.windowScene=nil;
     jumpWin.hidden=YES;jumpWin.rootViewController=nil;jumpWin.windowScene=nil;
 
-    // 1.8.0 iPad 7.4.9 outside-drama rotation guards:
-    // (a) 60pt tab reserve on listRoot (1180x760 <-> 820x1120) must not double-subtract to 700/1060;
-    // (b) listRoot inside a horizontal pager UIScrollView must keep its pager page origin.x;
-    // (c) short child overlays (<200pt tall) inside FQVShortVideoPlayerCellView must not stretch to cvBounds;
-    // (d) SSVideoSeriesFeedViewController must not scroll pager past stale contentSize.width.
-    HGAPadSceneWindowFixture *rot749Win=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
-    rot749Win.mockSceneBounds=CGRectMake(0,0,820,1180);
-    SSRootViewController *rot749Root=[SSRootViewController new];
-    rot749Win.rootViewController=rot749Root;
-    rot749Win.hidden=NO;
-    [rot749Root loadViewIfNeeded];
-    rot749Win.frame=CGRectMake(0,0,820,1180);
-    UIScrollView *rot749Pager=[[UIScrollView alloc] initWithFrame:CGRectMake(0,0,820,1120)];
-    rot749Pager.pagingEnabled=YES;
-    rot749Pager.contentSize=CGSizeMake(820*2,1120);
-    rot749Pager.contentOffset=CGPointMake(820,0);
-    [rot749Root.view addSubview:rot749Pager];
-    FQVShortVideoListViewController *rot749List=[FQVShortVideoListViewController new];
-    [rot749Root addChildViewController:rot749List];
-    rot749List.view.frame=CGRectMake(820,0,820,1120);
-    [rot749Pager addSubview:rot749List.view];
-    [rot749List didMoveToParentViewController:rot749Root];
-    UICollectionViewFlowLayout *rot749Flow=[UICollectionViewFlowLayout new];
-    rot749Flow.itemSize=CGSizeMake(1180,760);
-    FQVCollectionView *rot749Col=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,820,760)
-        collectionViewLayout:rot749Flow];
-    rot749Col.contentSize=CGSizeMake(820,760*3);
-    [rot749List.view addSubview:rot749Col];
-    FQVShortVideoCell *rot749Cell=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,0,820,1120)];
-    [rot749Col addSubview:rot749Cell];
-    FQVShortVideoPlayerCellView *rot749Canvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:CGRectMake(0,0,820,1120)];
-    [rot749Cell.contentView addSubview:rot749Canvas];
-    UIView *shortOverlay=[[UIView alloc] initWithFrame:CGRectMake(0,0,820,64)];
-    [rot749Canvas addSubview:shortOverlay];
-    [rot749List viewDidLayoutSubviews];
-    [rot749Canvas layoutSubviews];
-    BOOL noDoubleSubtractPortrait=fabs(CGRectGetWidth(rot749Col.frame)-820.0)<0.5 &&
-        fabs(CGRectGetHeight(rot749Col.frame)-1120.0)<0.5;
-    BOOL keptPagerOrigin=fabs(rot749List.view.frame.origin.x-820.0)<0.5;
-    BOOL keptShortOverlay=fabs(CGRectGetHeight(shortOverlay.frame)-64.0)<0.5;
-    rot749Win.mockSceneBounds=CGRectMake(0,0,1180,820);
-    rot749Win.frame=CGRectMake(0,0,1180,820);
-    rot749Pager.frame=CGRectMake(0,0,1180,760);
-    rot749Pager.contentSize=CGSizeMake(1180*2,760);
-    rot749Pager.contentOffset=CGPointMake(1180,0);
-    rot749List.view.frame=CGRectMake(1180,0,1180,760);
-    rot749Col.frame=CGRectMake(0,0,1180,1120);
-    [rot749List viewDidLayoutSubviews];
-    BOOL noDoubleSubtractLandscape=fabs(CGRectGetWidth(rot749Col.frame)-1180.0)<0.5 &&
-        fabs(CGRectGetHeight(rot749Col.frame)-760.0)<0.5 &&
-        fabs(rot749List.view.frame.origin.x-1180.0)<0.5;
-    SSVideoSeriesFeedViewController *staleFeedVC=[SSVideoSeriesFeedViewController new];
-    [rot749Root addChildViewController:staleFeedVC];
-    staleFeedVC.view.frame=CGRectMake(0,0,1180,820);
-    [rot749Root.view addSubview:staleFeedVC.view];
-    [staleFeedVC didMoveToParentViewController:rot749Root];
-    FQRJXCategoryListContainerView *stalePagerContainer=[[FQRJXCategoryListContainerView alloc] initWithFrame:CGRectMake(0,0,1180,760)];
-    stalePagerContainer.currentIndex=2;
-    UIScrollView *stalePagerScroll=[[UIScrollView alloc] initWithFrame:CGRectMake(0,0,1180,760)];
-    stalePagerScroll.pagingEnabled=YES;
-    stalePagerScroll.contentSize=CGSizeMake(1180,760);
-    stalePagerScroll.contentOffset=CGPointZero;
-    stalePagerContainer.contentScrollView=stalePagerScroll;
-    [stalePagerContainer addSubview:stalePagerScroll];
-    [staleFeedVC.view addSubview:stalePagerContainer];
-    HGAppearanceProcessController(staleFeedVC);
-    BOOL clampedStalePager=fabs(stalePagerScroll.contentOffset.x)<0.5;
-    [staleFeedVC willMoveToParentViewController:nil];[staleFeedVC.view removeFromSuperview];[staleFeedVC removeFromParentViewController];
-    [rot749List willMoveToParentViewController:nil];[rot749List.view removeFromSuperview];[rot749List removeFromParentViewController];
-    rot749Win.hidden=YES;rot749Win.rootViewController=nil;rot749Win.windowScene=nil;
-    Check(noDoubleSubtractPortrait && noDoubleSubtractLandscape && keptPagerOrigin && keptShortOverlay && clampedStalePager,
-        [NSString stringWithFormat:@"iPad 7.4.9 outside-drama rotation avoids 60pt reserve double-subtraction, preserves horizontal pager origin and <200pt overlays, and skips out-of-bounds pager offsets (p=%d l=%d orig=%d ov=%d pg=%d)",
-         noDoubleSubtractPortrait,noDoubleSubtractLandscape,keptPagerOrigin,keptShortOverlay,clampedStalePager]);
+    // 1.8.1 iPad 7.4.9 5-video outer-feed (剧集外) vs inner-drama (剧集内) rotation regression:
+    // Reproduces rotating across 5 videos in outer Home feed (SSVideoSeriesFeedViewController ->
+    // FQRJXCategoryListContainerView at page index 3 "推荐" with "真人剧" index 2 hidden ->
+    // page wrapper -> FQVShortVideoListViewController reserving 60pt tab bar: 820x1120 <-> 1180x760),
+    // including lagging 1180x1120 portrait / 820x760 landscape intermediate frames, overflowing
+    // episode capsules, <200pt short overlays, stale videoSize, and mid-rotation channel offsets.
+    HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@YES,
+        @"player.episodeGlass":@YES,@"chrome.hideChannel.drama":@YES},nil);
+    HGAPadSceneWindowFixture *rot5Win=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
+    rot5Win.mockSceneBounds=CGRectMake(0,0,820,1180);
+    SSTabBarController *rot5Tab=[SSTabBarController new];
+    rot5Win.rootViewController=rot5Tab;
+    rot5Win.hidden=NO;
+    [rot5Tab loadViewIfNeeded];
+    rot5Win.frame=CGRectMake(0,0,820,1180);
+    rot5Tab.view.frame=rot5Win.bounds;
+    [rot5Tab.customTabBar removeFromSuperview];
+    rot5Tab.customTabBar=nil;
+    SSTabBar *rot5Bar=[[SSTabBar alloc] initWithFrame:CGRectMake(0,1126,820,54)];
+    [rot5Tab.view addSubview:rot5Bar];
+    HGAppearanceLayoutDock(rot5Bar,rot5Tab);
+
+    SSVideoSeriesFeedViewController *rot5FeedVC=[SSVideoSeriesFeedViewController new];
+    [rot5Tab addChildViewController:rot5FeedVC];
+    rot5FeedVC.view.frame=CGRectMake(0,0,820,1120);
+    [rot5Tab.view insertSubview:rot5FeedVC.view belowSubview:rot5Bar];
+    [rot5FeedVC didMoveToParentViewController:rot5Tab];
+
+    FQRJXCategoryListContainerView *rot5Pager=[[FQRJXCategoryListContainerView alloc] initWithFrame:CGRectMake(0,0,820,1120)];
+    rot5Pager.currentIndex=3;
+    UIScrollView *rot5PagerScroll=[[UIScrollView alloc] initWithFrame:rot5Pager.bounds];
+    rot5PagerScroll.pagingEnabled=YES;
+    rot5PagerScroll.contentSize=CGSizeMake(820*4,1120);
+    rot5PagerScroll.contentOffset=CGPointMake(820*3,0);
+    rot5Pager.contentScrollView=rot5PagerScroll;
+    [rot5Pager addSubview:rot5PagerScroll];
+    [rot5FeedVC.view addSubview:rot5Pager];
+
+    HGAObservedHeaderFixture *rot5Header=[[HGAObservedHeaderFixture alloc] initWithFrame:CGRectMake(0,24,820,44)];
+    UIView *rot5TabBox=[[UIView alloc] initWithFrame:CGRectMake(120,0,580,44)];
+    rot5Header.tabContainer=rot5TabBox;[rot5Header addSubview:rot5TabBox];
+    SSHGBookStoreCategoryTitleView *rot5Channels=[[SSHGBookStoreCategoryTitleView alloc] initWithFrame:rot5TabBox.bounds];
+    rot5Channels.titles=@[@"关注",@"漫剧",@"真人剧",@"推荐"];
+    rot5Channels.selectedIndex=3;
+    rot5Channels.listContainer=rot5Pager;
+    rot5Channels.contentScrollView=rot5PagerScroll;
+    UICollectionViewFlowLayout *rot5ChanFlow=[UICollectionViewFlowLayout new];
+    rot5ChanFlow.scrollDirection=UICollectionViewScrollDirectionHorizontal;
+    UICollectionView *rot5ChanCol=[[UICollectionView alloc] initWithFrame:rot5Channels.bounds collectionViewLayout:rot5ChanFlow];
+    [rot5ChanCol registerClass:SSHGBookStoreCategoryTitleCell.class forCellWithReuseIdentifier:@"channel"];
+    rot5ChanCol.dataSource=rot5Channels;rot5ChanCol.delegate=rot5Channels;
+    rot5Channels.collectionView=rot5ChanCol;
+    [rot5Channels addSubview:rot5ChanCol];[rot5TabBox addSubview:rot5Channels];
+    [rot5FeedVC.view addSubview:rot5Header];
+    [rot5ChanCol reloadData];Layout(rot5ChanCol);Layout(rot5Header);
+
+    UIView *rot5PageSlot=[[UIView alloc] initWithFrame:CGRectMake(820*3,0,820,1120)];
+    [rot5PagerScroll addSubview:rot5PageSlot];
+    HGAPadRotationListFixture *rot5List=[HGAPadRotationListFixture new];
+    rot5List.listPlayer=[HGAPadRotationPlayerFixture new];
+    FQVShortVideoListVCViewControllerComponent *rot5RotComp=[FQVShortVideoListVCViewControllerComponent new];
+    rot5RotComp.viewController=rot5List;
+    rot5List.listPlayer.vcComponent=rot5RotComp;
+    FQVShortVideoListVCUIComponent *rot5UIComp=[FQVShortVideoListVCUIComponent new];
+    rot5UIComp.viewController=rot5List;
+    [rot5FeedVC addChildViewController:rot5List];
+    rot5List.view.frame=rot5PageSlot.bounds;
+    [rot5PageSlot addSubview:rot5List.view];
+    [rot5List didMoveToParentViewController:rot5FeedVC];
+    rot5Pager.validListDict=@{@3:rot5List};
+
+    UICollectionViewFlowLayout *rot5ColFlow=[UICollectionViewFlowLayout new];
+    rot5ColFlow.itemSize=CGSizeMake(820,1120);
+    rot5ColFlow.minimumLineSpacing=0;
+    FQVCollectionView *rot5Col=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,820,1120) collectionViewLayout:rot5ColFlow];
+    rot5Col.pagingEnabled=YES;
+    rot5Col.contentSize=CGSizeMake(820,1120*5);
+    [rot5List.view addSubview:rot5Col];
+
+    NSMutableArray<FQVShortVideoCell *> *rot5Cells=[NSMutableArray array];
+    NSMutableArray<FQVShortVideoPlayerCellView *> *rot5Canvases=[NSMutableArray array];
+    NSMutableArray<FQVPlayer *> *rot5Players=[NSMutableArray array];
+    NSMutableArray<UIView *> *rot5ShortOverlays=[NSMutableArray array];
+    NSArray<NSString *> *rot5Titles=@[
+        @"观看完整短剧 · 全60集",
+        @"观看完整短剧 · 全75集",
+        @"观看完整短剧 · 全88集",
+        @"无尽之海生存规则 · 观看完整短剧 · 全62集",
+        @"别人末世我重生 · 观看完整短剧 · 全212集",
+    ];
+    for(NSUInteger idx=0;idx<5;idx++) {
+        FQVShortVideoCell *c=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,1120*idx,820,1120)];
+        c.contentView.frame=c.bounds;
+        FQVShortVideoPlayerCellView *cv=[[FQVShortVideoPlayerCellView alloc] initWithFrame:c.bounds];
+        UIView *shortOv=[[UIView alloc] initWithFrame:CGRectMake(0,0,820,64)];
+        [cv addSubview:shortOv];
+        FQVPlayer *pl=[[FQVPlayer alloc] initWithFrame:cv.bounds];
+        [cv addSubview:pl];
+        FQVShortVideoVPlayerControlView *hud=[[FQVShortVideoVPlayerControlView alloc] initWithFrame:cv.bounds];
+        FQVShortVideoBaseInsertView *ins=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(0,1040,820,62)];
+        SSShortVideoBottomDistributionView *ep=[[SSShortVideoBottomDistributionView alloc] initWithFrame:ins.bounds];
+        SSShortVideoDistributionContentView *epC=[[SSShortVideoDistributionContentView alloc] initWithFrame:ep.bounds];
+        UILabel *epL=[[UILabel alloc] initWithFrame:CGRectMake(36,18,420,24)];
+        epL.text=rot5Titles[idx];
+        [epC addSubview:epL];ep.defaultContentView=epC;[ep addSubview:epC];
+        [ins addSubview:ep];[hud addSubview:ins];[cv addSubview:hud];
+        [c.contentView addSubview:cv];
+        [rot5Col addSubview:c];
+        [rot5Cells addObject:c];[rot5Canvases addObject:cv];
+        [rot5Players addObject:pl];[rot5ShortOverlays addObject:shortOv];
+    }
+
+    BOOL allFiveLandscapeClean=YES,allFivePortraitClean=YES,noFalseChannelJump=YES,shortOverlaysIntact=YES;
+    for(NSUInteger idx=0;idx<5;idx++) {
+        // Scroll to video idx in Portrait (820x1120):
+        rot5Col.contentOffset=CGPointMake(0,1120.0*idx);
+        [rot5List viewDidLayoutSubviews];
+
+        // Begin P -> L rotation (1180x820, outer feed 1180x760):
+        // Simulate mid-rotation stride=1180 while contentOffset.x is still 2460 (2460/1180 = 2.08 -> hidden index 2!):
+        rot5RotComp.isTransitioning=YES;
+        rot5Win.mockSceneBounds=CGRectMake(0,0,1180,820);
+        rot5Win.frame=CGRectMake(0,0,1180,820);
+        rot5Tab.view.frame=rot5Win.bounds;
+        rot5Bar.frame=CGRectMake(0,766,1180,54);
+        rot5FeedVC.view.frame=CGRectMake(0,0,1180,760);
+        rot5Pager.frame=CGRectMake(0,0,1180,760);
+        rot5PagerScroll.frame=rot5Pager.bounds;
+        // Mid-rotation: contentOffset.x still 2460 at new stride 1180 must NOT trigger hidden-channel click:
+        NSUInteger repairsBefore=rot5Pager.nativeSelectionRepairs;
+        Layout(rot5Header);
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
+        noFalseChannelJump &= (rot5Pager.nativeSelectionRepairs==repairsBefore);
+
+        // Simulate 7.4.9 lagging pageSlot/listRoot stuck at portrait width 820x760 (the 360pt right black-bar bug!):
+        rot5PageSlot.frame=CGRectMake(820*3,0,820,760);
+        rot5List.view.frame=CGRectMake(0,0,820,760);
+        rot5RotComp.isTransitioning=NO;
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,false);
+        [rot5List viewDidLayoutSubviews];
+        Layout(rot5Col);
+        rot5UIComp.nativeVideoSize=CGSizeMake(820,1120);
+        CGSize landVideoSize=rot5UIComp.videoSize;
+        FQVShortVideoCell *curCell=rot5Cells[idx];
+        FQVShortVideoPlayerCellView *curCanvas=rot5Canvases[idx];
+        FQVPlayer *curPlayer=rot5Players[idx];
+        allFiveLandscapeClean &= fabs(rot5PageSlot.frame.origin.x-1180.0*3)<0.5 &&
+            fabs(CGRectGetWidth(rot5List.view.bounds)-1180.0)<0.5 &&
+            fabs(CGRectGetHeight(rot5List.view.bounds)-760.0)<0.5 &&
+            fabs(CGRectGetWidth(rot5Col.frame)-1180.0)<0.5 &&
+            fabs(CGRectGetHeight(rot5Col.frame)-760.0)<0.5 &&
+            fabs(CGRectGetWidth(curCell.frame)-1180.0)<0.5 &&
+            fabs(CGRectGetHeight(curCell.frame)-760.0)<0.5 &&
+            fabs(CGRectGetWidth(curCanvas.frame)-1180.0)<0.5 &&
+            fabs(CGRectGetHeight(curCanvas.frame)-760.0)<0.5 &&
+            fabs(CGRectGetWidth(curPlayer.frame)-1180.0)<0.5 &&
+            fabs(CGRectGetHeight(curPlayer.frame)-760.0)<0.5 &&
+            fabs(landVideoSize.width-1180.0)<0.5 &&
+            fabs(landVideoSize.height-760.0)<0.5;
+        shortOverlaysIntact &= fabs(CGRectGetHeight(rot5ShortOverlays[idx].frame)-64.0)<0.5;
+
+        // Rotate L -> P (820x1180, outer feed 820x1120):
+        // Simulate 7.4.9 lagging pageSlot/listRoot/cell stuck at 1180x1120 (the 275pt left black-bar bug on Video 5!):
+        rot5RotComp.isTransitioning=YES;
+        rot5Win.mockSceneBounds=CGRectMake(0,0,820,1180);
+        rot5Win.frame=CGRectMake(0,0,820,1180);
+        rot5Tab.view.frame=rot5Win.bounds;
+        rot5Bar.frame=CGRectMake(0,1126,820,54);
+        rot5FeedVC.view.frame=CGRectMake(0,0,820,1120);
+        rot5Pager.frame=CGRectMake(0,0,820,1120);
+        rot5PagerScroll.frame=rot5Pager.bounds;
+        rot5PageSlot.frame=CGRectMake(1180*3,0,1180,1120);
+        rot5List.view.frame=CGRectMake(0,0,1180,1120);
+        curCell.frame=CGRectMake(0,curCell.frame.origin.y,1180,1120);
+        curCanvas.frame=CGRectMake(0,0,1180,1120);
+        rot5RotComp.isTransitioning=NO;
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,false);
+        [rot5List viewDidLayoutSubviews];
+        Layout(rot5Col);
+        rot5UIComp.nativeVideoSize=CGSizeMake(1180,760);
+        CGSize portVideoSize=rot5UIComp.videoSize;
+        allFivePortraitClean &= fabs(rot5PageSlot.frame.origin.x-820.0*3)<0.5 &&
+            fabs(CGRectGetWidth(rot5List.view.bounds)-820.0)<0.5 &&
+            fabs(CGRectGetHeight(rot5List.view.bounds)-1120.0)<0.5 &&
+            fabs(CGRectGetWidth(rot5Col.frame)-820.0)<0.5 &&
+            fabs(CGRectGetHeight(rot5Col.frame)-1120.0)<0.5 &&
+            fabs(CGRectGetWidth(curCell.frame)-820.0)<0.5 &&
+            fabs(CGRectGetHeight(curCell.frame)-1120.0)<0.5 &&
+            fabs(CGRectGetWidth(curCanvas.frame)-820.0)<0.5 &&
+            fabs(CGRectGetHeight(curCanvas.frame)-1120.0)<0.5 &&
+            fabs(CGRectGetWidth(curPlayer.frame)-820.0)<0.5 &&
+            fabs(CGRectGetHeight(curPlayer.frame)-1120.0)<0.5 &&
+            fabs(portVideoSize.width-820.0)<0.5 &&
+            fabs(portVideoSize.height-1120.0)<0.5;
+        shortOverlaysIntact &= fabs(CGRectGetHeight(rot5ShortOverlays[idx].frame)-64.0)<0.5;
+    }
+
+    // Also verify out-of-bounds lazy contentSize on FQRJXCategoryListContainerView never scrolls past contentSize:
+    FQRJXCategoryListContainerView *lazyPager=[[FQRJXCategoryListContainerView alloc] initWithFrame:CGRectMake(0,0,1180,760)];
+    lazyPager.currentIndex=2;
+    UIScrollView *lazyScroll=[[UIScrollView alloc] initWithFrame:lazyPager.bounds];
+    lazyScroll.pagingEnabled=YES;
+    lazyScroll.contentSize=CGSizeMake(1180,760);
+    lazyScroll.contentOffset=CGPointZero;
+    lazyPager.contentScrollView=lazyScroll;
+    [lazyPager addSubview:lazyScroll];
+    SSVideoSeriesFeedViewController *lazyFeedVC=[SSVideoSeriesFeedViewController new];
+    [rot5Tab addChildViewController:lazyFeedVC];
+    lazyFeedVC.view.frame=CGRectMake(0,0,1180,760);
+    [lazyFeedVC.view addSubview:lazyPager];
+    [rot5Tab.view addSubview:lazyFeedVC.view];
+    [lazyFeedVC didMoveToParentViewController:rot5Tab];
+    HGAppearanceProcessController(lazyFeedVC);
+    BOOL clampedLazyPager=fabs(lazyScroll.contentOffset.x)<0.5;
+
+    [lazyFeedVC willMoveToParentViewController:nil];[lazyFeedVC.view removeFromSuperview];[lazyFeedVC removeFromParentViewController];
+    [rot5List willMoveToParentViewController:nil];[rot5List.view removeFromSuperview];[rot5List removeFromParentViewController];
+    [rot5FeedVC willMoveToParentViewController:nil];[rot5FeedVC.view removeFromSuperview];[rot5FeedVC removeFromParentViewController];
+    rot5Win.hidden=YES;rot5Win.rootViewController=nil;rot5Win.windowScene=nil;
+    Check(allFiveLandscapeClean && allFivePortraitClean && noFalseChannelJump && shortOverlaysIntact && clampedLazyPager,
+        [NSString stringWithFormat:@"iPad 7.4.9 outer-feed 5-video rotation reconciles portrait 820x1120 and landscape 1180x760 without black borders, preserves pager origin and <200pt overlays, and suppresses mid-rotation hidden-channel jumps (land=%d port=%d ch=%d ov=%d lazy=%d)",
+         allFiveLandscapeClean,allFivePortraitClean,noFalseChannelJump,shortOverlaysIntact,clampedLazyPager]);
 
     HGAppearanceApply(saved161b2,nil);
 }
