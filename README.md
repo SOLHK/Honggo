@@ -2,6 +2,8 @@
 
 红果短剧去广告与原生液态玻璃界面增强插件（iOS dylib），当前正式版本 **1.6.2**。
 
+📢 **官方频道：** [Telegram @Naloiafeed](https://t.me/Naloiafeed) · 获取插件更新、功能公告与相关动态。
+
 ## 下载插件
 
 **[下载 Honggo 正式版](https://github.com/SOLHK/Honggo/releases/latest)** · [全部版本与测试版](https://github.com/SOLHK/Honggo/releases)
