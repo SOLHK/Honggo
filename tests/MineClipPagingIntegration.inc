@@ -128,6 +128,14 @@
         extIdx < outerIdx && fabs(CGRectGetMaxY(bottomExt.frame) - h) < 1.0 &&
         [bottomExt.backgroundColor isEqual:tabs.backgroundColor]
         name:@"replacing a Mine list restores the removed ancestor path while extending the tab surface below outer to the screen bottom"];
+    CGRect stationaryExtFrame = bottomExt.frame;
+    CGRect initialExtMaskFrame = bottomExt.layer.mask.frame;
+    tabs.frame = CGRectMake(0, 140, w, h - 145);
+    [outer layoutSubviews];
+    [self check:CGRectEqualToRect(bottomExt.frame, stationaryExtFrame) &&
+        bottomExt.layer.mask != nil &&
+        fabs(bottomExt.layer.mask.frame.origin.y - initialExtMaskFrame.origin.y) > 40.0
+        name:@"Mine bottom surface extension keeps a stationary UIView frame during vertical scroll and tracks the top edge via CALayer mask"];
     tabs.frame = CGRectMake(0, 310, w, h - 175);
     tabs.currentVCScrollView = lists[0]; [pager setContentOffset:CGPointZero animated:NO];
     [subpagers[0] setContentOffset:CGPointZero animated:NO]; [outer layoutSubviews];

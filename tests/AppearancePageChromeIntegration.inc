@@ -657,6 +657,8 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
 
 @interface HGAMineShortcutFixture : NSObject
 @property(nonatomic,copy) NSString *title;
+@property(nonatomic,copy) NSString *subtitle;
+@property(nonatomic,copy) NSString *backgroundPic;
 @end
 @implementation HGAMineShortcutFixture @end
 
@@ -1911,6 +1913,30 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceSet(@"mine.hide.shortcut.more",@NO,nil);
     Check([functions.getFunctionSnapshot isEqual:items],@"Mine restores the original function card ordering");
 
+    // 1.8.0 Mine shortcut promotional banner/card filter (e.g., 周末追剧社):
+    HGAMineShortcutFixture *promoText=[HGAMineShortcutFixture new];
+    promoText.title=@"周末追剧社";
+    promoText.subtitle=@"破200万预约 周末更多好剧 >";
+    HGAMineShortcutFixture *promoBanner=[HGAMineShortcutFixture new];
+    promoBanner.title=@"";
+    promoBanner.backgroundPic=@"https://example.invalid/weekend-banner.png";
+    HGAMineShortcutFixture *welfare=[HGAMineShortcutFixture new];
+    welfare.title=@"福利";
+    welfare.subtitle=@"去领取";
+    NSArray *mixedMineItems=@[promoText,promoBanner,welfare,items[0],items[1],items[5]];
+    functions.items=mixedMineItems;
+    BOOL savedMkt=HGIsEnabled(HGMarketing),savedFeed=HGIsEnabled(HGFeed),savedEcom=HGIsEnabled(HGEcommerce);
+    HGSetEnabled(HGMarketing,YES);
+    NSArray *filteredPromoSnap=functions.getFunctionSnapshot;
+    BOOL promoFiltered=[filteredPromoSnap isEqual:@[welfare,items[0],items[1],items[5]]] &&
+        [functions.functionItems isEqual:mixedMineItems];
+    HGSetEnabled(HGMarketing,NO);HGSetEnabled(HGFeed,NO);HGSetEnabled(HGEcommerce,NO);
+    BOOL promoRestored=[functions.getFunctionSnapshot isEqual:mixedMineItems];
+    HGSetEnabled(HGMarketing,savedMkt);HGSetEnabled(HGFeed,savedFeed);HGSetEnabled(HGEcommerce,savedEcom);
+    functions.items=items;
+    Check(promoFiltered && promoRestored,
+        @"Mine filters promotional shortcut cards like 周末追剧社 and banner items while preserving standard shortcuts and restoring when ad switches are off");
+
     SSMineWorksKMPPublishEntranceController *publish=[SSMineWorksKMPPublishEntranceController new];
     publish.hostView=[UIView new];publish.publishButton=[UIButton new];
     [publish.hostView addSubview:publish.publishButton];
@@ -1976,6 +2002,33 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Check([drawer.controllerHandle[@129] isEqual:@NO],@"restoring the scanner preserves the host's own hidden state");
     [drawer setSidebarItemVisibleForCellType:129 visible:YES];
     Check([drawer.controllerHandle[@129] isEqual:@YES],@"host can show the scanner again after its switch is cleared");
+
+    // 1.8.0 Mine drawer creator-center hiding resilience:
+    // Handles pre-attached controllerHandle (mounted before hooks), host visible=YES
+    // calls before first apply, and host resets right before opening the sidebar.
+    NSUInteger savedSidebarOpens=nativeMine.sidebarOpens;
+    SSMinePageKMPDepend *preAttached=[SSMinePageKMPDepend new];
+    preAttached.controllerHandle=[NSMutableDictionary dictionary];
+    HGAppearanceSet(@"mine.drawer.creator",@YES,nil);
+    [preAttached setSidebarItemVisibleForCellType:117 visible:YES];
+    BOOL blockedBeforeApply=[preAttached.controllerHandle[@117] isEqual:@NO];
+    nativeMine.minePageKMPDepend=preAttached;
+    HGAppearanceProcessController(nativeMine);
+    BOOL appliedPreAttached=[preAttached.controllerHandle[@117] isEqual:@NO] &&
+        [preAttached.controllerHandle[@126] isEqual:@NO];
+    preAttached.controllerHandle[@117]=@YES;
+    preAttached.controllerHandle[@126]=@YES;
+    [nativeMine minePageKMPDepend:preAttached setSidebarOpen:YES];
+    BOOL enforcedOnOpen=[preAttached.controllerHandle[@117] isEqual:@NO] &&
+        [preAttached.controllerHandle[@126] isEqual:@NO];
+    HGAppearanceSet(@"mine.drawer.creator",@NO,nil);
+    BOOL restoredCreator=[preAttached.controllerHandle[@117] isEqual:@YES] &&
+        [preAttached.controllerHandle[@126] isEqual:@YES];
+    [preAttached attachControllerHandle:nil];
+    nativeMine.minePageKMPDepend=drawer;
+    nativeMine.sidebarOpens=savedSidebarOpens;
+    Check(blockedBeforeApply && appliedPreAttached && enforcedOnOpen && restoredCreator,
+        @"Mine drawer creator-center hiding blocks pre-apply host resets, covers pre-attached handles, enforces on sidebar open, and restores cleanly");
     drawer.badgeVisibility=[NSMutableDictionary dictionary];
     [drawer updateSidebarItemRedDotForCellType:135 show:YES];
     [drawer updateSidebarItemRedDotForCellType:105 show:YES];
@@ -2380,11 +2433,12 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         @"foreground notifications cannot re-wake an offscreen Mine Compose scheduler");
     NSUInteger redrawsBeforeReturn=mineCompose.redrawCount;
     [quiesceMine viewWillAppear:NO];
+    BOOL activeDuringWillAppear=!mineCompose.disableRendering && mineCompose.isApplicationActive;
     [root addSubview:quiesceMine.view];
     [quiesceMine viewDidAppear:NO];
-    Check(!mineCompose.disableRendering && mineCompose.isApplicationActive &&
+    Check(activeDuringWillAppear && !mineCompose.disableRendering && mineCompose.isApplicationActive &&
         mineCompose.redrawCount>redrawsBeforeReturn,
-        @"returning to Mine immediately restores active rendering and schedules frame-0 redraw");
+        @"returning to Mine immediately restores active rendering during viewWillAppear before window attachment and schedules frame-0 redraw");
     [otherCompose removeFromSuperview];
     [quiesceMine willMoveToParentViewController:nil];
     [quiesceMine.view removeFromSuperview];
@@ -3607,5 +3661,80 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
 
     jumpInnerWin.hidden=YES;jumpInnerWin.rootViewController=nil;jumpInnerWin.windowScene=nil;
     jumpWin.hidden=YES;jumpWin.rootViewController=nil;jumpWin.windowScene=nil;
+
+    // 1.8.0 iPad 7.4.9 outside-drama rotation guards:
+    // (a) 60pt tab reserve on listRoot (1180x760 <-> 820x1120) must not double-subtract to 700/1060;
+    // (b) listRoot inside a horizontal pager UIScrollView must keep its pager page origin.x;
+    // (c) short child overlays (<200pt tall) inside FQVShortVideoPlayerCellView must not stretch to cvBounds;
+    // (d) SSVideoSeriesFeedViewController must not scroll pager past stale contentSize.width.
+    HGAPadSceneWindowFixture *rot749Win=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
+    rot749Win.mockSceneBounds=CGRectMake(0,0,820,1180);
+    SSRootViewController *rot749Root=[SSRootViewController new];
+    rot749Win.rootViewController=rot749Root;
+    rot749Win.hidden=NO;
+    [rot749Root loadViewIfNeeded];
+    rot749Win.frame=CGRectMake(0,0,820,1180);
+    UIScrollView *rot749Pager=[[UIScrollView alloc] initWithFrame:CGRectMake(0,0,820,1120)];
+    rot749Pager.pagingEnabled=YES;
+    rot749Pager.contentSize=CGSizeMake(820*2,1120);
+    rot749Pager.contentOffset=CGPointMake(820,0);
+    [rot749Root.view addSubview:rot749Pager];
+    FQVShortVideoListViewController *rot749List=[FQVShortVideoListViewController new];
+    [rot749Root addChildViewController:rot749List];
+    rot749List.view.frame=CGRectMake(820,0,820,1120);
+    [rot749Pager addSubview:rot749List.view];
+    [rot749List didMoveToParentViewController:rot749Root];
+    UICollectionViewFlowLayout *rot749Flow=[UICollectionViewFlowLayout new];
+    rot749Flow.itemSize=CGSizeMake(1180,760);
+    FQVCollectionView *rot749Col=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,820,760)
+        collectionViewLayout:rot749Flow];
+    rot749Col.contentSize=CGSizeMake(820,760*3);
+    [rot749List.view addSubview:rot749Col];
+    FQVShortVideoCell *rot749Cell=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,0,820,1120)];
+    [rot749Col addSubview:rot749Cell];
+    FQVShortVideoPlayerCellView *rot749Canvas=[[FQVShortVideoPlayerCellView alloc] initWithFrame:CGRectMake(0,0,820,1120)];
+    [rot749Cell.contentView addSubview:rot749Canvas];
+    UIView *shortOverlay=[[UIView alloc] initWithFrame:CGRectMake(0,0,820,64)];
+    [rot749Canvas addSubview:shortOverlay];
+    [rot749List viewDidLayoutSubviews];
+    [rot749Canvas layoutSubviews];
+    BOOL noDoubleSubtractPortrait=fabs(CGRectGetWidth(rot749Col.frame)-820.0)<0.5 &&
+        fabs(CGRectGetHeight(rot749Col.frame)-1120.0)<0.5;
+    BOOL keptPagerOrigin=fabs(rot749List.view.frame.origin.x-820.0)<0.5;
+    BOOL keptShortOverlay=fabs(CGRectGetHeight(shortOverlay.frame)-64.0)<0.5;
+    rot749Win.mockSceneBounds=CGRectMake(0,0,1180,820);
+    rot749Win.frame=CGRectMake(0,0,1180,820);
+    rot749Pager.frame=CGRectMake(0,0,1180,760);
+    rot749Pager.contentSize=CGSizeMake(1180*2,760);
+    rot749Pager.contentOffset=CGPointMake(1180,0);
+    rot749List.view.frame=CGRectMake(1180,0,1180,760);
+    rot749Col.frame=CGRectMake(0,0,1180,1120);
+    [rot749List viewDidLayoutSubviews];
+    BOOL noDoubleSubtractLandscape=fabs(CGRectGetWidth(rot749Col.frame)-1180.0)<0.5 &&
+        fabs(CGRectGetHeight(rot749Col.frame)-760.0)<0.5 &&
+        fabs(rot749List.view.frame.origin.x-1180.0)<0.5;
+    SSVideoSeriesFeedViewController *staleFeedVC=[SSVideoSeriesFeedViewController new];
+    [rot749Root addChildViewController:staleFeedVC];
+    staleFeedVC.view.frame=CGRectMake(0,0,1180,820);
+    [rot749Root.view addSubview:staleFeedVC.view];
+    [staleFeedVC didMoveToParentViewController:rot749Root];
+    FQRJXCategoryListContainerView *stalePagerContainer=[[FQRJXCategoryListContainerView alloc] initWithFrame:CGRectMake(0,0,1180,760)];
+    stalePagerContainer.currentIndex=2;
+    UIScrollView *stalePagerScroll=[[UIScrollView alloc] initWithFrame:CGRectMake(0,0,1180,760)];
+    stalePagerScroll.pagingEnabled=YES;
+    stalePagerScroll.contentSize=CGSizeMake(1180,760);
+    stalePagerScroll.contentOffset=CGPointZero;
+    stalePagerContainer.contentScrollView=stalePagerScroll;
+    [stalePagerContainer addSubview:stalePagerScroll];
+    [staleFeedVC.view addSubview:stalePagerContainer];
+    HGAppearanceProcessController(staleFeedVC);
+    BOOL clampedStalePager=fabs(stalePagerScroll.contentOffset.x)<0.5;
+    [staleFeedVC willMoveToParentViewController:nil];[staleFeedVC.view removeFromSuperview];[staleFeedVC removeFromParentViewController];
+    [rot749List willMoveToParentViewController:nil];[rot749List.view removeFromSuperview];[rot749List removeFromParentViewController];
+    rot749Win.hidden=YES;rot749Win.rootViewController=nil;rot749Win.windowScene=nil;
+    Check(noDoubleSubtractPortrait && noDoubleSubtractLandscape && keptPagerOrigin && keptShortOverlay && clampedStalePager,
+        [NSString stringWithFormat:@"iPad 7.4.9 outside-drama rotation avoids 60pt reserve double-subtraction, preserves horizontal pager origin and <200pt overlays, and skips out-of-bounds pager offsets (p=%d l=%d orig=%d ov=%d pg=%d)",
+         noDoubleSubtractPortrait,noDoubleSubtractLandscape,keptPagerOrigin,keptShortOverlay,clampedStalePager]);
+
     HGAppearanceApply(saved161b2,nil);
 }

@@ -915,14 +915,69 @@ static id HGAMineSidebarSnapshot(UIViewController *owner,SEL cmd,id depend) {
     return filtered;
 }
 
+static BOOL HGAMineBlocksPromotionCards(void) {
+    return HGIsEnabled(HGMarketing) || HGIsEnabled(HGFeed) || HGIsEnabled(HGEcommerce);
+}
+
+static BOOL HGAMineShortcutIsPromotion(id item) {
+    if(!item)return NO;
+    NSString *title=HGReadObjectGetter(item,"title");
+    if([title isKindOfClass:NSString.class] && HGAMineShortcutKey(title))return NO;
+    static NSSet<NSString *> *safeTitles;
+    static dispatch_once_t safeOnce;
+    dispatch_once(&safeOnce,^{
+        safeTitles=[NSSet setWithArray:@[@"福利",@"提现",@"红包",@"金币",@"下载",@"我的下载",
+            @"钱包",@"我的钱包",@"会员",@"会员中心",@"预约",@"我的预约",@"评论",@"我的评论",
+            @"设置",@"扫一扫",@"看剧偏好",@"时间管理",@"用户反馈",@"添加好友",@"分享主页",@"创作者中心"]];
+    });
+    if([title isKindOfClass:NSString.class] && [safeTitles containsObject:title])return NO;
+    NSMutableArray<NSString *> *texts=[NSMutableArray array];
+    const char *textGetters[]={"title","subtitle","subTitle","desc","descriptionText","tagText","badgeText"};
+    for(NSUInteger i=0;i<sizeof(textGetters)/sizeof(textGetters[0]);i++) {
+        id val=HGReadObjectGetter(item,textGetters[i]);
+        if([val isKindOfClass:NSString.class] && [(NSString *)val length])[texts addObject:val];
+    }
+    static NSArray<NSString *> *promoMarkers;
+    static dispatch_once_t promoOnce;
+    dispatch_once(&promoOnce,^{
+        promoMarkers=@[@"周末追剧社",@"追剧社",@"更多好剧",@"续作回归",@"好剧抢先",@"狂欢季",@"热播好剧",@"大促"];
+    });
+    for(NSString *txt in texts) {
+        for(NSString *marker in promoMarkers) {
+            if([txt containsString:marker])return YES;
+        }
+    }
+    BOOL emptyTitle=![title isKindOfClass:NSString.class] || !title.length;
+    const char *bannerGetters[]={"backgroundPic","bannerUrl","bannerImageUrl","bgImageUrl","activityImageUrl","cardBgUrl"};
+    for(NSUInteger i=0;i<sizeof(bannerGetters)/sizeof(bannerGetters[0]);i++) {
+        id val=HGReadObjectGetter(item,bannerGetters[i]);
+        if([val isKindOfClass:NSString.class] && [(NSString *)val length])return YES;
+    }
+    if(emptyTitle) {
+        const char *routeGetters[]={"schema","url","jumpUrl","id","itemId"};
+        for(NSUInteger i=0;i<sizeof(routeGetters)/sizeof(routeGetters[0]);i++) {
+            id val=HGReadObjectGetter(item,routeGetters[i]);
+            if(![val isKindOfClass:NSString.class])continue;
+            NSString *lower=[(NSString *)val lowercaseString];
+            if([lower containsString:@"promo"] || [lower containsString:@"activity"] ||
+               [lower containsString:@"weekend"] || [lower containsString:@"banner"] ||
+               [lower containsString:@"campaign"])return YES;
+        }
+    }
+    return NO;
+}
+
 static NSArray *HGAMineFunctionItems(id owner,SEL cmd) {
     NSArray *items=((id (*)(id,SEL))HGAOriginalMineFunctionItems)(owner,cmd);
     if(!HGAMineSnapshotInFlight || ![items isKindOfClass:NSArray.class])return items;
     if(HGAppearanceFlag(@"mine.hide.shortcut.row"))return @[];
+    BOOL filterPromos=HGAMineBlocksPromotionCards();
     NSMutableArray *visible=[NSMutableArray arrayWithCapacity:items.count];
     for(id item in items) {
         NSString *key=HGAMineShortcutKey(HGReadObjectGetter(item,"title"));
-        if(!key || !HGAppearanceFlag([@"mine.hide.shortcut." stringByAppendingString:key]))[visible addObject:item];
+        if(key && HGAppearanceFlag([@"mine.hide.shortcut." stringByAppendingString:key]))continue;
+        if(!key && filterPromos && HGAMineShortcutIsPromotion(item))continue;
+        [visible addObject:item];
     }
     return visible.count==items.count ? items : visible;
 }
@@ -945,16 +1000,25 @@ static id HGAMineFunctionSnapshot(id owner,SEL cmd) {
 typedef void (*HGAMineDrawerVisibility)(id,SEL,NSInteger,BOOL);
 static HGAMineDrawerVisibility HGAMineDrawerSetVisible;
 static IMP HGAMineDrawerAttach;
+static IMP HGAMineOriginalSetSidebarOpen;
 static NSHashTable *HGAMineDrawerOwners;
 static char HGAMineDrawerApplied, HGAMineDrawerHostFlags;
 
-static void HGAApplyMineDrawerPreferences(id depend) {
-    NSMutableSet *wanted=[NSMutableSet set];
+static NSSet<NSNumber *> *HGAWantedMineDrawerHiddenTypes(void) {
+    NSMutableSet<NSNumber *> *wanted=[NSMutableSet set];
     NSDictionary *prefs=HGAppearanceValues();
     for(NSDictionary *entry in HGMineDrawerEntries())
         if([prefs[entry[@"key"]] boolValue])[wanted addObjectsFromArray:entry[@"types"]];
+    return wanted;
+}
+
+static void HGAApplyMineDrawerPreferencesEx(id depend,BOOL force) {
+    if(!depend || !HGAMineDrawerSetVisible || !HGReadObjectGetter(depend,"controllerHandle"))return;
+    if(!HGAMineDrawerOwners)HGAMineDrawerOwners=[NSHashTable weakObjectsHashTable];
+    [HGAMineDrawerOwners addObject:depend];
+    NSSet<NSNumber *> *wanted=HGAWantedMineDrawerHiddenTypes();
     NSSet *applied=objc_getAssociatedObject(depend,&HGAMineDrawerApplied);
-    if(applied ? [wanted isEqualToSet:applied] : !wanted.count)return;
+    if(!force && (applied ? [wanted isEqualToSet:applied] : !wanted.count))return;
     objc_setAssociatedObject(depend,&HGAMineDrawerApplied,wanted,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSDictionary *hostFlags=objc_getAssociatedObject(depend,&HGAMineDrawerHostFlags);
     SEL setVisible=sel_registerName("setSidebarItemVisibleForCellType:visible:");
@@ -963,31 +1027,63 @@ static void HGAApplyMineDrawerPreferences(id depend) {
             HGAMineDrawerSetVisible(depend,setVisible,type.integerValue,
                 hostFlags[type] ? [hostFlags[type] boolValue] : YES);
     for(NSNumber *type in wanted)
-        if(![applied containsObject:type])HGAMineDrawerSetVisible(depend,setVisible,type.integerValue,NO);
+        if(force || ![applied containsObject:type])HGAMineDrawerSetVisible(depend,setVisible,type.integerValue,NO);
+}
+
+static void HGAApplyMineDrawerPreferences(id depend) {
+    HGAApplyMineDrawerPreferencesEx(depend,NO);
 }
 
 static void HGAMineDrawerVisibilityRequested(id depend,SEL cmd,NSInteger type,BOOL visible) {
     // Preserve the latest native decision, e.g. the scanner can be disabled
     // by host configuration even while its Honggo switch is off.
+    if(!HGAMineDrawerOwners)HGAMineDrawerOwners=[NSHashTable weakObjectsHashTable];
+    if(HGReadObjectGetter(depend,"controllerHandle"))[HGAMineDrawerOwners addObject:depend];
     NSMutableDictionary *host=objc_getAssociatedObject(depend,&HGAMineDrawerHostFlags);
     if(!host) {
         host=[NSMutableDictionary dictionary];
         objc_setAssociatedObject(depend,&HGAMineDrawerHostFlags,host,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     host[@(type)]=@(visible);
-    NSSet *hidden=objc_getAssociatedObject(depend,&HGAMineDrawerApplied);
-    HGAMineDrawerSetVisible(depend,cmd,type,visible && ![hidden containsObject:@(type)]);
+    NSSet<NSNumber *> *hidden=HGAWantedMineDrawerHiddenTypes();
+    BOOL hideRow=[hidden containsObject:@(type)];
+    if(HGEnhancedDiagnostics()) {
+        static NSMutableSet<NSNumber *> *loggedDrawerTypes;
+        if(!loggedDrawerTypes)loggedDrawerTypes=[NSMutableSet set];
+        if(loggedDrawerTypes.count<48 && ![loggedDrawerTypes containsObject:@(type)]) {
+            [loggedDrawerTypes addObject:@(type)];
+            HGLog(@"appearance.mine-drawer",@{@"cellType":@(type),@"hostVisible":@(visible),@"hiddenByHonggo":@(hideRow)});
+        }
+    }
+    HGAMineDrawerSetVisible(depend,cmd,type,visible && !hideRow);
 }
 
 static void HGAMineDrawerHandleAttached(id depend,SEL cmd,id handle) {
     id previous=HGReadObjectGetter(depend,"controllerHandle");
     ((void (*)(id,SEL,id))HGAMineDrawerAttach)(depend,cmd,handle);
-    if(previous==handle)return;
+    if(previous==handle) {
+        if(handle)HGAApplyMineDrawerPreferencesEx(depend,NO);
+        return;
+    }
     objc_setAssociatedObject(depend,&HGAMineDrawerApplied,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(depend,&HGAMineDrawerHostFlags,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if(!handle){[HGAMineDrawerOwners removeObject:depend];return;}
+    if(!HGAMineDrawerOwners)HGAMineDrawerOwners=[NSHashTable weakObjectsHashTable];
     [HGAMineDrawerOwners addObject:depend];
-    HGAApplyMineDrawerPreferences(depend);
+    HGAApplyMineDrawerPreferencesEx(depend,YES);
+    __weak id weakDepend=depend;
+    __weak id weakHandle=handle;
+    dispatch_async(dispatch_get_main_queue(),^{
+        id liveDepend=weakDepend, liveHandle=weakHandle;
+        if(liveDepend && liveHandle && HGReadObjectGetter(liveDepend,"controllerHandle")==liveHandle)
+            HGAApplyMineDrawerPreferencesEx(liveDepend,YES);
+    });
+}
+
+static void HGAMineSetSidebarOpen(UIViewController *owner,SEL cmd,id depend,BOOL open) {
+    if(open && depend)HGAApplyMineDrawerPreferencesEx(depend,YES);
+    ((void (*)(id,SEL,id,BOOL))HGAMineOriginalSetSidebarOpen)(owner,cmd,depend,open);
+    if(open && depend)HGAApplyMineDrawerPreferencesEx(depend,YES);
 }
 
 static void HGAInstallMineShortcutHooks(void) {
@@ -1009,10 +1105,14 @@ static void HGAInstallMineShortcutHooks(void) {
         HGAOriginalMinePublishUpdate=HGInstallVerifiedHook(objc_lookUpClass("SSMineWorksKMPPublishEntranceController"),
             sel_registerName("updateVisibility"),"v16@0:8",(IMP)HGAMineUpdatePublish,@"appearance");
     }
-    if(!HGAOriginalMineSidebarSnapshot) {
-        Class page=objc_lookUpClass("SSMine737KMPViewController");
-        Method open=class_getInstanceMethod(page,sel_registerName("minePageKMPDepend:setSidebarOpen:"));
-        if(open && !strcmp(method_getTypeEncoding(open),"v28@0:8@16B24"))
+    Class page=objc_lookUpClass("SSMine737KMPViewController");
+    SEL openSel=sel_registerName("minePageKMPDepend:setSidebarOpen:");
+    Method open=class_getInstanceMethod(page,openSel);
+    if(open && !strcmp(method_getTypeEncoding(open),"v28@0:8@16B24")) {
+        if(!HGAMineOriginalSetSidebarOpen)
+            HGAMineOriginalSetSidebarOpen=HGInstallVerifiedHook(page,openSel,"v28@0:8@16B24",
+                (IMP)HGAMineSetSidebarOpen,@"appearance");
+        if(!HGAOriginalMineSidebarSnapshot)
             HGAOriginalMineSidebarSnapshot=HGInstallVerifiedHook(page,sel_registerName("minePageKMPSidebarEntrySnapshot:"),
                 "@24@0:8@16",(IMP)HGAMineSidebarSnapshot,@"appearance");
     }
@@ -1043,7 +1143,7 @@ static BOOL HGAIsMineKMPController(UIViewController *controller) {
 // after Mine's view detaches from UIWindow (didMoveToWindow returns early on
 // window == nil). Quiesce only Mine-owned Compose renderers while Mine is
 // offscreen, and restore them immediately on re-attachment or viewWillAppear:.
-static char HGAMineDisappearedKey,HGAMineQuiescedRenderersKey,HGAMineRendererOwnerKey;
+static char HGAMineDisappearedKey,HGAMineAppearingKey,HGAMineQuiescedRenderersKey,HGAMineRendererOwnerKey;
 static char HGAMineQuiescedMaskKey,HGAMineHostActiveKey;
 static IMP HGAMineComposeDidMoveToWindow,HGAMineComposeSetActive;
 static _Thread_local BOOL HGAMineRestoringComposeActive;
@@ -1117,7 +1217,8 @@ static void HGAUpdateMineComposeQuiescence(UIViewController *controller) {
     if(!NSThread.isMainThread || !HGAIsMineKMPController(controller) || !controller.isViewLoaded)return;
     UIView *root=controller.viewIfLoaded;
     BOOL disappeared=[objc_getAssociatedObject(controller,&HGAMineDisappearedKey) boolValue];
-    BOOL shouldQuiesce=disappeared || !root.window || root.hidden;
+    BOOL appearing=[objc_getAssociatedObject(controller,&HGAMineAppearingKey) boolValue];
+    BOOL shouldQuiesce=disappeared || root.hidden || (!root.window && !appearing);
     SEL getDisabled=sel_registerName("disableRendering"),setDisabled=sel_registerName("setDisableRendering:");
     SEL getActive=sel_registerName("isApplicationActive"),setActive=sel_registerName("setIsApplicationActive:");
     SEL redraw=sel_registerName("needRedraw");
@@ -1197,6 +1298,7 @@ static void HGAUpdateMineComposeQuiescence(UIViewController *controller) {
 static void HGAMineSetControllerDisappeared(UIViewController *controller,BOOL disappeared) {
     if(!HGAIsMineKMPController(controller))return;
     objc_setAssociatedObject(controller,&HGAMineDisappearedKey,@(disappeared),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if(disappeared)objc_setAssociatedObject(controller,&HGAMineAppearingKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if(!disappeared) {
         // Resume immediately on viewWillAppear: even before root.window attaches,
         // so the incoming Mine tab renders frame 0 without waiting for layout.
@@ -1233,6 +1335,12 @@ static void HGAMineSetControllerDisappeared(UIViewController *controller,BOOL di
         return;
     }
     HGAUpdateMineComposeQuiescence(controller);
+}
+
+static void HGAMineSetControllerAppearing(UIViewController *controller,BOOL willAppear) {
+    if(!HGAIsMineKMPController(controller))return;
+    objc_setAssociatedObject(controller,&HGAMineAppearingKey,willAppear ? @YES : nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    HGAMineSetControllerDisappeared(controller,NO);
 }
 
 static void HGAMineComposeWindowChanged(UIView *renderer,SEL cmd) {
@@ -1403,16 +1511,21 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
     HGAUpdateMineComposeQuiescence(controller);
     UIView *root=controller.viewIfLoaded;
     BOOL enabled=HGAppearanceEnabled() && root.window;
+    id depend=HGReadObjectGetter(controller,"minePageKMPDepend");
+    Class dependType=NSClassFromString(@"SSMinePageKMPDepend");
+    if([depend isKindOfClass:dependType] && HGReadObjectGetter(depend,"controllerHandle")) {
+        HGAApplyMineDrawerPreferences(depend);
+    }
     if(HGAMineFilterInstalled) {
-        id depend=HGReadObjectGetter(controller,"minePageKMPDepend");
-        Class type=NSClassFromString(@"SSMinePageKMPDepend");
         SEL notify=sel_registerName("notifyFunctionDataChanged");
         Method method=class_getInstanceMethod(object_getClass(depend),notify);
-        if([depend isKindOfClass:type] && method && !strcmp(method_getTypeEncoding(method),"v16@0:8")) {
+        if([depend isKindOfClass:dependType] && method && !strcmp(method_getTypeEncoding(method),"v16@0:8")) {
             NSUInteger mask=HGAppearanceFlag(@"mine.hide.shortcut.row") ? 1UL<<HGAMineShortcuts().count : 0;
             NSArray *keys=HGAMineShortcuts();
             NSUInteger messageBit=1UL<<(keys.count+1);
+            NSUInteger promoBit=1UL<<(keys.count+2);
             if(HGAppearanceFlag(@"chrome.hideMessageRedDot"))mask|=messageBit;
+            if(HGAMineBlocksPromotionCards())mask|=promoBit;
             for(NSUInteger index=0;index<keys.count;index++)
                 if(HGAppearanceFlag([@"mine.hide.shortcut." stringByAppendingString:keys[index]]))mask|=1UL<<index;
             NSNumber *previous=objc_getAssociatedObject(depend,&HGAMineShortcutMaskKey);
@@ -1698,7 +1811,9 @@ static void HGAApplyNativePageChrome(UIView *view,NSString *name,BOOL enabled) {
     } else if([name isEqual:@"SSMyUser637JGZoneCell"]) {
         NSString *title=HGAPageChromeLabel(view,"titleLabel");
         NSString *key=HGAMineShortcutKey(title);
-        BOOL hide=HGAppearanceFlag(@"mine.hide.shortcut.row") ||
+        BOOL promo=!key && HGAMineBlocksPromotionCards() &&
+            ([title containsString:@"周末追剧社"] || [title containsString:@"追剧社"] || [title containsString:@"更多好剧"]);
+        BOOL hide=HGAppearanceFlag(@"mine.hide.shortcut.row") || promo ||
             (key && HGAppearanceFlag([@"mine.hide.shortcut." stringByAppendingString:key]));
         HGASetHidden(view,hide);
         HGAApplyPageChrome(view,enabled && !hide && HGAppearanceFlag(@"player.mineGlass") && key);

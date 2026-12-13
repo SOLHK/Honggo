@@ -403,6 +403,7 @@ static BOOL HGAPlayerGestureSurface(UIView *player,UIView *hit) {
 }
 
 static BOOL HGAHomePagerCanPageLeft(UIView *player);
+static BOOL HGAIsPlayerProgressPan(UIGestureRecognizer *other);
 
 static NSMapTable *HGALandscapeEpisodeManagers;
 static void (*HGALandscapeEpisodeOriginalConfig)(id,SEL,id);
@@ -430,9 +431,28 @@ static BOOL HGALandscapeEpisodeSwipeEnabled(UIView *player) {
     return YES;
 }
 
-static id HGALandscapeEpisodeRoute(UIView *player) {
-    if(!HGALandscapeEpisodeSwipeEnabled(player) ||
-       HGAOwner(player).transitionCoordinator || HGAWindowInManualClean(player.window))return nil;
+static BOOL HGAPortraitEpisodeSwipeEnabled(UIView *player) {
+    CGSize size=player.window.bounds.size;
+    if(!HGALandscapeEpisodeOriginalConfig || !player.window || size.width>size.height)return NO;
+    return !HGAppearanceFlag(@"player.disableEpisodeSwipe");
+}
+
+static BOOL HGAEpisodeSwipeGestureEnabled(UIView *player,BOOL portrait) {
+    return portrait ? HGAPortraitEpisodeSwipeEnabled(player) : HGALandscapeEpisodeSwipeEnabled(player);
+}
+
+static id HGAEpisodeSwipeRouteForOrientation(UIView *player,BOOL portrait) {
+    if(!HGAEpisodeSwipeGestureEnabled(player,portrait) ||
+       HGAOwner(player).transitionCoordinator ||
+       HGAOwner(player).navigationController.transitionCoordinator ||
+       HGAWindowInManualClean(player.window))return nil;
+    if(portrait) {
+        Class detailCls=objc_lookUpClass("SSShortVideoDetailViewController");
+        if(detailCls) {
+            for(UIViewController *vc=HGAOwner(player);vc;vc=vc.parentViewController)
+                if([vc isKindOfClass:detailCls])return nil;
+        }
+    }
     id model=HGReadObjectGetter(player,"videoDataModel");
     id manager=model ? [HGALandscapeEpisodeManagers objectForKey:model] : nil;
     if(!manager || HGReadObjectGetter(manager,"videoDataModel")!=model ||
@@ -464,17 +484,31 @@ static id HGALandscapeEpisodeRoute(UIView *player) {
 @property(nonatomic,strong) UIPinchGestureRecognizer *pinch;
 @property(nonatomic,strong) UITapGestureRecognizer *doubleTap;
 @property(nonatomic,strong) UIPanGestureRecognizer *landscapeEpisode;
+@property(nonatomic,strong) UIPanGestureRecognizer *portraitEpisode;
 @property(nonatomic,weak) UIView *episodeHit;
 @property(nonatomic,weak) id swipedModel;
 @property(nonatomic) BOOL changedCleanMode;
 @end
+
+static BOOL HGAIsNativeHorizontalPushPan(UIGestureRecognizer *other,UIView *player) {
+    if(![other isKindOfClass:UIPanGestureRecognizer.class] ||
+       [other isKindOfClass:UIScreenEdgePanGestureRecognizer.class] ||
+       [other isKindOfClass:NSClassFromString(@"HGAFixedChannelPan")])return NO;
+    if([other.delegate isKindOfClass:HGAPlayerGestures.class])return NO;
+    if([other.view isKindOfClass:UIScrollView.class] &&
+       ((UIScrollView *)other.view).panGestureRecognizer==other)return NO;
+    if([other.view.accessibilityIdentifier hasPrefix:@"honggo.appearance."])return NO;
+    if(HGAIsPlayerProgressPan(other))return NO;
+    return other.view && other.view.window && other.view.window==player.window &&
+        ([player isDescendantOfView:other.view] || [other.view isDescendantOfView:player]);
+}
 @implementation HGAPlayerGestures
 - (UIView *)commentAction {
     Class cls=objc_lookUpClass("SSShortVideoRightInteractionCommentView");
     return cls ? HGAPlayerCommentAction(self.player,cls) : nil;
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
-    if(gesture==self.landscapeEpisode) {
+    if(gesture==self.landscapeEpisode || gesture==self.portraitEpisode) {
         if(HGAHomePagerCanPageLeft(self.player))return NO;
         CGPoint point=[touch locationInView:self.player.window];
         CGFloat width=CGRectGetWidth(self.player.window.bounds);
@@ -495,14 +529,16 @@ static id HGALandscapeEpisodeRoute(UIView *player) {
     return (canRestore || HGAPlayerIsSeries(self.player)) && HGAPlayerGestureSurface(self.player,touch.view);
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
-    if(gesture==self.landscapeEpisode) {
-        CGPoint velocity=[self.landscapeEpisode velocityInView:self.player];
-        CGPoint travel=[self.landscapeEpisode translationInView:self.player];
+    if(gesture==self.landscapeEpisode || gesture==self.portraitEpisode) {
+        BOOL portrait=(gesture==self.portraitEpisode);
+        UIPanGestureRecognizer *pan=(UIPanGestureRecognizer *)gesture;
+        CGPoint velocity=[pan velocityInView:self.player];
+        CGPoint travel=[pan translationInView:self.player];
         CGFloat dx=fabs(velocity.x)>1.0 ? velocity.x : travel.x;
         CGFloat dy=fabs(velocity.x)>1.0 ? velocity.y : travel.y;
         return dx<-fabs(dy)*1.4 && !HGAHomePagerCanPageLeft(self.player) &&
             HGAPlayerGestureSurface(self.player,self.episodeHit) &&
-            HGALandscapeEpisodeRoute(self.player)!=nil;
+            HGAEpisodeSwipeRouteForOrientation(self.player,portrait)!=nil;
     }
     if(gesture==self.doubleTap) {
         UIView *page=[HGACleanPages objectForKey:self.player.window].page;
@@ -511,9 +547,16 @@ static id HGALandscapeEpisodeRoute(UIView *player) {
     }
     return HGAppearanceFlag(@"gestures.pinchClean");
 }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer *)other {
+    // In portrait, let the host's native interactive push run first when enabled;
+    // only fall back to distributionViewDidClick if native left-push does not trigger.
+    if(gesture==self.portraitEpisode && HGAIsNativeHorizontalPushPan(other,self.player))return YES;
+    return NO;
+}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
-    if(gesture==self.landscapeEpisode) {
-        if(HGAHomePagerCanPageLeft(self.player) || !HGALandscapeEpisodeRoute(self.player))return NO;
+    if(gesture==self.landscapeEpisode || gesture==self.portraitEpisode) {
+        BOOL portrait=(gesture==self.portraitEpisode);
+        if(HGAHomePagerCanPageLeft(self.player) || !HGAEpisodeSwipeRouteForOrientation(self.player,portrait))return NO;
         if(![other isKindOfClass:UIPanGestureRecognizer.class] ||
            [other isKindOfClass:UIScreenEdgePanGestureRecognizer.class] || ![self.player isDescendantOfView:other.view])return NO;
         if([other isKindOfClass:NSClassFromString(@"HGAFixedChannelPan")])return YES;
@@ -583,9 +626,10 @@ static id HGALandscapeEpisodeRoute(UIView *player) {
     id start=self.swipedModel;
     self.swipedModel=nil;
     CGPoint travel=[gesture translationInView:self.player];
+    BOOL portrait=(gesture==self.portraitEpisode);
     if(!start || start!=HGReadObjectGetter(self.player,"videoDataModel") ||
        travel.x>-48 || -travel.x<=fabs(travel.y)*1.4 || HGAHomePagerCanPageLeft(self.player))return;
-    id manager=HGALandscapeEpisodeRoute(self.player);
+    id manager=HGAEpisodeSwipeRouteForOrientation(self.player,portrait);
     if(manager)((void(*)(id,SEL))objc_msgSend)(manager,sel_registerName("distributionViewDidClick"));
 }
 @end
@@ -595,9 +639,10 @@ static void HGAUpdatePlayerGestures(UIView *player) {
     BOOL pinch=player.window && HGAppearanceFlag(@"gestures.pinchClean");
     BOOL tap=player.window && HGAppearanceFlag(@"gestures.doubleTapComments");
     BOOL landscapeEpisode=HGALandscapeEpisodeSwipeEnabled(player);
+    BOOL portraitEpisode=HGAPortraitEpisodeSwipeEnabled(player);
     HGAPlayerGestures *state=objc_getAssociatedObject(player,&HGAPlayerGesturesKey);
     if(!state) {
-        if(!pinch && !tap && !landscapeEpisode)return;
+        if(!pinch && !tap && !landscapeEpisode && !portraitEpisode)return;
         state=[HGAPlayerGestures new]; state.player=player;
         objc_setAssociatedObject(player,&HGAPlayerGesturesKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -618,5 +663,11 @@ static void HGAUpdatePlayerGestures(UIView *player) {
         state.landscapeEpisode.name=@"Honggo.LandscapeLeftEpisode"; state.landscapeEpisode.delegate=state;
         [player addGestureRecognizer:state.landscapeEpisode];
     }else if(!landscapeEpisode && state.landscapeEpisode){[player removeGestureRecognizer:state.landscapeEpisode];state.landscapeEpisode=nil;}
-    if(!pinch && !tap && !landscapeEpisode)objc_setAssociatedObject(player,&HGAPlayerGesturesKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if(portraitEpisode && !state.portraitEpisode) {
+        state.portraitEpisode=[[UIPanGestureRecognizer alloc] initWithTarget:state action:@selector(swipedLeft:)];
+        state.portraitEpisode.maximumNumberOfTouches=1; state.portraitEpisode.cancelsTouchesInView=NO;
+        state.portraitEpisode.name=@"Honggo.PortraitLeftEpisode"; state.portraitEpisode.delegate=state;
+        [player addGestureRecognizer:state.portraitEpisode];
+    }else if(!portraitEpisode && state.portraitEpisode){[player removeGestureRecognizer:state.portraitEpisode];state.portraitEpisode=nil;}
+    if(!pinch && !tap && !landscapeEpisode && !portraitEpisode)objc_setAssociatedObject(player,&HGAPlayerGesturesKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }

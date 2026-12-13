@@ -954,6 +954,22 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
         [profile.functionEntryIcons isEqual:@[@"a",@"b",@"c",@"d"]] &&
         [profile.functionEntryDarkIcons isEqual:@[@"A",@"B"]]
         name:@"621 restores original columns after data is replaced while the switch is on"];
+
+    // 1.8.0 Legacy 621 sidebar also honors mine.drawer.* preferences such as 创作者中心:
+    SSVideoSeriesFeedSideBarFunctionItemModel *creator=[SSVideoSeriesFeedSideBarFunctionItemModel new];
+    creator.titleString=@"创作者中心";
+    profile.models=@[order,creator];
+    profile.functionEntryTitles=@[@"订单",@"创作者中心"];
+    profile.functionEntryIcons=@[@"i1",@"i2"];
+    profile.functionEntryDarkIcons=@[@"d1",@"d2"];
+    BOOL savedCreatorPref=HGAppearanceFlag(@"mine.drawer.creator");
+    HGAppearanceSet(@"mine.drawer.creator",@YES,nil);
+    BOOL creatorHidden=[profile.models isEqual:@[order]] && [profile.functionEntryTitles isEqual:@[@"订单"]];
+    HGAppearanceSet(@"mine.drawer.creator",@NO,nil);
+    BOOL creatorRestored=[profile.models isEqual:@[order,creator]] && [profile.functionEntryTitles isEqual:@[@"订单",@"创作者中心"]];
+    HGAppearanceSet(@"mine.drawer.creator",@(savedCreatorPref),nil);
+    [self check:creatorHidden && creatorRestored
+        name:@"621 profile sidebar honors mine.drawer.creator preference for 创作者中心 and restores cleanly"];
 }
 - (void)checkScreenshotShopping {
     SSBizVideoScanShoppingService *shopping = [SSBizVideoScanShoppingService new];

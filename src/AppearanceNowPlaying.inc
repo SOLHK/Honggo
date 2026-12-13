@@ -56,13 +56,14 @@ static void HGAUpdateEpisodeMedia(BOOL foreground) {
     if(!HGAOriginalEpisodeMedia)return;
     BOOL hide=HGAppearanceFlag(@"player.hideNowPlayingIsland");
     BOOL oldForeground=__atomic_exchange_n(&HGAEpisodeForeground,foreground,__ATOMIC_ACQ_REL);
-    if(__atomic_exchange_n(&HGAHideEpisodeMedia,hide,__ATOMIC_ACQ_REL)==hide && oldForeground==foreground)return;
+    BOOL oldHide=__atomic_exchange_n(&HGAHideEpisodeMedia,hide,__ATOMIC_ACQ_REL);
+    if(oldHide==hide && oldForeground==foreground)return;
     id center=HGReadObjectGetter(objc_lookUpClass("FQVNowPlayingInfoCenter"),"defaultCenter");
     @synchronized(center) {
         id player=HGReadObjectGetter(center,"playingPlayer");
         if(HGAEpisodeMediaSource(player) && HGAHoldEpisodePublication(player)) {
             HGAWithdrawEpisodeMedia(center,player);
-        }else if(objc_getAssociatedObject(center,&HGAHeldEpisodeMediaKey)) {
+        }else if(objc_getAssociatedObject(center,&HGAHeldEpisodeMediaKey) || (oldHide && !hide)) {
             objc_setAssociatedObject(center,&HGAHeldEpisodeMediaKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             if(HGAEpisodeMediaSource(player) && !HGReadObjectGetter(HGASystemMediaCenter(),"nowPlayingInfo"))
                 ((void(*)(id,SEL))objc_msgSend)(center,sel_registerName("refreshNowPlayingInfo"));
@@ -101,6 +102,10 @@ static void HGAInstallEpisodeMedia(void) {
         !refresh || strcmp(method_getTypeEncoding(refresh),"v16@0:8"))return;
     HGAOriginalEpisodeMedia=(void(*)(id,SEL,id))HGInstallVerifiedHook(host,setter,"v24@0:8@16",(IMP)HGASetEpisodeMedia,@"appearance");
     if(!HGAOriginalEpisodeMedia)return;
+    __atomic_store_n(&HGAHideEpisodeMedia,HGAppearanceFlag(@"player.hideNowPlayingIsland"),__ATOMIC_RELEASE);
+    __atomic_store_n(&HGAEpisodeForeground,
+        NSThread.isMainThread ? (UIApplication.sharedApplication.applicationState!=UIApplicationStateBackground) : YES,
+        __ATOMIC_RELEASE);
     for(NSString *name in @[UIApplicationWillEnterForegroundNotification,UIApplicationDidEnterBackgroundNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             HGAUpdateEpisodeMedia([note.name isEqual:UIApplicationWillEnterForegroundNotification]);

@@ -1062,7 +1062,7 @@ static void HGAApplyIcon(UIView *root,NSString *role,BOOL flat,BOOL sparkles,BOO
 @property(nonatomic) BOOL hadIgnoreCommon;
 @end
 @implementation HGATextState @end
-static char HGATextKey, HGAPlayerNavTitleTagKey;
+static char HGATextKey, HGAPlayerNavTitleTagKey, HGAPlayerNavRateTagKey;
 static NSHashTable<UIView *> *HGATexts;
 static BOOL HGAIsCommentRow(UIView *view);
 static BOOL HGAIsCommentSurface(UIView *view);
@@ -1385,6 +1385,10 @@ static CGFloat HGAPlayerHarmonizedTargetSizeWithCommentFlag(UIView *view,BOOL *o
     if(outInComment)*outInComment=NO;
     if(!view)return 0;
     if([objc_getAssociatedObject(view,&HGAPlayerNavTitleTagKey) boolValue])return 15.5;
+    if([objc_getAssociatedObject(view,&HGAPlayerNavRateTagKey) boolValue]) {
+        CGFloat sourceSize=HGAOriginalSourceFontSize(view);
+        return (sourceSize>0 && sourceSize<=14.5) ? 0 : 14.5;
+    }
     static Class leftCls,aiCls,epInfoCls,insertCls,landRightCls,distCls,distTextCls,distContentCls;
     static Class tagListCls,rcmdViewCls,rcmdTagCls,danmakuCls,rightRailCls,baseInfoCls,cellViewCls;
     static Class selectCellCls,speedCellCls,defaultRateCls;
@@ -3066,13 +3070,23 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
     CGRect targetBounds=cell ? cell.bounds : (canvas.superview ? canvas.superview.bounds : CGRectZero);
     CGFloat targetW=CGRectGetWidth(targetBounds),targetH=CGRectGetHeight(targetBounds);
     if(targetW<600.0 || targetH<500.0 || fabs(targetW-targetH)<=2.0)return NO;
-    if(inRotation) {
-        UIWindow *win=cellOrCanvas.window;
+    UIWindow *win=cellOrCanvas.window;
+    BOOL windowRotating=win && HGAPadWindowHasNativeRotation(win);
+    if(inRotation || windowRotating) {
         CGSize ws=win ? win.bounds.size : CGSizeZero;
         if(MIN(ws.width,ws.height)<600.0 || fabs(ws.width-ws.height)<=2.0 ||
            (targetW>targetH)!=(ws.width>ws.height) || fabs(targetW-ws.width)>2.0 ||
            ws.height-targetH<-2.0 || ws.height-targetH>160.0)
             return NO;
+    }
+    static char HGAPadCellBurstKey;
+    UIView *burstTarget=canvas ?: (UIView *)cell;
+    NSMutableDictionary *burst=objc_getAssociatedObject(burstTarget,&HGAPadCellBurstKey);
+    CFTimeInterval now=CACurrentMediaTime();
+    NSString *sizeTag=[NSString stringWithFormat:@"%.0fx%.0f",round(targetW),round(targetH)];
+    if(burst && [burst[@"size"] isEqual:sizeTag] && now-[burst[@"start"] doubleValue]<0.18 &&
+       [burst[@"count"] unsignedIntegerValue]>=4) {
+        return NO;
     }
     __block BOOL changed=NO;
     void (^reconcileBlock)(void) = ^{
@@ -3083,7 +3097,8 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
         NSArray<UIView *> *candidates=canvas ? @[canvas] : HGADescendants(cell,12);
         for(UIView *sub in candidates) {
             if(![sub isKindOfClass:cellViewCls])continue;
-            if(fabs(sub.frame.origin.x)<1.0 && fabs(sub.frame.origin.y)<1.0 && CGRectGetWidth(sub.frame)>=600.0 &&
+            if(fabs(sub.frame.origin.x)<1.0 && fabs(sub.frame.origin.y)<1.0 &&
+               CGRectGetWidth(sub.frame)>=600.0 && CGRectGetHeight(sub.frame)>=200.0 &&
                (fabs(CGRectGetWidth(sub.frame)-targetW)>2.0 || fabs(CGRectGetHeight(sub.frame)-targetH)>2.0)) {
                 sub.frame=CGRectMake(0,0,targetW,targetH);
                 changed=YES;
@@ -3117,31 +3132,30 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                 BOOL isPlainWrapper=(child.class==UIView.class);
                 if(!(isControl || isPlayer || isPlainWrapper))continue;
                 if(!splitVisible &&
-                   fabs(child.frame.origin.x)<1.0 && fabs(child.frame.origin.y)<1.0 && CGRectGetWidth(child.frame)>=600.0 &&
+                   fabs(child.frame.origin.x)<1.0 && fabs(child.frame.origin.y)<1.0 &&
+                   CGRectGetWidth(child.frame)>=600.0 && CGRectGetHeight(child.frame)>=200.0 &&
                    (fabs(CGRectGetWidth(child.frame)-CGRectGetWidth(cvBounds))>2.0 ||
                     fabs(CGRectGetHeight(child.frame)-CGRectGetHeight(cvBounds))>2.0)) {
                     if(!inRotation)HGAStripLayerGeometryAnimations(child.layer);
                     child.frame=cvBounds;
                     [child setNeedsLayout];
-                    if(isControl)[child layoutIfNeeded];
                     cellChildrenChanged=YES;
                 } else if(isControl && enteredPortraitFromLandscape && !splitVisible) {
                     [child setNeedsLayout];
-                    [child layoutIfNeeded];
                 }
                 if(isPlayer) {
                     if(cellChildrenChanged) {
                         HGAPadInvokeVoidIfPresent(child,"updatePlayerLayout");
                         HGAPadInvokeVoidIfPresent(child,"refreshPlayerViewLayout");
                         [child setNeedsLayout];
-                        [child layoutIfNeeded];
                     }
                     HGAPadRepairMountedMedia(child,keepSplitFull);
                 } else if(isPlainWrapper && playerCls) {
                     for(UIView *grand in child.subviews) {
                         if(![grand isKindOfClass:playerCls])continue;
                         if(!splitVisible &&
-                           fabs(grand.frame.origin.x)<1.0 && fabs(grand.frame.origin.y)<1.0 && CGRectGetWidth(grand.frame)>=600.0 &&
+                           fabs(grand.frame.origin.x)<1.0 && fabs(grand.frame.origin.y)<1.0 &&
+                           CGRectGetWidth(grand.frame)>=600.0 && CGRectGetHeight(grand.frame)>=200.0 &&
                            (fabs(CGRectGetWidth(grand.frame)-CGRectGetWidth(cvBounds))>2.0 ||
                             fabs(CGRectGetHeight(grand.frame)-CGRectGetHeight(cvBounds))>2.0)) {
                             if(!inRotation)HGAStripLayerGeometryAnimations(grand.layer);
@@ -3149,7 +3163,6 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                             HGAPadInvokeVoidIfPresent(grand,"updatePlayerLayout");
                             HGAPadInvokeVoidIfPresent(grand,"refreshPlayerViewLayout");
                             [grand setNeedsLayout];
-                            [grand layoutIfNeeded];
                             cellChildrenChanged=YES;
                         }
                         HGAPadRepairMountedMedia(grand,keepSplitFull);
@@ -3191,7 +3204,6 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                         if([NSStringFromClass(node.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(node))
                             HGAApplyFullScreen(node);
                 }
-                [sub setNeedsLayout];
                 changed=YES;
             }
         }
@@ -3210,6 +3222,14 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
         }
     } @finally {
         reconcilingCellSubtree=NO;
+    }
+    if(changed && burstTarget) {
+        if(!burst || ![burst[@"size"] isEqual:sizeTag] || now-[burst[@"start"] doubleValue]>=0.18) {
+            burst=[@{@"size":sizeTag,@"start":@(now),@"count":@1} mutableCopy];
+            objc_setAssociatedObject(burstTarget,&HGAPadCellBurstKey,burst,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        } else {
+            burst[@"count"]=@([burst[@"count"] unsignedIntegerValue]+1);
+        }
     }
     return changed;
 }
@@ -3387,20 +3407,30 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
     UIView *listRoot=controller.viewIfLoaded;
     // The host owns the collection geometry and center model until its native
     // orientation animation has restored player and offset updates.
-    if(!listRoot || HGAPadNativeListRotation(controller))return;
+    if(!listRoot || HGAPadNativeListRotation(controller) ||
+       (listRoot.window && HGAPadWindowHasNativeRotation(listRoot.window)))return;
     UIView *rootParent=listRoot.superview;
     if(rootParent) {
+        BOOL horizontalPagerParent=[rootParent isKindOfClass:UIScrollView.class] &&
+            (((UIScrollView *)rootParent).contentSize.width>CGRectGetWidth(rootParent.bounds)+2.0 ||
+             fabs(rootParent.bounds.origin.x)>1.0);
         CGFloat supW=CGRectGetWidth(rootParent.bounds),supH=CGRectGetHeight(rootParent.bounds);
         CGFloat curW=CGRectGetWidth(listRoot.frame),curH=CGRectGetHeight(listRoot.frame);
-        if(MIN(supW,supH)>=600.0 && fabs(supW-supH)>2.0 &&
+        if(!horizontalPagerParent && MIN(supW,supH)>=600.0 && fabs(supW-supH)>2.0 &&
            fabs(listRoot.frame.origin.x)<1.0 && fabs(listRoot.frame.origin.y)<1.0 &&
            curW>=600.0 && curH>=500.0 &&
            (fabs(curW-supH)<2.0 || (fabs(curH-supW)<2.0 && fabs(supH-supW)>2.0))) {
-            [UIView performWithoutAnimation:^{ listRoot.frame=rootParent.bounds; }];
+            CGRect nextRoot=CGRectMake(listRoot.frame.origin.x,listRoot.frame.origin.y,supW,supH);
+            [UIView performWithoutAnimation:^{ listRoot.frame=nextRoot; }];
         }
     }
     CGFloat targetW=CGRectGetWidth(listRoot.bounds),targetRootH=CGRectGetHeight(listRoot.bounds);
     if(MIN(targetW,targetRootH)<600.0 || fabs(targetW-targetRootH)<=2.0)return;
+    CGSize winSize=listRoot.window ? listRoot.window.bounds.size : CGSizeZero;
+    BOOL useWinHeight=winSize.width>=600.0 && winSize.height>=500.0 &&
+        fabs(winSize.width-targetW)<=2.0 &&
+        winSize.height-targetRootH>=-2.0 && winSize.height-targetRootH<=120.0;
+    CGFloat refH=useWinHeight ? winSize.height : targetRootH;
     Class colCls=objc_lookUpClass("FQVCollectionView");
     Class touchIgnoreCls=objc_lookUpClass("FQVTouchIgoringView");
     Class navBarCls=objc_lookUpClass("FQVNavigationBar");
@@ -3431,7 +3461,7 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
             if(HGAOwner(col)!=controller)continue;
             CGFloat oldW=CGRectGetWidth(col.frame),oldH=CGRectGetHeight(col.frame);
             if(fabs(col.frame.origin.x)>=1.0 || fabs(col.frame.origin.y)>=1.0 || oldW<600.0 || oldH<500.0)continue;
-            CGFloat targetH=HGAPadPageHeight(targetW,targetRootH,oldH);
+            CGFloat targetH=MIN(targetRootH,HGAPadPageHeight(targetW,refH,oldH));
             CGFloat oldStride=oldH;
             CGPoint oldOffset=col.contentOffset;
             UICollectionViewLayout *layout=col.collectionViewLayout;
@@ -3441,23 +3471,27 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                 targetH=targetRootH;
             CGSize targetSize=CGSizeMake(targetW,targetH);
             BOOL resize=fabs(oldW-targetW)>2 || fabs(oldH-targetH)>2;
-            static char lastPageSizeKey, invalidatedPageSizeKey, pendingPageOffsetKey;
+            static char lastPageSizeKey, invalidatedPageSizeKey, pendingPageOffsetKey, resizeCountKey;
             NSValue *lastSize=objc_getAssociatedObject(col,&lastPageSizeKey);
             BOOL newViewport=!lastSize || !CGSizeEqualToSize(lastSize.CGSizeValue,targetSize);
             // A native layout may return its old item size on repeated callbacks.
-            // Invalidate at most once per viewport and let UIKit lay it out.
+            // Invalidate at most once per viewport and bound repeated resizes so
+            // a conflicting host constraint can never trigger a 100% CPU loop.
             if(newViewport) {
                 objc_setAssociatedObject(col,&invalidatedPageSizeKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 objc_setAssociatedObject(col,&pendingPageOffsetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                objc_setAssociatedObject(col,&resizeCountKey,@0,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
+            NSUInteger resizeCount=[objc_getAssociatedObject(col,&resizeCountKey) unsignedIntegerValue];
+            if(resize && resizeCount>=3)resize=NO;
             BOOL canInvalidate=objc_getAssociatedObject(col,&invalidatedPageSizeKey)==nil;
             BOOL updateFlow=flow && (resize || canInvalidate) && flow.itemSize.width>=600 && flow.itemSize.height>=500 &&
                 (fabs(flow.itemSize.width-targetW)>2 || fabs(flow.itemSize.height-targetH)>2);
             if(updateFlow && fabs(oldH-targetH)<=2)oldStride=flow.itemSize.height;
             BOOL mutated=updateFlow || resize;
             if(newViewport && lastSize && fabs(oldStride-targetH)<=2 &&
-               fabs(lastSize.CGSizeValue.width-targetRootH)<=2 &&
-               fabs(HGAPadPageHeight(targetW,targetRootH,lastSize.CGSizeValue.height)-targetH)<=2)
+               fabs(lastSize.CGSizeValue.width-refH)<=2 &&
+               fabs(MIN(targetRootH,HGAPadPageHeight(targetW,refH,lastSize.CGSizeValue.height))-targetH)<=2)
                 oldStride=lastSize.CGSizeValue.height;
             if(newViewport)objc_setAssociatedObject(col,&lastPageSizeKey,[NSValue valueWithCGSize:targetSize],
                                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -3468,12 +3502,13 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                 NSIndexPath *first=[NSIndexPath indexPathForItem:0 inSection:0];
                 CGSize cached=[layout layoutAttributesForItemAtIndexPath:first].size;
                 if(cached.width>=600 && cached.height>=500 && fabs(cached.height-targetH)>2 &&
-                   fabs(HGAPadPageHeight(targetW,targetRootH,cached.height)-targetH)<=2) {
+                   fabs(MIN(targetRootH,HGAPadPageHeight(targetW,refH,cached.height))-targetH)<=2) {
                     oldStride=cached.height;
                     mutated=YES;
                 }
             }
             if(resize) {
+                objc_setAssociatedObject(col,&resizeCountKey,@(resizeCount+1),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 for(UIView *sib in col.superview.subviews) {
                     if(sib==col)continue;
                     if(sib.class==UIView.class && fabs(sib.frame.origin.x)<1.0 && fabs(sib.frame.origin.y)<1.0 &&
@@ -3561,7 +3596,7 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
             for(UIView *sub in col.subviews) {
                 if(![sub isKindOfClass:UICollectionViewCell.class])continue;
                 UICollectionViewCell *cell=(UICollectionViewCell *)sub;
-                if(CGRectGetWidth(cell.frame)>=600.0 &&
+                if(resizeCount<3 && CGRectGetWidth(cell.frame)>=600.0 && CGRectGetHeight(cell.frame)>=200.0 &&
                    (fabs(CGRectGetWidth(cell.frame)-targetW)>2.0 || fabs(CGRectGetHeight(cell.frame)-targetH)>2.0)) {
                     CGRect cellFrame=cell.frame;
                     NSIndexPath *path=[col indexPathForCell:cell];
@@ -3727,9 +3762,12 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
                             if(g && !CGRectEqualToRect(g.frame,epFrame))g.frame=epFrame;
                         }
                     }
-                    HGAEpisodeRestoreRichTextBeforeTypography(parent);
-                    HGAApplyTypography(parent);
-                    HGAApplyEpisodeLabels(parent,HGAEpisodeGlassFrame(parent),epStyled);
+                    CGRect epGlassFrame=HGAEpisodeGlassFrame(parent);
+                    if(!epStyled || !HGAEpisodeLabelsFastMatch(parent,epGlassFrame)) {
+                        HGAEpisodeRestoreRichTextBeforeTypography(parent);
+                        HGAApplyTypography(parent);
+                        HGAApplyEpisodeLabels(parent,epGlassFrame,epStyled);
+                    }
                     break;
                 }
             }
@@ -3887,9 +3925,15 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
             HGARemoveGlass(view);
             if(episode && outer)HGALogEpisodeGlassState(view,nil,!view.window ? @"detached" : (!glass ? @"disabled" : @"hidden"));
         }
-        if(episode && outer)HGAEpisodeRestoreRichTextBeforeTypography(view);
-        HGAApplyTypography(view);
-        if(episode && outer)HGAApplyEpisodeLabels(view,episodeFrame,episodeStyled);
+        if(episode && outer) {
+            if(!episodeStyled || !HGAEpisodeLabelsFastMatch(view,episodeFrame)) {
+                HGAEpisodeRestoreRichTextBeforeTypography(view);
+                HGAApplyTypography(view);
+                HGAApplyEpisodeLabels(view,episodeFrame,episodeStyled);
+            }
+        } else {
+            HGAApplyTypography(view);
+        }
     }@finally {
         @try {
             HGAUpdateBottomLayoutForView(view);
@@ -3935,7 +3979,9 @@ void HGAppearanceProcessController(UIViewController *controller) {
         if([controller isKindOfClass:objc_lookUpClass("SSVideoSeriesFeedViewController")]) {
             UIView *feedView=controller.viewIfLoaded;
             CGFloat feedW=CGRectGetWidth(feedView.bounds);
-            if(feedW>=600.0) {
+            BOOL rotating=controller.transitionCoordinator!=nil ||
+                (feedView.window && HGAPadWindowHasNativeRotation(feedView.window));
+            if(feedW>=600.0 && !rotating) {
                 Class pagerCls=objc_lookUpClass("FQRJXCategoryListContainerView");
                 for(UIView *node in HGADescendants(feedView,16)) {
                     if(pagerCls && [node isKindOfClass:pagerCls]) {
@@ -3946,8 +3992,11 @@ void HGAppearanceProcessController(UIViewController *controller) {
                         if([sv isKindOfClass:UIScrollView.class] && sv.pagingEnabled && CGRectGetWidth(sv.bounds)>=600.0 &&
                            im && !strcmp(method_getTypeEncoding(im),"q16@0:8")) {
                             idx=((NSInteger(*)(id,SEL))objc_msgSend)(node,idxSel);
-                            CGFloat expectedX=(CGFloat)MAX(0,idx)*CGRectGetWidth(sv.bounds);
-                            if(!sv.dragging && !sv.decelerating && fabs(sv.contentOffset.x-expectedX)>2.0)
+                            CGFloat svW=CGRectGetWidth(sv.bounds);
+                            CGFloat expectedX=(CGFloat)MAX(0,idx)*svW;
+                            if(!sv.dragging && !sv.decelerating &&
+                               sv.contentSize.width>=expectedX+svW-1.0 &&
+                               fabs(sv.contentOffset.x-expectedX)>2.0)
                                 [sv setContentOffset:CGPointMake(expectedX,0) animated:NO];
                         }
                     }

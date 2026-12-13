@@ -22,9 +22,18 @@ typedef NSArray *(*HGSidebarGetter)(id,SEL);
 static HGSidebarGetter HGProfileGetters[4];
 static BOOL HGProfileShortcutsReady;
 
+static BOOL HGSidebarRowHiddenByDrawerPrefs(NSString *title) {
+    if (![title isKindOfClass:NSString.class] || !title.length) return NO;
+    NSDictionary *prefs = HGAppearanceValues();
+    for (NSDictionary *entry in HGMineDrawerEntries()) {
+        if ([prefs[entry[@"key"]] boolValue] && [entry[@"title"] isEqual:title]) return YES;
+    }
+    return NO;
+}
+
 static NSArray *HGVisibleProfileColumn(UIViewController *drawer, NSArray *source, NSUInteger column) {
-    if (!HGProfileShortcutsReady || !HGIsEnabled(HGSidebarGameCenter) ||
-        ![source isKindOfClass:NSArray.class] || !source.count) return source;
+    if (!HGProfileShortcutsReady || ![source isKindOfClass:NSArray.class] || !source.count) return source;
+    BOOL hideGame = HGIsEnabled(HGSidebarGameCenter);
     NSArray *models=column==0 ? source : HGProfileGetters[0](drawer,sel_registerName("models"));
     NSArray *titles=column==1 ? source : HGProfileGetters[1](drawer,sel_registerName("functionEntryTitles"));
     if (![models isKindOfClass:NSArray.class]) return source;
@@ -34,7 +43,8 @@ static NSArray *HGVisibleProfileColumn(UIViewController *drawer, NSArray *source
         id title=i<titleCount ? titles[i] : nil;
         if (![title isKindOfClass:NSString.class] || ![title length])
             title=HGReadObjectGetter(models[i],"titleString");
-        if (![@"游戏中心" isEqual:title]) continue;
+        BOOL shouldHide = (hideGame && [@"游戏中心" isEqual:title]) || HGSidebarRowHiddenByDrawerPrefs(title);
+        if (!shouldHide) continue;
         if (!hidden) hidden=[NSMutableIndexSet indexSet];
         [hidden addIndex:i];
     }
@@ -85,14 +95,17 @@ static void HGInstallSidebarLists(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         HGSidebarControllers=[NSHashTable weakObjectsHashTable];
+        void (^reloadSidebars)(NSNotification *) = ^(NSNotification *note) {
+            for (UIViewController *drawer in HGSidebarControllers.allObjects) {
+                if (!drawer.isViewLoaded) continue;
+                id collection=HGReadObjectGetter(drawer,"collectionView");
+                if ([collection isKindOfClass:UICollectionView.class]) [collection reloadData];
+            }
+        };
         [NSNotificationCenter.defaultCenter addObserverForName:HGSidebarGameChanged object:nil
-            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                for (UIViewController *drawer in HGSidebarControllers.allObjects) {
-                    if (!drawer.isViewLoaded) continue;
-                    id collection=HGReadObjectGetter(drawer,"collectionView");
-                    if ([collection isKindOfClass:UICollectionView.class]) [collection reloadData];
-                }
-            }];
+            queue:NSOperationQueue.mainQueue usingBlock:reloadSidebars];
+        [NSNotificationCenter.defaultCenter addObserverForName:HGAppearanceDidChangeNotification object:nil
+            queue:NSOperationQueue.mainQueue usingBlock:reloadSidebars];
     });
     HGInstallProfileShortcutColumns();
     for (NSUInteger i=0; i<sizeof(HGSidebarLists)/sizeof(*HGSidebarLists); i++) {

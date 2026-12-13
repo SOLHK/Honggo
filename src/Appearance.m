@@ -968,7 +968,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             } else if(controller) {
                 if([className isEqual:@"SSMine737KMPViewController"] &&
                    (selector==@selector(viewWillAppear:) || selector==@selector(viewDidAppear:)))
-                    HGAMineSetControllerDisappeared(object,NO);
+                    HGAMineSetControllerAppearing(object,selector==@selector(viewWillAppear:));
                 if([className isEqual:@"FQVSplitSecondaryViewController"] &&
                    (selector==@selector(viewWillAppear:) || selector==@selector(viewDidAppear:)))
                     HGAPadHandleSplitSecondaryLifecycle(object,selector);
@@ -1046,13 +1046,33 @@ static BOOL HGAPadIsMainContentWindow(UIWindow *window) {
 
 static char HGAPadWindowRotationComponentsKey, HGAPadWindowAwaitingSceneSizeKey;
 
+static BOOL HGAPadControllerHasTransitionCoordinator(UIViewController *vc,NSUInteger depth) {
+    if(!vc || depth>6)return NO;
+    if(vc.transitionCoordinator!=nil)return YES;
+    if(vc.presentedViewController && HGAPadControllerHasTransitionCoordinator(vc.presentedViewController,depth+1))return YES;
+    if([vc isKindOfClass:UINavigationController.class]) {
+        UIViewController *top=((UINavigationController *)vc).topViewController;
+        if(top && HGAPadControllerHasTransitionCoordinator(top,depth+1))return YES;
+    }
+    if([vc isKindOfClass:UITabBarController.class]) {
+        UIViewController *sel=((UITabBarController *)vc).selectedViewController;
+        if(sel && HGAPadControllerHasTransitionCoordinator(sel,depth+1))return YES;
+    }
+    UIViewController *customSelected=HGReadObjectGetter(vc,"selectedViewController");
+    if([customSelected isKindOfClass:UIViewController.class] && customSelected!=vc &&
+       HGAPadControllerHasTransitionCoordinator(customSelected,depth+1))return YES;
+    return NO;
+}
+
 static BOOL HGAPadWindowHasNativeRotation(UIWindow *window) {
+    if(!window)return NO;
     NSHashTable *components=objc_getAssociatedObject(window,&HGAPadWindowRotationComponentsKey);
     for(id component in components) {
         UIViewController *controller=HGReadObjectGetter(component,"viewController");
         if(controller.viewIfLoaded.window!=window)continue;
         if(HGAPadNativeListRotation(controller))return YES;
     }
+    if(HGAPadControllerHasTransitionCoordinator(window.rootViewController,0))return YES;
     NSValue *awaited=objc_getAssociatedObject(window,&HGAPadWindowAwaitingSceneSizeKey);
     if(awaited) {
         CGSize target=awaited.CGSizeValue, scene=HGAPadEffectiveSceneBounds(window).size;
@@ -1156,6 +1176,7 @@ static void HGAPadInstallWindowSceneReconciler(void) {
         static BOOL reconciling = NO;
         static char lastSceneSizeKey;
         static char scheduledRefreshKey;
+        static char reconcileBurstKey;
         __block IMP origSetFrame = NULL;
         __block IMP origSetBounds = NULL;
         __block IMP origSetCenter = NULL;
@@ -1203,6 +1224,21 @@ static void HGAPadInstallWindowSceneReconciler(void) {
 
         void (^reconcileWindowNow)(UIWindow *, CGRect) = ^(UIWindow *win, CGRect sceneBounds) {
             if (reconciling || !origSetFrame || !origSetBounds || !origSetCenter) return;
+            CFTimeInterval now = CACurrentMediaTime();
+            NSString *sig = [NSString stringWithFormat:@"%.0fx%.0f@%.0f,%.0f",
+                round(sceneBounds.size.width), round(sceneBounds.size.height),
+                round(sceneBounds.origin.x), round(sceneBounds.origin.y)];
+            NSMutableDictionary *burst = objc_getAssociatedObject(win, &reconcileBurstKey);
+            if (burst && [burst[@"sig"] isEqual:sig] && now - [burst[@"start"] doubleValue] < 0.18 &&
+                [burst[@"count"] unsignedIntegerValue] >= 4) {
+                return;
+            }
+            if (!burst || ![burst[@"sig"] isEqual:sig] || now - [burst[@"start"] doubleValue] >= 0.18) {
+                burst = [@{@"sig": sig, @"start": @(now), @"count": @1} mutableCopy];
+                objc_setAssociatedObject(win, &reconcileBurstKey, burst, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            } else {
+                burst[@"count"] = @([burst[@"count"] unsignedIntegerValue] + 1);
+            }
             CGRect targetBounds = CGRectMake(0, 0, sceneBounds.size.width, sceneBounds.size.height);
             CGPoint targetCenter = CGPointMake(CGRectGetMidX(sceneBounds), CGRectGetMidY(sceneBounds));
             reconciling = YES;
@@ -2229,6 +2265,7 @@ void HGInstallAppearance(void) {
                 [HGADockScrollObserver.shared scanWindowsForMountedScrollViews];
             });
             NSArray *notifications=@[HGAppearanceDidChangeNotification,
+                HGFeaturePreferencesChanged,
                 UIAccessibilityReduceTransparencyStatusDidChangeNotification,
                 UIAccessibilityReduceMotionStatusDidChangeNotification,
                 UIAccessibilityVoiceOverStatusDidChangeNotification];

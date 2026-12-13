@@ -636,7 +636,7 @@ static NSLayoutConstraint *HGAEpisodeFindExplicitWidthConstraint(UIView *view,NS
     }
     return best;
 }
-static BOOL HGAEpisodeEnsureAutoLayoutWidth(UIView *view,CGFloat reqW,HGAEpisodeForegroundState *state) {
+static BOOL HGAEpisodeEnsureAutoLayoutWidth(UIView *entry,UIView *view,CGFloat reqW,HGAEpisodeForegroundState *state) {
     if(!view || !state || reqW<=1.0)return NO;
     NSLayoutConstraint *c=(state.ownsWidthConstraint && state.widthConstraint.active) ?
         state.widthConstraint : HGAEpisodeFindExplicitWidthConstraint(view,state.minWidthConstraint);
@@ -652,7 +652,7 @@ static BOOL HGAEpisodeEnsureAutoLayoutWidth(UIView *view,CGFloat reqW,HGAEpisode
             state.sourceWidthConstant=baseConst;
             state.appliedWidthConstant=reqW;
             state.ownsWidthConstraint=YES;
-            if(fabs(c.constant-reqW)>0.25) {
+            if(fabs(c.constant-reqW)>0.25 && HGAEpisodeAllowLayoutMutation(entry,reqW)) {
                 c.constant=reqW;
                 [view setNeedsLayout];
                 [view.superview setNeedsLayout];
@@ -660,11 +660,13 @@ static BOOL HGAEpisodeEnsureAutoLayoutWidth(UIView *view,CGFloat reqW,HGAEpisode
             return YES;
         }
         if(state.ownsWidthConstraint && state.widthConstraint==c) {
-            if(fabs(c.constant-state.appliedWidthConstant)<0.5)c.constant=state.sourceWidthConstant;
+            if(fabs(c.constant-state.appliedWidthConstant)<0.5 && HGAEpisodeAllowLayoutMutation(entry,state.sourceWidthConstant)) {
+                c.constant=state.sourceWidthConstant;
+                [view setNeedsLayout];
+                [view.superview setNeedsLayout];
+            }
             state.ownsWidthConstraint=NO;state.widthConstraint=nil;
             state.sourceWidthConstant=0;state.appliedWidthConstant=0;
-            [view setNeedsLayout];
-            [view.superview setNeedsLayout];
         }
         return NO;
     }
@@ -677,7 +679,7 @@ static BOOL HGAEpisodeEnsureAutoLayoutWidth(UIView *view,CGFloat reqW,HGAEpisode
          [((UIStackView *)view.superview).arrangedSubviews containsObject:view]);
     if(!usesConstraints)return NO;
     if(state.minWidthConstraint) {
-        if(fabs(state.minWidthConstraint.constant-reqW)>0.5) {
+        if(fabs(state.minWidthConstraint.constant-reqW)>0.5 && HGAEpisodeAllowLayoutMutation(entry,reqW)) {
             state.minWidthConstraint.constant=reqW;
             [view setNeedsLayout];
             [view.superview setNeedsLayout];
@@ -685,7 +687,7 @@ static BOOL HGAEpisodeEnsureAutoLayoutWidth(UIView *view,CGFloat reqW,HGAEpisode
         if(!state.minWidthConstraint.active)state.minWidthConstraint.active=YES;
         return YES;
     }
-    if(CGRectGetWidth(view.bounds)<reqW-0.5) {
+    if(CGRectGetWidth(view.bounds)<reqW-0.5 && HGAEpisodeAllowLayoutMutation(entry,reqW)) {
         NSLayoutConstraint *mc=[view.widthAnchor constraintGreaterThanOrEqualToConstant:reqW];
         mc.priority=900.0f;
         mc.active=YES;
@@ -928,6 +930,11 @@ static NSNumber *HGAEpisodeLabelFastKey(CGRect glassFrame,NSArray<UIView *> *nod
     uint64_t hash=14695981039346656037ull;
     CGFloat glass[]={glassFrame.origin.x,glassFrame.origin.y,glassFrame.size.width,glassFrame.size.height};
     for(NSUInteger i=0;i<4;i++)hash=(hash^(uint64_t)llround(glass[i]*64))*1099511628211ull;
+    hash=(hash^(uint64_t)(HGAppearanceFlag(@"fonts.enabled") ? 1 : 0))*1099511628211ull;
+    hash=(hash^(uint64_t)llround(HGAppearanceNumber(@"fonts.scale")*1000))*1099511628211ull;
+    hash=(hash^(uint64_t)llround(HGAppearanceNumber(@"fonts.episodeSize")*64))*1099511628211ull;
+    hash=(hash^(uint64_t)HGAppearanceString(@"fonts.name").hash)*1099511628211ull;
+    hash=(hash^(uint64_t)HGAppearanceString(@"fonts.asset").hash)*1099511628211ull;
     for(UIView *v in nodes) {
         BOOL text=HGAEpisodeIsTextNode(v);
         if(!text && !v.subviews.count && ![v isKindOfClass:UIImageView.class])continue;
@@ -962,6 +969,17 @@ static NSNumber *HGAEpisodeLabelFastKey(CGRect glassFrame,NSArray<UIView *> *nod
            (state.minWidthConstraint && !state.minWidthConstraint.active))return nil;
     }
     return @(hash);
+}
+
+static BOOL HGAEpisodeLabelsFastMatch(UIView *entry,CGRect glassFrame) {
+    if(!entry || !entry.window || CGRectIsEmpty(glassFrame) ||
+       CGRectGetWidth(glassFrame)<80.0 || CGRectGetHeight(glassFrame)<12.0)return NO;
+    NSArray<HGAEpisodeForegroundState *> *previous=objc_getAssociatedObject(entry,&HGAEpisodeLabelsKey);
+    if(!previous.count)return NO;
+    NSNumber *cached=objc_getAssociatedObject(entry,&HGAEpisodeLabelsCacheKey);
+    if(!cached)return NO;
+    NSNumber *fast=HGAEpisodeLabelFastKey(glassFrame,HGADescendants(entry,96),previous);
+    return fast && [cached isEqualToNumber:fast];
 }
 
 static void HGAEpisodeRestoreRichTextBeforeTypography(UIView *entry) {
@@ -1365,7 +1383,7 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
                 s.ownsFrame=NO;
             }
         } else {
-            HGAEpisodeEnsureAutoLayoutWidth(lbl,neededW,s);
+            HGAEpisodeEnsureAutoLayoutWidth(entry,lbl,neededW,s);
         }
         cursorX=CGRectGetMaxX(inGlass)+(nextIsIcon ? 6.0 : 2.0);
         [byView setObject:s forKey:lbl];
@@ -1499,7 +1517,7 @@ static void HGAApplyEpisodeLabels(UIView *entry,CGRect glassFrame,BOOL enabled) 
                 if(![active containsObject:as])[active addObject:as];
             }
         } else {
-            if(HGAEpisodeEnsureAutoLayoutWidth(anc,reqW,as)) {
+            if(HGAEpisodeEnsureAutoLayoutWidth(entry,anc,reqW,as)) {
                 [byView setObject:as forKey:anc];
                 if(![active containsObject:as])[active addObject:as];
             }

@@ -898,7 +898,8 @@ static BOOL HGAIsHorizontalHostPushPan(UIGestureRecognizer *other,UIScrollView *
         [other isKindOfClass:UIScreenEdgePanGestureRecognizer.class] ||
         [other isKindOfClass:HGAFixedChannelPan.class]) return NO;
     if([other.delegate isKindOfClass:HGAPlayerGestures.class] &&
-       [(HGAPlayerGestures *)other.delegate landscapeEpisode]==other)return NO;
+       ([(HGAPlayerGestures *)other.delegate landscapeEpisode]==other ||
+        [(HGAPlayerGestures *)other.delegate portraitEpisode]==other))return NO;
     if ([other.view isKindOfClass:UIScrollView.class] &&
         ((UIScrollView *)other.view).panGestureRecognizer==other) return NO;
     if ([other.view.accessibilityIdentifier hasPrefix:@"honggo.appearance."]) return NO;

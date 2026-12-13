@@ -922,8 +922,18 @@ static void HGAApplyPlayerNavigation(id component) {
         UIView *detailNavTitle=HGAPlayerDetailNavigationTitle(bar);
         if(compNavTitle)objc_setAssociatedObject(compNavTitle,&HGAPlayerNavTitleTagKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if(detailNavTitle)objc_setAssociatedObject(detailNavTitle,&HGAPlayerNavTitleTagKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UIView *rate=HGAViewGetter(component,"playRateView",bar);
+        UIView *rateLabel=HGAViewGetter(component,"playRateLabel",rate ?: bar);
+        if(rateLabel)objc_setAssociatedObject(rateLabel,&HGAPlayerNavRateTagKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if(rate) {
+            for(UIView *sub in HGADescendants(rate,8)) {
+                if([sub isKindOfClass:UILabel.class] || HGAIsYYLabel(sub))
+                    objc_setAssociatedObject(sub,&HGAPlayerNavRateTagKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        }
         HGAApplyTypography(bar);
         if(detailNavTitle && ![detailNavTitle isDescendantOfView:bar])HGAApplyTypography(detailNavTitle);
+        if(rate && ![rate isDescendantOfView:bar])HGAApplyTypography(rate);
         if(!HGAppearanceEnabled() || !HGAppearanceFlag(@"player.controlsGlass")) {
             HGAPlayerChromeTargets(component,nil,nil);return;
         }
@@ -934,9 +944,8 @@ static void HGAApplyPlayerNavigation(id component) {
         CGRect title=HGAPlayerNavigationContent(compNavTitle,bar);
         if(CGRectIsNull(title))title=HGAPlayerNavigationContent(detailNavTitle,bar);
         CGRect left=CGRectIsNull(backInk) ? CGRectNull : CGRectUnion(backInk,title);
-        UIView *rate=HGAViewGetter(component,"playRateView",bar);
         CGRect rateInk=rate ? CGRectUnion(HGAPlayerNavigationContent(HGAViewGetter(component,"playRateImgView",rate),bar),
-            HGAPlayerNavigationContent(HGAViewGetter(component,"playRateLabel",rate),bar)) : CGRectNull;
+            HGAPlayerNavigationContent(rateLabel,bar)) : CGRectNull;
         if(CGRectIsNull(rateInk))rateInk=HGAPlayerNavigationContent(rate,bar);
         UIView *more=HGAViewGetter(component,"moreBtn",bar);
         CGRect moreInk=HGAPlayerNavigationContent(more,bar);

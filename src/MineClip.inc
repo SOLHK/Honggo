@@ -65,6 +65,7 @@
 @end
 static char HGMineClipKey;
 static char HGMineBottomExtensionKey;
+static char HGMineBottomExtensionMaskKey;
 static UIColor *HGMineOpaqueSurfaceColor(UIView *view) {
     if (!view || view.hidden || view.alpha < 0.9) return nil;
     UIColor *color = view.backgroundColor;
@@ -108,7 +109,7 @@ static void HGUpdateMineBottomExtension(UIScrollView *scroll, UIView *root, UIVi
     CGFloat rootMaxY = CGRectGetMaxY(root.bounds);
     CGFloat rootW = CGRectGetWidth(root.bounds);
     if (CGRectGetMinY(tabsInRoot) >= rootMaxY - 2.0 || rootW < 100.0) {
-        if (ext) ext.hidden = YES;
+        if (ext && !ext.hidden) ext.hidden = YES;
         return;
     }
     // Paint a non-interactive surface extension on root right below scroll
@@ -120,7 +121,7 @@ static void HGUpdateMineBottomExtension(UIScrollView *scroll, UIView *root, UIVi
         MIN(CGRectGetMaxY(tabsInRoot), CGRectGetMaxY(scroll.frame)) - 2.0);
     CGFloat extH = rootMaxY - extTop;
     if (extH <= 1.0) {
-        if (ext) ext.hidden = YES;
+        if (ext && !ext.hidden) ext.hidden = YES;
         return;
     }
     if (!ext) {
@@ -130,9 +131,29 @@ static void HGUpdateMineBottomExtension(UIScrollView *scroll, UIView *root, UIVi
         ext.accessibilityElementsHidden = YES;
         objc_setAssociatedObject(scroll, &HGMineBottomExtensionKey, ext, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    ext.hidden = NO;
-    CGRect frame = CGRectMake(0, extTop, rootW, extH);
+    // Keep ext's UIView frame stationary at root bounds so scrolling never
+    // mutates a direct subview frame of SSMine737KMPRootView (which would
+    // trigger setNeedsLayout / viewDidLayoutSubviews on every scroll frame).
+    // Track the live top edge purely via a CALayer mask inside CATransaction.
+    CGRect frame = CGRectMake(0, 0, rootW, rootMaxY);
     if (!CGRectEqualToRect(ext.frame, frame)) ext.frame = frame;
+    CAShapeLayer *extMask = objc_getAssociatedObject(ext, &HGMineBottomExtensionMaskKey);
+    if (!extMask) {
+        extMask = [CAShapeLayer layer];
+        extMask.fillColor = UIColor.blackColor.CGColor;
+        objc_setAssociatedObject(ext, &HGMineBottomExtensionMaskKey, extMask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGRect maskRect = CGRectMake(0, extTop, rootW, extH);
+    if (!CGRectEqualToRect(extMask.frame, maskRect)) {
+        BOOL resize = !CGSizeEqualToSize(extMask.bounds.size, maskRect.size) || !extMask.path;
+        extMask.frame = maskRect;
+        if (resize) {
+            CGPathRef path = CGPathCreateWithRect((CGRect){CGPointZero, maskRect.size}, NULL);
+            extMask.path = path; CGPathRelease(path);
+        }
+    }
+    if (ext.layer.mask != extMask) ext.layer.mask = extMask;
+    if (ext.hidden) ext.hidden = NO;
     UIColor *surfaceColor = HGMineTabSurfaceColor(tabs, leaf);
     if (![ext.backgroundColor isEqual:surfaceColor]) ext.backgroundColor = surfaceColor;
     if (ext.superview != root) [root insertSubview:ext belowSubview:scroll];
@@ -285,7 +306,7 @@ static void HGApplyMineClip(UIScrollView *scroll) {
         if (![active containsObject:view]) { [[records objectForKey:view] restore:view]; [records removeObjectForKey:view]; }
     }
     HGUpdateMineBottomExtension(scroll, root, mineTabs, mineLeaf, eligible);
-    if (mineOwner) {
+    if (mineOwner && !scroll.dragging && !scroll.decelerating) {
         UIView *bar = HGView(HGContainingTabController(mineOwner), "customTabBar");
         if ([bar isKindOfClass:HGTabBarClass] && bar.window && !bar.hidden && (bar.layer.mask || bar.clipsToBounds))
             HGRefreshBar(bar);

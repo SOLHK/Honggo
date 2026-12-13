@@ -87,6 +87,7 @@ BOOL HGIsEnabled(HGFeature feature) {
 }
 
 NSString *const HGSidebarGameChanged = @"Honggo.sidebarGameChanged";
+NSString *const HGFeaturePreferencesChanged = @"Honggo.featurePreferencesChanged";
 
 BOOL HGSetEnabled(HGFeature feature, BOOL enabled) {
     if (feature==HGGlass || feature==HGGlassControls) {
@@ -94,12 +95,15 @@ BOOL HGSetEnabled(HGFeature feature, BOOL enabled) {
     }
     NSString *key = HGPreferenceKey(feature);
     if (!key) return NO;
-    BOOL refresh=NO;
+    BOOL refresh=NO, changed=NO;
     @synchronized (HGPreferenceLock()) {
-        if (feature==HGSidebarGameCenter) refresh=[NSUserDefaults.standardUserDefaults boolForKey:key]!=enabled;
+        BOOL previous=[NSUserDefaults.standardUserDefaults boolForKey:key];
+        changed=previous!=enabled;
+        if (feature==HGSidebarGameCenter) refresh=changed;
         [NSUserDefaults.standardUserDefaults setBool:enabled forKey:key];
     }
     if (refresh) [NSNotificationCenter.defaultCenter postNotificationName:HGSidebarGameChanged object:nil];
+    if (changed) [NSNotificationCenter.defaultCenter postNotificationName:HGFeaturePreferencesChanged object:nil];
     return YES;
 }
 
@@ -202,18 +206,22 @@ BOOL HGPreferencesApply(NSDictionary<NSString *, NSNumber *> *features, NSError 
         if (validated[@"glass"].boolValue) appearance[@"dock.enabled"]=@YES;
         if (!HGAppearanceApply(appearance, error)) return NO;
     }
-    BOOL refresh=NO;
+    BOOL refresh=NO, changed=NO;
     @synchronized (HGPreferenceLock()) {
         for (NSString *identifier in validated) {
             HGFeature feature = HGFeatureForIdentifier(identifier);
             if (feature==HGGlass || feature==HGGlassControls) continue;
-            if (feature==HGSidebarGameCenter)
-                refresh=HGIsEnabled(feature)!=validated[identifier].boolValue;
-            [NSUserDefaults.standardUserDefaults setBool:validated[identifier].boolValue
+            BOOL nextValue=validated[identifier].boolValue;
+            if (HGIsEnabled(feature)!=nextValue) {
+                changed=YES;
+                if (feature==HGSidebarGameCenter) refresh=YES;
+            }
+            [NSUserDefaults.standardUserDefaults setBool:nextValue
                 forKey:HGPreferenceKey(feature)];
         }
     }
     if (refresh) [NSNotificationCenter.defaultCenter postNotificationName:HGSidebarGameChanged object:nil];
+    if (changed) [NSNotificationCenter.defaultCenter postNotificationName:HGFeaturePreferencesChanged object:nil];
     return YES;
 }
 
@@ -245,4 +253,5 @@ void HGPreferencesReset(void) {
         refresh=sidebarBefore!=HGIsEnabled(HGSidebarGameCenter);
     }
     if (refresh) [NSNotificationCenter.defaultCenter postNotificationName:HGSidebarGameChanged object:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:HGFeaturePreferencesChanged object:nil];
 }
