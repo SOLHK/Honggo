@@ -762,12 +762,20 @@ static void RunEpisodeGlassChecks(UIView *root) {
         // mutationCount to 0 on every width alternation, and must cleanly survive 6+ iPad rotations.
         id savedOscDockEnabled=HGAppearanceValue(@"dock.enabled");
         id savedOscDockW=HGAppearanceValue(@"dock.width");
+        id savedOscExtra=HGAppearanceValue(@"dock.extra");
+        id savedOscHideHome=HGAppearanceValue(@"dock.hide.home");
+        id savedOscHideTheater=HGAppearanceValue(@"dock.hide.theater");
         id savedOscHideStore=HGAppearanceValue(@"dock.hide.store");
+        id savedOscHideMine=HGAppearanceValue(@"dock.hide.mine");
         id savedOscMatch=HGAppearanceValue(@"player.episodeDockWidth");
         BOOL oscApplied=HGAppearanceApply(@{
             @"dock.enabled":@YES,
             @"dock.width":@0.55,
+            @"dock.extra":@NO,
+            @"dock.hide.home":@NO,
+            @"dock.hide.theater":@NO,
             @"dock.hide.store":@YES,
+            @"dock.hide.mine":@NO,
             @"player.episodeDockWidth":@YES,
             @"player.episodeGlass":@YES
         },nil);
@@ -861,7 +869,11 @@ static void RunEpisodeGlassChecks(UIView *root) {
         HGAppearanceApply(@{
             @"dock.enabled":savedOscDockEnabled ?: @YES,
             @"dock.width":savedOscDockW ?: @(HGADockDefaultWidth),
+            @"dock.extra":savedOscExtra ?: @NO,
+            @"dock.hide.home":savedOscHideHome ?: @NO,
+            @"dock.hide.theater":savedOscHideTheater ?: @NO,
             @"dock.hide.store":savedOscHideStore ?: @NO,
+            @"dock.hide.mine":savedOscHideMine ?: @NO,
             @"player.episodeDockWidth":savedOscMatch ?: @NO
         },nil);
         if([root.nextResponder isKindOfClass:SSTabBarController.class]) {
