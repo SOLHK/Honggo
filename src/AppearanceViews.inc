@@ -657,7 +657,7 @@ static void HGAApplyAdaptiveControlInk(UIView *view,UIUserInterfaceStyle appeara
     }
     if(!state.adaptiveInk)state.adaptiveInk=[NSMapTable weakToStrongObjectsMapTable];
     NSHashTable<UIView *> *seen=[NSHashTable weakObjectsHashTable];
-    for(UIView *node in HGADescendants(view,28)) {
+    for(UIView *node in HGADescendants(view,64)) {
         if([node isKindOfClass:UILabel.class]) {
             UILabel *label=(UILabel *)node;
             HGAAdaptiveInkEntry *entry=[state.adaptiveInk objectForKey:label];

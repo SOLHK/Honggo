@@ -657,6 +657,9 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
 
 @interface HGAMineShortcutFixture : NSObject
 @property(nonatomic,copy) NSString *title;
+@property(nonatomic,copy) NSString *subtitle;
+@property(nonatomic,copy) NSString *backgroundPic;
+@property(nonatomic,copy) NSString *imageUrl;
 @end
 @implementation HGAMineShortcutFixture @end
 
@@ -1910,6 +1913,36 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceSet(@"mine.hide.shortcut.games",@NO,nil);
     HGAppearanceSet(@"mine.hide.shortcut.more",@NO,nil);
     Check([functions.getFunctionSnapshot isEqual:items],@"Mine restores the original function card ordering");
+
+    // 1.8.2 Mine shortcut promotional banner/card filter (e.g., 破200万预约 / 周末更多好剧 > / 周末追剧社):
+    HGAMineShortcutFixture *promoReserve=[HGAMineShortcutFixture new];
+    promoReserve.title=@"破200万预约";
+    promoReserve.subtitle=@"周末更多好剧 >";
+    HGAMineShortcutFixture *promoText=[HGAMineShortcutFixture new];
+    promoText.title=@"周末追剧社";
+    promoText.subtitle=@"破200万预约 周末更多好剧 >";
+    HGAMineShortcutFixture *promoBanner=[HGAMineShortcutFixture new];
+    promoBanner.title=@"";
+    promoBanner.backgroundPic=@"https://example.invalid/weekend-banner.png";
+    HGAMineShortcutFixture *promoImageOnly=[HGAMineShortcutFixture new];
+    promoImageOnly.title=@"";
+    promoImageOnly.imageUrl=@"https://example.invalid/weekend-drama-card.png";
+    HGAMineShortcutFixture *welfare=[HGAMineShortcutFixture new];
+    welfare.title=@"福利";
+    welfare.subtitle=@"去领取";
+    NSArray *mixedMineItems=@[promoReserve,promoText,promoBanner,promoImageOnly,welfare,items[0],items[1],items[5]];
+    functions.items=mixedMineItems;
+    BOOL savedMkt=HGIsEnabled(HGMarketing),savedFeed=HGIsEnabled(HGFeed),savedEcom=HGIsEnabled(HGEcommerce);
+    HGSetEnabled(HGMarketing,YES);
+    NSArray *filteredPromoSnap=functions.getFunctionSnapshot;
+    BOOL promoFiltered=[filteredPromoSnap isEqual:@[welfare,items[0],items[1],items[5]]] &&
+        [functions.functionItems isEqual:mixedMineItems];
+    HGSetEnabled(HGMarketing,NO);HGSetEnabled(HGFeed,NO);HGSetEnabled(HGEcommerce,NO);
+    BOOL promoRestored=[functions.getFunctionSnapshot isEqual:mixedMineItems];
+    HGSetEnabled(HGMarketing,savedMkt);HGSetEnabled(HGFeed,savedFeed);HGSetEnabled(HGEcommerce,savedEcom);
+    functions.items=items;
+    Check(promoFiltered && promoRestored,
+        @"Mine filters promotional shortcut cards like 破200万预约/周末更多好剧 and banner items while preserving standard shortcuts and restoring when ad switches are off");
 
     SSMineWorksKMPPublishEntranceController *publish=[SSMineWorksKMPPublishEntranceController new];
     publish.hostView=[UIView new];publish.publishButton=[UIButton new];

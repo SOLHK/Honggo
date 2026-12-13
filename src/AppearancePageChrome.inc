@@ -243,7 +243,7 @@ static void HGAApplyFinderMaterial(UIView *target,CGRect frame,BOOL shortcut) {
 @implementation HGAPageChromeIcon @end
 static char HGAPageChromeIconKey, HGAPageChromeIconsKey;
 
-static void HGAApplyPageChromeIcons(UIView *owner,NSArray<UIView *> *candidates) {
+static void HGAApplyPageChromeIconsForStyle(UIView *owner,NSArray<UIView *> *candidates,UIUserInterfaceStyle style) {
     NSHashTable<UIImageView *> *previous=objc_getAssociatedObject(owner,&HGAPageChromeIconsKey);
     for(UIImageView *icon in previous) {
         if([candidates containsObject:icon])continue;
@@ -253,8 +253,7 @@ static void HGAApplyPageChromeIcons(UIView *owner,NSArray<UIView *> *candidates)
         objc_setAssociatedObject(icon,&HGAPageChromeIconKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [previous removeAllObjects];
-    UIColor *desired=HGAAdaptivePageStyle(HGAOwner(owner),owner)==UIUserInterfaceStyleDark ?
-        UIColor.whiteColor : UIColor.labelColor;
+    UIColor *desired=(style==UIUserInterfaceStyleDark) ? UIColor.whiteColor : UIColor.labelColor;
     for(UIView *candidate in candidates) {
         if(![candidate isKindOfClass:UIImageView.class])continue;
         UIImageView *icon=(UIImageView *)candidate;
@@ -278,6 +277,9 @@ static void HGAApplyPageChromeIcons(UIView *owner,NSArray<UIView *> *candidates)
         if(![icon.tintColor isEqual:desired])icon.tintColor=desired;
         if(icon.image!=state.templateImage)icon.image=state.templateImage;
     }
+}
+static void HGAApplyPageChromeIcons(UIView *owner,NSArray<UIView *> *candidates) {
+    HGAApplyPageChromeIconsForStyle(owner,candidates,HGAAdaptivePageStyle(HGAOwner(owner),owner));
 }
 
 static char HGAHistoryCellLayersKey;
@@ -913,16 +915,95 @@ static id HGAMineSidebarSnapshot(UIViewController *owner,SEL cmd,id depend) {
     return filtered;
 }
 
-static NSArray *HGAMineFunctionItems(id owner,SEL cmd) {
-    NSArray *items=((id (*)(id,SEL))HGAOriginalMineFunctionItems)(owner,cmd);
-    if(!HGAMineSnapshotInFlight || ![items isKindOfClass:NSArray.class])return items;
+static BOOL HGAMineBlocksPromotionCards(void) {
+    return HGIsEnabled(HGMarketing) || HGIsEnabled(HGFeed) || HGIsEnabled(HGEcommerce);
+}
+
+static BOOL HGAMineShortcutIsPromotion(id item) {
+    if(!item)return NO;
+    NSString *title=HGReadObjectGetter(item,"title");
+    if([title isKindOfClass:NSString.class] && HGAMineShortcutKey(title))return NO;
+    static NSSet<NSString *> *safeTitles;
+    static dispatch_once_t safeOnce;
+    dispatch_once(&safeOnce,^{
+        safeTitles=[NSSet setWithArray:@[@"福利",@"提现",@"红包",@"金币",@"下载",@"我的下载",
+            @"钱包",@"我的钱包",@"会员",@"会员中心",@"预约",@"我的预约",@"评论",@"我的评论",
+            @"设置",@"扫一扫",@"看剧偏好",@"时间管理",@"用户反馈",@"添加好友",@"分享主页",@"创作者中心"]];
+    });
+    if([title isKindOfClass:NSString.class] && [safeTitles containsObject:title])return NO;
+    NSMutableArray<NSString *> *texts=[NSMutableArray array];
+    const char *textGetters[]={"title","subtitle","subTitle","desc","descriptionText","tagText","badgeText","buttonText"};
+    for(NSUInteger i=0;i<sizeof(textGetters)/sizeof(textGetters[0]);i++) {
+        id val=HGReadObjectGetter(item,textGetters[i]);
+        if([val isKindOfClass:NSString.class] && [(NSString *)val length])[texts addObject:val];
+    }
+    static NSArray<NSString *> *promoMarkers;
+    static dispatch_once_t promoOnce;
+    dispatch_once(&promoOnce,^{
+        promoMarkers=@[@"周末追剧社",@"追剧社",@"更多好剧",@"万预约",@"预约好剧",@"周末好剧",
+            @"续作回归",@"好剧抢先",@"狂欢季",@"热播好剧",@"大促"];
+    });
+    for(NSString *txt in texts) {
+        for(NSString *marker in promoMarkers) {
+            if([txt containsString:marker])return YES;
+        }
+    }
+    BOOL emptyTitle=![title isKindOfClass:NSString.class] || !title.length;
+    const char *bannerGetters[]={"backgroundPic","bannerUrl","bannerImageUrl","bgImageUrl",
+        "bgPic","bgUrl","backgroundUrl","backgroundImageUrl","activityImageUrl","cardBgUrl",
+        "bannerPic","lightBgUrl","darkBgUrl","posterUrl","coverUrl"};
+    for(NSUInteger i=0;i<sizeof(bannerGetters)/sizeof(bannerGetters[0]);i++) {
+        id val=HGReadObjectGetter(item,bannerGetters[i]);
+        if([val isKindOfClass:NSString.class] && [(NSString *)val length])return YES;
+    }
+    if(emptyTitle) {
+        const char *routeGetters[]={"schema","url","jumpUrl","routeUrl","actionUrl","id","itemId","identifier","iconUrl","imageUrl","picUrl"};
+        for(NSUInteger i=0;i<sizeof(routeGetters)/sizeof(routeGetters[0]);i++) {
+            id val=HGReadObjectGetter(item,routeGetters[i]);
+            if(![val isKindOfClass:NSString.class] || ![(NSString *)val length])continue;
+            NSString *lower=[(NSString *)val lowercaseString];
+            if([lower containsString:@"promo"] || [lower containsString:@"activity"] ||
+               [lower containsString:@"weekend"] || [lower containsString:@"banner"] ||
+               [lower containsString:@"campaign"] || [lower containsString:@"reserve"] ||
+               [lower containsString:@"operation"] || [lower containsString:@"http://"] ||
+               [lower containsString:@"https://"])return YES;
+        }
+    }
+    if(![item isKindOfClass:UIResponder.class]) {
+        NSString *desc=[item description];
+        if([desc isKindOfClass:NSString.class] && desc.length) {
+            for(NSString *marker in promoMarkers) {
+                if([desc containsString:marker])return YES;
+            }
+            if(emptyTitle) {
+                NSString *lower=desc.lowercaseString;
+                if([lower containsString:@"banner"] || [lower containsString:@"promo"] ||
+                   [lower containsString:@"activity"] || [lower containsString:@"weekend"] ||
+                   [lower containsString:@"campaign"])return YES;
+            }
+        }
+    }
+    return NO;
+}
+
+static NSArray *HGAFilterMineFunctionList(NSArray *items) {
+    if(![items isKindOfClass:NSArray.class])return items;
     if(HGAppearanceFlag(@"mine.hide.shortcut.row"))return @[];
+    BOOL filterPromos=HGAMineBlocksPromotionCards();
     NSMutableArray *visible=[NSMutableArray arrayWithCapacity:items.count];
     for(id item in items) {
         NSString *key=HGAMineShortcutKey(HGReadObjectGetter(item,"title"));
-        if(!key || !HGAppearanceFlag([@"mine.hide.shortcut." stringByAppendingString:key]))[visible addObject:item];
+        if(key && HGAppearanceFlag([@"mine.hide.shortcut." stringByAppendingString:key]))continue;
+        if(!key && filterPromos && HGAMineShortcutIsPromotion(item))continue;
+        [visible addObject:item];
     }
     return visible.count==items.count ? items : visible;
+}
+
+static NSArray *HGAMineFunctionItems(id owner,SEL cmd) {
+    NSArray *items=((id (*)(id,SEL))HGAOriginalMineFunctionItems)(owner,cmd);
+    if(!HGAMineSnapshotInFlight || ![items isKindOfClass:NSArray.class])return items;
+    return HGAFilterMineFunctionList(items);
 }
 
 static id HGAMineFunctionSnapshot(id owner,SEL cmd) {
@@ -930,12 +1011,15 @@ static id HGAMineFunctionSnapshot(id owner,SEL cmd) {
     BOOL previousDots=HGAFilteringMessageDots;
     HGAMineSnapshotInFlight=YES;
     HGAFilteringMessageDots=HGAppearanceFlag(@"chrome.hideMessageRedDot");
+    id snapshot=nil;
     @try {
-        return ((id (*)(id,SEL))HGAOriginalMineFunctionSnapshot)(owner,cmd);
+        snapshot=((id (*)(id,SEL))HGAOriginalMineFunctionSnapshot)(owner,cmd);
     } @finally {
         HGAMineSnapshotInFlight=previous;
         HGAFilteringMessageDots=previousDots;
     }
+    if([snapshot isKindOfClass:NSArray.class])return HGAFilterMineFunctionList((NSArray *)snapshot);
+    return snapshot;
 }
 
 // Compose owns the rows and their actions. Its visibility bridge accepts the
@@ -1410,7 +1494,9 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
             NSUInteger mask=HGAppearanceFlag(@"mine.hide.shortcut.row") ? 1UL<<HGAMineShortcuts().count : 0;
             NSArray *keys=HGAMineShortcuts();
             NSUInteger messageBit=1UL<<(keys.count+1);
+            NSUInteger promoBit=1UL<<(keys.count+2);
             if(HGAppearanceFlag(@"chrome.hideMessageRedDot"))mask|=messageBit;
+            if(HGAMineBlocksPromotionCards())mask|=promoBit;
             for(NSUInteger index=0;index<keys.count;index++)
                 if(HGAppearanceFlag([@"mine.hide.shortcut." stringByAppendingString:keys[index]]))mask|=1UL<<index;
             NSNumber *previous=objc_getAssociatedObject(depend,&HGAMineShortcutMaskKey);
@@ -1695,8 +1781,14 @@ static void HGAApplyNativePageChrome(UIView *view,NSString *name,BOOL enabled) {
         HGAApplyPageChromeTargets(view,enabled && HGAppearanceFlag(@"player.mineGlass") && edit ? @[edit] : nil);
     } else if([name isEqual:@"SSMyUser637JGZoneCell"]) {
         NSString *title=HGAPageChromeLabel(view,"titleLabel");
+        NSString *subtitle=HGAPageChromeLabel(view,"subTitleLabel") ?: HGAPageChromeLabel(view,"subtitleLabel");
         NSString *key=HGAMineShortcutKey(title);
-        BOOL hide=HGAppearanceFlag(@"mine.hide.shortcut.row") ||
+        BOOL promo=!key && HGAMineBlocksPromotionCards() &&
+            ([title containsString:@"周末追剧社"] || [title containsString:@"追剧社"] ||
+             [title containsString:@"更多好剧"] || [title containsString:@"万预约"] ||
+             [subtitle containsString:@"周末追剧社"] || [subtitle containsString:@"更多好剧"] ||
+             [subtitle containsString:@"万预约"]);
+        BOOL hide=HGAppearanceFlag(@"mine.hide.shortcut.row") || promo ||
             (key && HGAppearanceFlag([@"mine.hide.shortcut." stringByAppendingString:key]));
         HGASetHidden(view,hide);
         HGAApplyPageChrome(view,enabled && !hide && HGAppearanceFlag(@"player.mineGlass") && key);
