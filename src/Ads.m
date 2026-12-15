@@ -473,6 +473,17 @@ enum {
     HGGateBucketMask = 255
 };
 
+static inline NSUInteger HGGateSelectorBucket(SEL sel) {
+    const unsigned char *s = (const unsigned char *)sel_getName(sel);
+    if (!s) return 0;
+    uint32_t h = 2166136261u;
+    while (*s) {
+        h ^= (uint32_t)(*s++);
+        h *= 16777619u;
+    }
+    return (NSUInteger)(h & HGGateBucketMask);
+}
+
 static void HGAdDecision(id object, SEL selector, BOOL result) {
     if (!selector || !object) return;
     static atomic_ulong counts[HGGateCount];
@@ -489,12 +500,12 @@ static void HGAdDecision(id object, SEL selector, BOOL result) {
         for (NSInteger i = (NSInteger)HGGateCount - 1; i >= 0; i--) {
             SEL sel = sel_registerName(HGGates[i].selector);
             selectorTable[i] = sel;
-            NSUInteger bucket = (((uintptr_t)sel >> 3) ^ ((uintptr_t)sel >> 11)) & HGGateBucketMask;
+            NSUInteger bucket = HGGateSelectorBucket(sel);
             nextGate[i] = bucketHead[bucket];
             bucketHead[bucket] = (int16_t)i;
         }
     });
-    NSUInteger bucket = (((uintptr_t)selector >> 3) ^ ((uintptr_t)selector >> 11)) & HGGateBucketMask;
+    NSUInteger bucket = HGGateSelectorBucket(selector);
     for (int16_t idx = bucketHead[bucket]; idx >= 0; idx = nextGate[idx]) {
         if (selectorTable[idx] != selector) continue;
         const HGGate *gate = &HGGates[idx];

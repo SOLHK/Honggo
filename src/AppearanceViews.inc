@@ -62,10 +62,11 @@ static BOOL HGAHostExplicitDarkMode(UIView *view,BOOL *isDark) {
         static _Thread_local const void *verifiedCenterMeta;
         static _Thread_local BOOL centerMetaValid;
         Class meta=object_getClass(centerCls);
-        if((const void *)meta!=verifiedCenterMeta) {
+        const void *metaPtr=(__bridge const void *)meta;
+        if(metaPtr!=verifiedCenterMeta) {
             Method cm=class_getInstanceMethod(meta,defaultCenterSel);
             centerMetaValid=(cm && !strcmp(method_getTypeEncoding(cm),"@16@0:8"));
-            verifiedCenterMeta=(const void *)meta;
+            verifiedCenterMeta=metaPtr;
         }
         if(centerMetaValid)center=((id (*)(id,SEL))objc_msgSend)(centerCls,defaultCenterSel);
     }
@@ -74,10 +75,11 @@ static BOOL HGAHostExplicitDarkMode(UIView *view,BOOL *isDark) {
         static _Thread_local const void *verifiedServiceCls;
         static _Thread_local BOOL serviceClsValid;
         Class cCls=object_getClass(center);
-        if((const void *)cCls!=verifiedServiceCls) {
+        const void *cClsPtr=(__bridge const void *)cCls;
+        if(cClsPtr!=verifiedServiceCls) {
             Method sm=class_getInstanceMethod(cCls,getServiceSel);
             serviceClsValid=(sm && !strcmp(method_getTypeEncoding(sm),"@24@0:8@16"));
-            verifiedServiceCls=(const void *)cCls;
+            verifiedServiceCls=cClsPtr;
         }
         if(serviceClsValid)themeManager=((id (*)(id,SEL,Protocol *))objc_msgSend)(center,getServiceSel,adapter);
     }
@@ -85,11 +87,12 @@ static BOOL HGAHostExplicitDarkMode(UIView *view,BOOL *isDark) {
         static _Thread_local const void *verifiedThemeCls;
         static _Thread_local int themeDarkKind; // 0=invalid, 1=BOOL, 2=signed char
         Class tCls=object_getClass(themeManager);
-        if((const void *)tCls!=verifiedThemeCls) {
+        const void *tClsPtr=(__bridge const void *)tCls;
+        if(tClsPtr!=verifiedThemeCls) {
             Method dm=class_getInstanceMethod(tCls,isDarkModeSel);
             const char *enc=dm ? method_getTypeEncoding(dm) : NULL;
             themeDarkKind=!enc ? 0 : (!strcmp(enc,"B16@0:8") ? 1 : (!strcmp(enc,"c16@0:8") ? 2 : 0));
-            verifiedThemeCls=(const void *)tCls;
+            verifiedThemeCls=tClsPtr;
         }
         if(themeDarkKind) {
             BOOL dark=(themeDarkKind==2) ?
