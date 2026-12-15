@@ -8,13 +8,18 @@ static BOOL HGTestPageGlassSurface(UIView *surface,UIView *touchHost) {
     if(@available(iOS 26.0,*)) {
         if(HGTestOpenGlass(surface)) {
             CAShapeLayer *rim=[surface valueForKey:@"contourRimLayer"];
+            CAGradientLayer *dome=[surface valueForKey:@"glassDomeLayer"];
+            CAGradientLayer *meniscus=[surface valueForKey:@"glassMeniscusLayer"];
             UIUserInterfaceStyle effectiveStyle=surface.overrideUserInterfaceStyle!=UIUserInterfaceStyleUnspecified ?
                 surface.overrideUserInterfaceStyle : surface.traitCollection.userInterfaceStyle;
             BOOL expectedRim=(effectiveStyle!=UIUserInterfaceStyleDark) && !UIAccessibilityIsReduceTransparencyEnabled();
             BOOL rimValid=expectedRim ?
                 ([rim isKindOfClass:CAShapeLayer.class] && rim.superlayer==surface.layer &&
-                 !rim.hidden && rim.path!=NULL && CGRectEqualToRect(rim.frame,surface.bounds)) :
-                (rim==nil);
+                 !rim.hidden && rim.path!=NULL && rim.strokeColor==NULL && rim.lineWidth==0.0 &&
+                 rim.shadowRadius>=4.5 && CGRectEqualToRect(rim.frame,surface.bounds) &&
+                 [dome isKindOfClass:CAGradientLayer.class] && dome.superlayer==surface.layer && !dome.hidden &&
+                 [meniscus isKindOfClass:CAGradientLayer.class] && meniscus.superlayer==surface.layer && !meniscus.hidden) :
+                (rim==nil && dome==nil && meniscus==nil);
             if(!touchHost) {
                 return HGTestButtonGlass(surface) && !((UIGlassEffect *)effectView.effect).interactive &&
                     [[surface valueForKey:@"localTouchFeedback"] boolValue] &&
@@ -642,8 +647,27 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
     shortcut.borderView.hidden=NO;
 }
 @end
+@interface SSMine737KMPRootView : UIView @end
+@implementation SSMine737KMPRootView @end
+@interface SSMyUser637NestedContainerScrollView : UIScrollView @end
+@implementation SSMyUser637NestedContainerScrollView @end
+@interface HGAMineGridDataSourceFixture : NSObject <UICollectionViewDataSource>
+@property(nonatomic) NSInteger count;
+@end
+@implementation HGAMineGridDataSourceFixture
+- (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {
+    return self.count;
+}
+- (__kindof UICollectionViewCell *)collectionView:(UICollectionView *)collectionView
+                           cellForItemAtIndexPath:(NSIndexPath *)indexPath {
+    UICollectionViewCell *cell=[collectionView dequeueReusableCellWithReuseIdentifier:@"mineCard" forIndexPath:indexPath];
+    cell.contentView.backgroundColor=UIColor.systemBlueColor;
+    return cell;
+}
+@end
 @interface SSMyUser637TabsView : UIView
 @property(nonatomic,strong) UIButton *searchBtn;
+@property(nonatomic,weak) UIView *currentVCScrollView;
 @end
 @implementation SSMyUser637TabsView @end
 @interface SSVideoFilterPanelEntranceView : UIView
@@ -717,6 +741,8 @@ static id HGACopyMineSidebarFixture(id self,SEL cmd,signed char visible,signed c
 - (void)updateVisibility { self.publishButton.hidden=!self.loggedIn; }
 @end
 @interface SSMine737KMPViewController : UIViewController
+@property(nonatomic,weak) UIScrollView *scrollView;
+@property(nonatomic,weak) UIView *bottomView;
 @property(nonatomic,strong) HGAMineTitleHandleFixture *minePageKMPHandle;
 @property(nonatomic,strong) SSMinePageKMPDepend *minePageKMPDepend;
 @property(nonatomic,strong) HGAMineSidebarSnapshotFixture *sidebarSnapshot;
@@ -2199,7 +2225,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Layout(filter);Layout(mine);
     UIView *mineSearchGlass=Find(mine.searchBtn,material);
     BOOL history=mineSearchGlass && !mine.searchBtn.clipsToBounds && CGAffineTransformIsIdentity(mine.searchBtn.transform) &&
-        mineSearchGlass.frame.size.height==30 && mineSearchGlass.frame.size.width==30 &&
+        mineSearchGlass.frame.size.height==36 && mineSearchGlass.frame.size.width==36 &&
         Find(filter,material) && filter.backgroundView.hidden && Find(edit,material) &&
         Find(all,material) && Find(watched,material) && Find(unwatched,material);
     for (UIView *target in @[mine.searchBtn, filter, edit, all, watched, unwatched]) {
@@ -2216,9 +2242,20 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     // while right Filter | Edit buttons are narrow 30x32 text controls separated by a 0.5pt divider.
     SSMyUser637TabsView *wideMine=[[SSMyUser637TabsView alloc] initWithFrame:CGRectMake(0,240,440,120)];
     [root addSubview:wideMine];
+    FQRJXCategoryTitleView *wideTopTabs=[[FQRJXCategoryTitleView alloc] initWithFrame:CGRectMake(16,16,375,30)];
+    [wideMine addSubview:wideTopTabs];
+    wideMine.searchBtn=[[UIButton alloc] initWithFrame:CGRectMake(399,18.5,25,25)];
+    wideMine.searchBtn.clipsToBounds=YES;
+    [wideMine addSubview:wideMine.searchBtn];
     UIView *wideBar=PageChromeControl(wideMine,CGRectMake(0,50,440,42));
     UIScrollView *wideScroll=[[UIScrollView alloc] initWithFrame:CGRectMake(0,6,331.5,32)];
     wideScroll.clipsToBounds=YES;[wideBar addSubview:wideScroll];
+    UIView *wideLeftFade=[[UIView alloc] initWithFrame:CGRectMake(0,6,16,32)];
+    [wideLeftFade.layer addSublayer:[CAGradientLayer layer]];
+    [wideBar addSubview:wideLeftFade];
+    UIView *wideRightFade=[[UIView alloc] initWithFrame:CGRectMake(315.5,6,16,32)];
+    [wideRightFade.layer addSublayer:[CAGradientLayer layer]];
+    [wideBar addSubview:wideRightFade];
     SSHGBookStoreCategoryTitleView *wideCats=[[SSHGBookStoreCategoryTitleView alloc] initWithFrame:CGRectMake(0,1,331.5,30)];
     wideCats.clipsToBounds=YES;[wideScroll addSubview:wideCats];
     UICollectionView *wideCollection=[[UICollectionView alloc] initWithFrame:CGRectMake(0,1,331.5,28)
@@ -2254,52 +2291,55 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         wideEdit.frame=CGRectMake(394,6,30,32);
         Layout(wideBar);Layout(wideFilter);Layout(wideCats);Layout(wideMine);
     }
+    UIView *wideSearchPill=Find(wideMine.searchBtn,material);
     UIView *allPill=Find(wideAll,material),*watchedPill=Find(wideWatched,material);
     UIView *filterPill=Find(wideFilter,material),*editPill=Find(wideEdit,material);
-    CGRect allInScroll=[allPill convertRect:allPill.bounds toView:wideScroll];
     CGRect filterInBar=[filterPill convertRect:filterPill.bounds toView:wideBar];
     CGRect editInBar=[editPill convertRect:editPill.bounds toView:wideBar];
-    BOOL rimsClosedAndUnclipped=YES;
+    BOOL genuine3DGlass=YES;
     if(@available(iOS 26.0,*)) {
         if(HGTestOpenGlass(allPill)) {
-            for(UIView *pill in @[allPill,watchedPill,filterPill,editPill]) {
+            for(UIView *pill in @[wideSearchPill,allPill,watchedPill,filterPill,editPill]) {
                 CAShapeLayer *rim=[pill valueForKey:@"contourRimLayer"];
-                CGRect pathBox=(rim && rim.path) ? CGPathGetPathBoundingBox(rim.path) : CGRectZero;
-                CGFloat maxShadowBleed=rim.shadowOffset.height+rim.shadowRadius*1.5;
-                rimsClosedAndUnclipped &= rim!=nil && !rim.hidden && rim.lineWidth>=0.65 && rim.lineWidth<=1.1 &&
-                    CGRectGetMinY(pathBox)<=0.6 && CGRectGetMaxY(pathBox)>=CGRectGetHeight(pill.bounds)-0.6 &&
-                    CGRectGetMinX(pathBox)<=0.6 && CGRectGetMaxX(pathBox)>=CGRectGetWidth(pill.bounds)-0.6 &&
-                    maxShadowBleed<=1.85;
+                CAGradientLayer *dome=[pill valueForKey:@"glassDomeLayer"];
+                CAGradientLayer *meniscus=[pill valueForKey:@"glassMeniscusLayer"];
+                genuine3DGlass &= rim!=nil && !rim.hidden && rim.strokeColor==NULL && rim.lineWidth==0.0 &&
+                    rim.shadowOpacity>=0.09f && rim.shadowRadius>=4.5 && rim.mask!=nil &&
+                    dome!=nil && !dome.hidden && meniscus!=nil && !meniscus.hidden;
             }
-            CAShapeLayer *allRim=[allPill valueForKey:@"contourRimLayer"];
-            CGFloat allBleed=allRim.shadowOffset.height+allRim.shadowRadius*1.5;
-            rimsClosedAndUnclipped &= (CGRectGetMinY(allInScroll)-allRim.shadowRadius*1.5)>=0.0 &&
-                (CGRectGetMaxY(allInScroll)+allBleed)<=CGRectGetHeight(wideScroll.bounds);
         }
     }
-    Check(wideAll.bgLayer.hidden && wideWatched.bgLayer.hidden && rimsClosedAndUnclipped &&
-        wideScroll.clipsToBounds && !wideCats.clipsToBounds && !wideCollection.clipsToBounds &&
+    Check(wideAll.bgLayer.hidden && wideWatched.bgLayer.hidden && genuine3DGlass &&
+        CGRectEqualToRect(wideTopTabs.frame,CGRectMake(16,9.5,375,30)) &&
+        CGRectEqualToRect(wideMine.searchBtn.frame,CGRectMake(399,12,25,25)) &&
+        CGAffineTransformIsIdentity(wideTopTabs.transform) &&
+        CGAffineTransformIsIdentity(wideMine.searchBtn.transform) &&
+        fabs(CGRectGetWidth(wideSearchPill.frame)-36)<0.01 && fabs(CGRectGetHeight(wideSearchPill.frame)-36)<0.01 &&
+        !wideScroll.clipsToBounds && wideLeftFade.hidden && wideRightFade.hidden &&
+        !wideCats.clipsToBounds && !wideCollection.clipsToBounds &&
         !wideAll.clipsToBounds && !wideAll.contentView.clipsToBounds &&
-        CGRectGetMinY(allInScroll)>=1.8 && CGRectGetMaxY(allInScroll)<=CGRectGetHeight(wideScroll.bounds)-1.8 &&
-        fabs(CGRectGetWidth(allPill.frame)-54)<0.01 && fabs(CGRectGetHeight(allPill.frame)-28)<0.01 &&
-        fabs(CGRectGetWidth(watchedPill.frame)-68)<0.01 && fabs(CGRectGetHeight(watchedPill.frame)-28)<0.01 &&
-        wideDivider.hidden && fabs(CGRectGetWidth(filterInBar)-44)<0.01 && fabs(CGRectGetHeight(filterInBar)-28)<0.01 &&
-        fabs(CGRectGetWidth(editInBar)-44)<0.01 && fabs(CGRectGetHeight(editInBar)-28)<0.01 &&
+        fabs(CGRectGetWidth(allPill.frame)-58)<0.01 && fabs(CGRectGetHeight(allPill.frame)-34)<0.01 &&
+        fabs(CGRectGetWidth(watchedPill.frame)-72)<0.01 && fabs(CGRectGetHeight(watchedPill.frame)-34)<0.01 &&
+        wideDivider.hidden && fabs(CGRectGetWidth(filterInBar)-48)<0.01 && fabs(CGRectGetHeight(filterInBar)-34)<0.01 &&
+        fabs(CGRectGetWidth(editInBar)-48)<0.01 && fabs(CGRectGetHeight(editInBar)-34)<0.01 &&
+        HGTestPageGlassSurface(wideSearchPill,wideMine.searchBtn) &&
         HGTestPageGlassSurface(allPill,wideAll) && HGTestPageGlassSurface(watchedPill,wideWatched) &&
         HGTestPageGlassSurface(filterPill,wideFilter) && HGTestPageGlassSurface(editPill,wideEdit) &&
         CGAffineTransformIsIdentity(wideFilter.transform) && CGAffineTransformIsIdentity(wideEdit.transform) &&
         CGRectEqualToRect(wideFilter.frame,CGRectMake(339.5,6,30,32)) &&
         CGRectEqualToRect(wideEdit.frame,CGRectMake(394,6,30,32)) &&
-        CGRectGetMinX(filterInBar)>=CGRectGetMaxX(wideScroll.frame)+0.5 &&
         CGRectGetMinX(editInBar)>=CGRectGetMaxX(filterInBar)+6.0,
-        @"wide Mine history unclips inner cell/collection rims inside the 32pt strip and shapes Filter/Edit into 28pt capsules without transform drift");
+        @"wide Mine lifts non-glass header text tabs upward, enlarges search to 36pt and History capsules to 34pt 3D Liquid Glass without plastic stroke or strip clipping");
     HGAppearanceSet(@"player.mineGlass",@NO,nil);
     Check(!wideAll.bgLayer.hidden && !wideWatched.bgLayer.hidden && !wideDivider.hidden &&
+        CGRectEqualToRect(wideTopTabs.frame,CGRectMake(16,16,375,30)) &&
+        CGRectEqualToRect(wideMine.searchBtn.frame,CGRectMake(399,18.5,25,25)) &&
+        wideScroll.clipsToBounds && !wideLeftFade.hidden && !wideRightFade.hidden &&
         wideCats.clipsToBounds && wideCollection.clipsToBounds && wideAll.clipsToBounds && wideAll.contentView.clipsToBounds &&
         CGAffineTransformIsIdentity(wideFilter.transform) && CGAffineTransformIsIdentity(wideEdit.transform) &&
         CGRectEqualToRect(wideFilter.frame,CGRectMake(339.5,6,30,32)) &&
         CGRectEqualToRect(wideEdit.frame,CGRectMake(394,6,30,32)) && !Find(wideMine,material),
-        @"disabling Mine glass restores history cell bgLayers, inner clipping, divider and native Filter/Edit frames");
+        @"disabling Mine glass restores header tab/search frames, edge fades, strip clipping, cell bgLayers, divider and native Filter/Edit frames");
     HGAEnsureNightThemeCenterRegistered();
     UIColor *darkHistoryGray=[UIColor colorWithWhite:0.16 alpha:1];
     UIColor *darkEditBlack=[UIColor colorWithWhite:0.10 alpha:1];
@@ -2316,6 +2356,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Layout(wideAll);Layout(wideWatched);Layout(wideEdit);
     UIView *nightAllPill=Find(wideAll,material),*nightFilterPill=Find(wideFilter,material),*nightEditPill=Find(wideEdit,material);
     BOOL nightRimsCleared=![nightAllPill valueForKey:@"contourRimLayer"] &&
+        ![nightAllPill valueForKey:@"glassDomeLayer"] && ![nightAllPill valueForKey:@"glassMeniscusLayer"] &&
         ![nightFilterPill valueForKey:@"contourRimLayer"] &&
         ![nightEditPill valueForKey:@"contourRimLayer"];
     CGFloat watchedNightWhite=0,editNightWhite=0;
@@ -2342,6 +2383,59 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceSet(@"dock.material",prevDockMaterial,nil);
     HGAppearanceLayoutDock(bar,host);
     HGAppearanceSet(@"player.mineGlass",@YES,nil);[wideMine removeFromSuperview];
+
+    // 7.4.7 Mine -> History scrolling bottom white-mask regression: when outer
+    // header collapses (tabs at y=106, inner 689pt UICollectionView at win_y=198..887
+    // inside 956pt SSMine737KMPRootView), cells in win_y=887..956 behind the Dock
+    // must stay mounted and unhidden during up/down scrolling without resizing grid.
+    SSMine737KMPViewController *scrollMineVC=[SSMine737KMPViewController new];
+    SSMine737KMPRootView *scrollMineRoot=[[SSMine737KMPRootView alloc] initWithFrame:CGRectMake(0,0,440,956)];
+    scrollMineVC.view=scrollMineRoot;
+    [host addChildViewController:scrollMineVC];
+    [root insertSubview:scrollMineRoot belowSubview:bar];
+    [scrollMineVC didMoveToParentViewController:host];
+    SSMyUser637NestedContainerScrollView *mineOuterScroll=[[SSMyUser637NestedContainerScrollView alloc]
+        initWithFrame:CGRectMake(0,0,440,872)];
+    mineOuterScroll.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+    mineOuterScroll.contentSize=CGSizeMake(440,2400);
+    mineOuterScroll.clipsToBounds=YES;
+    scrollMineVC.scrollView=mineOuterScroll;
+    [scrollMineRoot addSubview:mineOuterScroll];
+    SSMyUser637TabsView *pinnedTabs=[[SSMyUser637TabsView alloc] initWithFrame:CGRectMake(0,106,440,781)];
+    pinnedTabs.clipsToBounds=YES;
+    scrollMineVC.bottomView=pinnedTabs;
+    [mineOuterScroll addSubview:pinnedTabs];
+    UIView *historySubVCView=[[UIView alloc] initWithFrame:CGRectMake(0,92,440,689)];
+    [pinnedTabs addSubview:historySubVCView];
+    UICollectionViewFlowLayout *historyGridLayout=[UICollectionViewFlowLayout new];
+    historyGridLayout.scrollDirection=UICollectionViewScrollDirectionVertical;
+    historyGridLayout.itemSize=CGSizeMake(130,234);
+    historyGridLayout.minimumLineSpacing=14;
+    historyGridLayout.minimumInteritemSpacing=9;
+    historyGridLayout.sectionInset=UIEdgeInsetsMake(11,16,0,16);
+    UICollectionView *historyGrid=[[UICollectionView alloc] initWithFrame:historySubVCView.bounds
+        collectionViewLayout:historyGridLayout];
+    historyGrid.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+    historyGrid.contentInset=UIEdgeInsetsMake(0,0,80,0);
+    historyGrid.clipsToBounds=YES;
+    [historyGrid registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"mineCard"];
+    HGAMineGridDataSourceFixture *gridDS=[HGAMineGridDataSourceFixture new];
+    gridDS.count=18;
+    historyGrid.dataSource=gridDS;
+    [historySubVCView addSubview:historyGrid];
+    pinnedTabs.currentVCScrollView=historyGrid;
+    [historyGrid reloadData];
+    [mineOuterScroll layoutSubviews];
+    [historyGrid setContentOffset:CGPointMake(0,38) animated:NO];
+    [historyGrid layoutIfNeeded];
+    // Row 3 (items 9..11) starts at y = 11 + 3*(234+14) = 755 (> 38+689 = 727, win_y = 198+755-38 = 915 < 956)
+    UICollectionViewCell *dockBehindCell=[historyGrid cellForItemAtIndexPath:[NSIndexPath indexPathForItem:9 inSection:0]];
+    Check(CGRectEqualToRect(historyGrid.frame,CGRectMake(0,0,440,689)) &&
+        !historyGrid.clipsToBounds && dockBehindCell!=nil && !dockBehindCell.hidden,
+        @"Mine History UICollectionView mounts and keeps bottom Dock-region cells visible during scrolling without mutating list frame");
+    [scrollMineRoot removeFromSuperview];
+    [scrollMineVC willMoveToParentViewController:nil];
+    [scrollMineVC removeFromParentViewController];
 
     // 7.4.5.33 Mine profile hierarchy, including the runtime name of the text drawing view.
     SSMine737KMPViewController *profileMine=[SSMine737KMPViewController new];

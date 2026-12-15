@@ -350,10 +350,45 @@ static void HGASetPageChromeUnclipped(UIView *owner,NSArray<UIView *> *candidate
     if(saved && !saved.count)objc_setAssociatedObject(owner,&HGAPageChromeUnclippedKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+static CGFloat HGAHistoryCellCapsuleWidth(UIView *cell,CGFloat baseWidth) {
+    if(baseWidth<=0 || cell.clipsToBounds)return baseWidth;
+    UIView *parent=cell.superview;
+    CGFloat minGap=CGFLOAT_MAX;
+    CGRect myRect=cell.frame;
+    for(UIView *sibling in parent.subviews) {
+        if(sibling==cell || sibling.hidden || ![sibling isKindOfClass:UICollectionViewCell.class])continue;
+        CGRect r=sibling.frame;
+        if(CGRectGetMaxX(r)<=CGRectGetMinX(myRect)+0.5)
+            minGap=MIN(minGap,CGRectGetMinX(myRect)-CGRectGetMaxX(r));
+        else if(CGRectGetMinX(r)>=CGRectGetMaxX(myRect)-0.5)
+            minGap=MIN(minGap,CGRectGetMinX(r)-CGRectGetMaxX(myRect));
+    }
+    if(minGap>=5.5)return baseWidth+2.0;
+    return baseWidth;
+}
+
 static CGFloat HGAHistoryActionCapsuleWidth(UIView *target) {
     CGFloat width=CGRectGetWidth(target.bounds);
-    if(width<=0)return 0;
-    return (!target.clipsToBounds && width<44) ? 44 : width;
+    if(width<=0 || target.clipsToBounds)return width;
+    CGFloat desired=MAX(width,48.0);
+    UIView *toolbar=target.superview;
+    if(toolbar) {
+        CGFloat myMidX=CGRectGetMidX(target.frame);
+        CGFloat minCenterDelta=CGFLOAT_MAX;
+        Class filterCls=NSClassFromString(@"SSVideoFilterPanelEntranceView");
+        Class editCls=NSClassFromString(@"FQReaderSaaSBaseButton");
+        for(UIView *sibling in toolbar.subviews) {
+            if(sibling==target || sibling.hidden)continue;
+            if((filterCls && [sibling isKindOfClass:filterCls]) ||
+               (editCls && [sibling isKindOfClass:editCls])) {
+                CGFloat delta=fabs(CGRectGetMidX(sibling.frame)-myMidX);
+                if(delta>1.0)minCenterDelta=MIN(minCenterDelta,delta);
+            }
+        }
+        if(minCenterDelta<CGFLOAT_MAX)
+            desired=MIN(desired,MAX(width,floor(minCenterDelta-5.5)));
+    }
+    return desired;
 }
 
 static void HGAApplyHistoryGlass(UIView *target,BOOL circle,BOOL enabled) {
@@ -370,34 +405,17 @@ static void HGAApplyHistoryGlass(UIView *target,BOOL circle,BOOL enabled) {
     CGRect frame=enabled ? target.bounds : CGRectZero;
     if(enabled && !CGRectIsEmpty(frame)) {
         if(circle) {
-            CGFloat side=target.clipsToBounds ? MIN(30,MIN(frame.size.width,frame.size.height)) : 30;
+            // Match the 36x36pt top-right Mine menu glass circle for visual balance.
+            CGFloat side=target.clipsToBounds ? MIN(36.0,MIN(frame.size.width,frame.size.height)) : 36.0;
             frame=CGRectInset(frame,(frame.size.width-side)/2,(frame.size.height-side)/2);
         } else {
-            // Keep 2pt vertical breathing room inside the 32pt clipped history
-            // strip so UIGlassEffect's outer specular rim and hairline contour
-            // are never sliced flat, and give right-side 30pt text controls matching 28pt capsules.
-            CGFloat height=isCell ? MIN(28,frame.size.height) : 28;
-            CGFloat width=isCell ? (frame.size.width>=44 ? frame.size.width-2 : frame.size.width) :
+            // Enlarge History filter/action capsules to 34pt height (matching Finder
+            // 34pt controls) with unclipped strip vertical headroom so 3D floating
+            // shadows and curved specular rims are never sliced top or bottom.
+            CGFloat height=target.clipsToBounds ? MIN(34.0,frame.size.height) : 34.0;
+            CGFloat width=isCell ? HGAHistoryCellCapsuleWidth(pressHost,frame.size.width) :
                 HGAHistoryActionCapsuleWidth(target);
             frame=CGRectInset(frame,(frame.size.width-width)/2,(frame.size.height-height)/2);
-            if(isCell && target.window) {
-                UIView *categories=HGAAncestorNamed(pressHost,@"FQRJXCategoryTitleView");
-                UIView *strip=categories.superview;
-                if([strip isKindOfClass:UIScrollView.class] && strip.clipsToBounds &&
-                   CGRectGetHeight(strip.bounds)>=24.0) {
-                    CGFloat minPad=1.75;
-                    CGFloat maxAllowedH=MAX(20.0,CGRectGetHeight(strip.bounds)-minPad*2.0);
-                    if(frame.size.height>maxAllowedH)
-                        frame=CGRectInset(frame,0,(frame.size.height-maxAllowedH)*0.5);
-                    CGRect inStrip=[target convertRect:frame toView:strip];
-                    CGFloat dy=0;
-                    if(CGRectGetMinY(inStrip)<minPad)
-                        dy=minPad-CGRectGetMinY(inStrip);
-                    else if(CGRectGetMaxY(inStrip)>CGRectGetHeight(strip.bounds)-minPad)
-                        dy=(CGRectGetHeight(strip.bounds)-minPad)-CGRectGetMaxY(inStrip);
-                    if(fabs(dy)>0.01)frame.origin.y+=dy;
-                }
-            }
         }
     }
     HGAApplyPageButtonGlass(target,frame,pressHost);
@@ -1726,16 +1744,157 @@ static void HGAUpdateFinderCategories(UIView *categories,BOOL enabled) {
     }
 }
 
+static char HGAHistoryStripMaskKey;
 static void HGAApplyHistoryCategoryClipping(UIView *categories,BOOL enabled) {
     if(!categories)return;
     UIView *wrapper=categories.superview;
+    UIView *toolbar=wrapper.superview;
     BOOL mine=enabled && HGAppearanceFlag(@"player.mineGlass") && HGAAncestorNamed(categories,@"SSMyUser637TabsView");
-    BOOL unclip=mine && wrapper.clipsToBounds && CGRectGetHeight(wrapper.bounds)>=30 &&
-        HGAHistoryFilter(wrapper.superview)!=nil;
+    NSHashTable<UIView *> *existingSaved=objc_getAssociatedObject(categories,&HGAPageChromeUnclippedKey);
+    BOOL wrapperEligible=wrapper && (wrapper.clipsToBounds || [existingSaved containsObject:wrapper]) &&
+        CGRectGetHeight(wrapper.bounds)>=28;
+    BOOL unclip=mine && wrapperEligible && HGAHistoryFilter(toolbar)!=nil;
     UIView *collection=HGAViewGetter(categories,"collectionView",categories);
-    NSMutableArray<UIView *> *views=[NSMutableArray arrayWithObject:categories];
+    NSMutableArray<UIView *> *views=[NSMutableArray array];
+    if(wrapper)[views addObject:wrapper];
+    [views addObject:categories];
     if(collection && collection!=categories)[views addObject:collection];
     HGASetPageChromeUnclipped(categories,unclip ? views : nil);
+
+    CAShapeLayer *stripMask=wrapper ? objc_getAssociatedObject(wrapper,&HGAHistoryStripMaskKey) : nil;
+    CGFloat contentW=0;
+    if([collection isKindOfClass:UIScrollView.class])contentW=((UIScrollView *)collection).contentSize.width;
+    if([wrapper isKindOfClass:UIScrollView.class])contentW=MAX(contentW,((UIScrollView *)wrapper).contentSize.width);
+    BOOL overflowsHorizontally=unclip && wrapper && contentW>CGRectGetWidth(wrapper.bounds)+1.0;
+    if(overflowsHorizontally) {
+        if(!stripMask) {
+            stripMask=[CAShapeLayer layer];
+            stripMask.fillColor=UIColor.blackColor.CGColor;
+            objc_setAssociatedObject(wrapper,&HGAHistoryStripMaskKey,stripMask,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        CGRect maskRect=CGRectMake(wrapper.bounds.origin.x-8.0,wrapper.bounds.origin.y-14.0,
+            CGRectGetWidth(wrapper.bounds)+8.0,CGRectGetHeight(wrapper.bounds)+28.0);
+        if(!CGRectEqualToRect(stripMask.frame,maskRect)) {
+            stripMask.frame=maskRect;
+            stripMask.path=[UIBezierPath bezierPathWithRect:(CGRect){CGPointZero,maskRect.size}].CGPath;
+        }
+        if(wrapper.layer.mask!=stripMask)wrapper.layer.mask=stripMask;
+    } else if(wrapper) {
+        if(stripMask && wrapper.layer.mask==stripMask)wrapper.layer.mask=nil;
+        if(stripMask)objc_setAssociatedObject(wrapper,&HGAHistoryStripMaskKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+
+    // Hide non-interactive edge-fade gradient strips over the non-scrolling
+    // 3-pill History bar so they never slice off the left/right 3D glass shadow.
+    UIView *leftFade=nil,*rightFade=nil;
+    if(unclip && !overflowsHorizontally && toolbar) {
+        for(UIView *sibling in toolbar.subviews) {
+            if(sibling==wrapper || [sibling isKindOfClass:UIControl.class])continue;
+            if(CGRectGetWidth(sibling.bounds)>28.0 || CGRectGetHeight(sibling.bounds)<20.0)continue;
+            BOOL hasGradient=NO;
+            for(CALayer *sub in sibling.layer.sublayers)
+                if([sub isKindOfClass:CAGradientLayer.class]){hasGradient=YES;break;}
+            if(!hasGradient)continue;
+            if(fabs(CGRectGetMinX(sibling.frame)-CGRectGetMinX(wrapper.frame))<=2.0)leftFade=sibling;
+            else if(fabs(CGRectGetMaxX(sibling.frame)-CGRectGetMaxX(wrapper.frame))<=2.0)rightFade=sibling;
+        }
+    }
+    HGAHidePageChromeTarget(categories,@"historyLeftEdgeFade",leftFade);
+    HGAHidePageChromeTarget(categories,@"historyRightEdgeFade",rightFade);
+}
+
+@interface HGAMineHeaderFrameEntry : NSObject
+@property(nonatomic,weak) UIView *superview;
+@property(nonatomic) CGRect originalFrame;
+@property(nonatomic) CGRect appliedFrame;
+@end
+@implementation HGAMineHeaderFrameEntry @end
+static char HGAMineHeaderFramesKey;
+static UIView *HGAMineTopCategoryTitleView(UIView *tabsView) {
+    Class titleCls=NSClassFromString(@"FQRJXCategoryTitleView");
+    if(!tabsView || !titleCls)return nil;
+    const char *getters[]={"categoryTitleView","categoryView","titleView"};
+    for(NSUInteger i=0;i<3;i++) {
+        UIView *cand=HGAViewGetter(tabsView,getters[i],tabsView);
+        if([cand isKindOfClass:titleCls] && [cand isDescendantOfView:tabsView]) {
+            CGRect inTabs=[cand convertRect:cand.bounds toView:tabsView];
+            if(CGRectGetMinY(inTabs)<36.0 && CGRectGetMaxY(inTabs)<=56.0)return cand;
+        }
+    }
+    Class listContainerCls=NSClassFromString(@"FQRJXCategoryListContainerView");
+    for(UIView *sub in tabsView.subviews) {
+        if(listContainerCls && [sub isKindOfClass:listContainerCls])continue;
+        if([sub isKindOfClass:titleCls]) {
+            if(CGRectGetMinY(sub.frame)<36.0 && CGRectGetMaxY(sub.frame)<=56.0)return sub;
+        }
+        if(CGRectGetMaxY(sub.frame)<=56.0) {
+            for(UIView *inner in sub.subviews) {
+                if([inner isKindOfClass:titleCls]) {
+                    CGRect inTabs=[inner convertRect:inner.bounds toView:tabsView];
+                    if(CGRectGetMinY(inTabs)<36.0 && CGRectGetMaxY(inTabs)<=56.0)return inner;
+                }
+            }
+        }
+    }
+    return nil;
+}
+static void HGASyncMineTopHeaderAlignment(UIView *tabsView,UIView *topCategories,UIView *search,BOOL active) {
+    NSMapTable<UIView *,HGAMineHeaderFrameEntry *> *records=objc_getAssociatedObject(tabsView,&HGAMineHeaderFramesKey);
+    NSMutableArray<UIView *> *candidates=[NSMutableArray array];
+    if(active) {
+        if(topCategories)[candidates addObject:topCategories];
+        if(search)[candidates addObject:search];
+    }
+    for(UIView *prev in records.keyEnumerator.allObjects) {
+        if([candidates containsObject:prev])continue;
+        HGAMineHeaderFrameEntry *entry=[records objectForKey:prev];
+        if(prev.superview==entry.superview && CGAffineTransformIsIdentity(prev.transform) &&
+           CGRectEqualToRect(prev.frame,entry.appliedFrame)) {
+            prev.frame=entry.originalFrame;
+        }
+        [records removeObjectForKey:prev];
+    }
+    if(!candidates.count) {
+        if(records && !records.count)
+            objc_setAssociatedObject(tabsView,&HGAMineHeaderFramesKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    if(!records) {
+        records=[NSMapTable weakToStrongObjectsMapTable];
+        objc_setAssociatedObject(tabsView,&HGAMineHeaderFramesKey,records,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    // Lift the low-seated 50pt header text tabs (y=16..46, midY=31) and searchBtn
+    // (y=18.5..43.5, midY=31) upward to midY=24.5 (-6.5pt) so they sit balanced in
+    // the 50pt header with generous breathing room above the 34pt History capsules.
+    const CGFloat targetMidY=24.5;
+    for(UIView *item in candidates) {
+        if(!item.superview || !CGAffineTransformIsIdentity(item.transform))continue;
+        HGAMineHeaderFrameEntry *entry=[records objectForKey:item];
+        CGRect baseFrame=(entry && entry.superview==item.superview && CGRectEqualToRect(item.frame,entry.appliedFrame)) ?
+            entry.originalFrame : item.frame;
+        CGRect baseInTabs=[item.superview convertRect:baseFrame toView:tabsView];
+        CGFloat baseMidY=CGRectGetMidY(baseInTabs);
+        if(baseMidY<=26.0 || CGRectGetMaxY(baseInTabs)>54.0 || CGRectGetHeight(baseFrame)<=0) {
+            if(entry) {
+                if(entry.superview==item.superview && CGRectEqualToRect(item.frame,entry.appliedFrame))
+                    item.frame=entry.originalFrame;
+                [records removeObjectForKey:item];
+            }
+            continue;
+        }
+        CGFloat dy=targetMidY-baseMidY;
+        CGRect desired=CGRectOffset(baseFrame,0,dy);
+        if(!entry) {
+            entry=[HGAMineHeaderFrameEntry new];
+            [records setObject:entry forKey:item];
+        }
+        entry.superview=item.superview;
+        entry.originalFrame=baseFrame;
+        entry.appliedFrame=desired;
+        if(!CGRectEqualToRect(item.frame,desired))item.frame=desired;
+    }
+    if(!records.count)
+        objc_setAssociatedObject(tabsView,&HGAMineHeaderFramesKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static void HGAApplyChannelIndicators(UIView *categories,BOOL enabled) {
@@ -1818,7 +1977,10 @@ static void HGAApplyNativePageChrome(UIView *view,NSString *name,BOOL enabled) {
         HGAApplyPageChrome(view,enabled && !hide && HGAppearanceFlag(@"player.mineGlass") && key);
     } else if([view isKindOfClass:NSClassFromString(@"SSMyUser637TabsView")]) {
         UIView *search=HGAViewGetter(view,"searchBtn",view);
-        BOOL mine=enabled && HGAppearanceFlag(@"player.mineGlass") && search;
+        UIView *topCategories=HGAMineTopCategoryTitleView(view);
+        BOOL mineGlass=enabled && HGAppearanceFlag(@"player.mineGlass");
+        HGASyncMineTopHeaderAlignment(view,topCategories,search,mineGlass);
+        BOOL mine=mineGlass && search!=nil;
         HGAUpdatePageChromeTargets(view,mine ? @[search] : nil);
         HGAApplyHistoryGlass(search,YES,mine);
         UIImageView *icon=[search isKindOfClass:UIButton.class] ? ((UIButton *)search).imageView : nil;

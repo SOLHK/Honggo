@@ -19,6 +19,11 @@ static BOOL HGAUsesNativeGlass(NSString *style) {
 @property(nonatomic) CGFloat materialCornerRadius;
 @property(nonatomic,strong) CALayer *gaussianBackdrop;
 @property(nonatomic,strong) CAShapeLayer *contourRimLayer;
+@property(nonatomic,strong) CAShapeLayer *contourShadowClipLayer;
+@property(nonatomic,strong) CAGradientLayer *glassDomeLayer;
+@property(nonatomic,strong) CAShapeLayer *glassDomeMaskLayer;
+@property(nonatomic,strong) CAGradientLayer *glassMeniscusLayer;
+@property(nonatomic,strong) CAShapeLayer *glassMeniscusMaskLayer;
 @property(nonatomic,weak) UIView *flexTouchHost;
 @property(nonatomic,weak) UIView *trackedFlexHost;
 @property(nonatomic,copy) NSSet<UIGestureRecognizer *> *ownedFlexRecognizers;
@@ -298,14 +303,52 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     BOOL wantsRim=self.lightContourRim && effectiveRimStyle!=UIUserInterfaceStyleDark &&
         !UIAccessibilityIsReduceTransparencyEnabled();
     if(wantsRim) {
-        BOOL created=!self.contourRimLayer;
-        if(created) {
+        BOOL created=!self.contourRimLayer || !self.glassDomeLayer || !self.glassMeniscusLayer;
+        if(!self.contourRimLayer) {
             self.contourRimLayer=[CAShapeLayer layer];
-            self.contourRimLayer.zPosition=1000;
+            self.contourRimLayer.zPosition=-16;
+            self.contourShadowClipLayer=[CAShapeLayer layer];
+            self.contourShadowClipLayer.fillRule=kCAFillRuleEvenOdd;
             _lastRimBounds=CGRectNull;
         }
+        if(!self.glassDomeLayer) {
+            self.glassDomeLayer=[CAGradientLayer layer];
+            self.glassDomeLayer.zPosition=998;
+            self.glassDomeLayer.startPoint=CGPointMake(0.5,0.0);
+            self.glassDomeLayer.endPoint=CGPointMake(0.5,1.0);
+            self.glassDomeLayer.colors=@[
+                (id)[UIColor colorWithWhite:1.0 alpha:0.68].CGColor,
+                (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+                (id)[UIColor colorWithRed:0.08 green:0.12 blue:0.20 alpha:0.012].CGColor,
+                (id)[UIColor colorWithRed:0.07 green:0.11 blue:0.19 alpha:0.044].CGColor
+            ];
+            self.glassDomeLayer.locations=@[@0.0,@0.36,@0.74,@1.0];
+            self.glassDomeMaskLayer=[CAShapeLayer layer];
+            self.glassDomeLayer.mask=self.glassDomeMaskLayer;
+        }
+        if(!self.glassMeniscusLayer) {
+            self.glassMeniscusLayer=[CAGradientLayer layer];
+            self.glassMeniscusLayer.zPosition=999;
+            self.glassMeniscusLayer.startPoint=CGPointMake(0.5,0.0);
+            self.glassMeniscusLayer.endPoint=CGPointMake(0.5,1.0);
+            self.glassMeniscusLayer.colors=@[
+                (id)[UIColor colorWithWhite:1.0 alpha:0.96].CGColor,
+                (id)[UIColor colorWithRed:0.10 green:0.14 blue:0.22 alpha:0.042].CGColor,
+                (id)[UIColor colorWithWhite:1.0 alpha:0.26].CGColor,
+                (id)[UIColor colorWithWhite:1.0 alpha:0.84].CGColor,
+                (id)[UIColor colorWithRed:0.07 green:0.11 blue:0.19 alpha:0.062].CGColor
+            ];
+            self.glassMeniscusLayer.locations=@[@0.0,@0.24,@0.56,@0.86,@1.0];
+            self.glassMeniscusMaskLayer=[CAShapeLayer layer];
+            self.glassMeniscusMaskLayer.fillRule=kCAFillRuleEvenOdd;
+            self.glassMeniscusLayer.mask=self.glassMeniscusMaskLayer;
+        }
         if(self.contourRimLayer.superlayer!=self.layer)
-            [self.layer addSublayer:self.contourRimLayer];
+            [self.layer insertSublayer:self.contourRimLayer atIndex:0];
+        if(self.glassDomeLayer.superlayer!=self.layer)
+            [self.layer addSublayer:self.glassDomeLayer];
+        if(self.glassMeniscusLayer.superlayer!=self.layer)
+            [self.layer addSublayer:self.glassMeniscusLayer];
         CGRect rimBounds=self.bounds;
         CGFloat rimRadius=self.materialCornerRadius>0 ?
             MIN(self.materialCornerRadius,MIN(rimBounds.size.width,rimBounds.size.height)*0.5) :
@@ -317,35 +360,61 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
             _lastRimRadius=rimRadius;
             _lastRimClips=self.clipsToBounds;
             _lastRimNative=native;
-            CGFloat scale=MAX(1.0,self.traitCollection.displayScale);
-            // Over pure #FFFFFF surfaces, UIGlassEffect clamps its top/bottom
-            // horizontal specular highlights to white (zero contrast) while drawing
-            // ~0.14 dark Fresnel arcs only on the left/right vertical curves. Close
-            // the 360-degree capsule with a crisp 2px retina hairline while keeping
-            // the native glass interior clear and shadow bleed strictly < 1.7pt so
-            // 28pt pills inside 32pt scroll strips are never sliced top or bottom.
-            CGFloat strokeW=native ? MAX(0.67,2.0/scale) : MAX(0.75,2.0/scale);
-            CGRect strokeRect=CGRectInset(rimBounds,strokeW*0.5,strokeW*0.5);
-            CGFloat strokeRadius=MAX(0,rimRadius-strokeW*0.5);
-            UIBezierPath *rimPath=[UIBezierPath bezierPathWithRoundedRect:strokeRect cornerRadius:strokeRadius];
-            UIBezierPath *shadowPath=[UIBezierPath bezierPathWithRoundedRect:rimBounds cornerRadius:rimRadius];
+            // Render authentic 3D Liquid Glass depth on #FFFFFF light surfaces
+            // without any flat 2D gray border: an outer-masked diffused floating
+            // elevation shadow lifts the glass lens off white backgrounds, while
+            // an interior specular dome and 1.35pt Fresnel meniscus ring create
+            // curved 3D glass thickness matching iOS 26/27 _UISystemBackgroundView.
+            const CGFloat shadowPad=20.0;
+            CGRect clipFrame=CGRectInset(rimBounds,-shadowPad,-shadowPad);
+            CGRect clipBounds=CGRectMake(0.0,0.0,CGRectGetWidth(clipFrame),CGRectGetHeight(clipFrame));
+            CGRect cutoutRect=CGRectMake(shadowPad,shadowPad,CGRectGetWidth(rimBounds),CGRectGetHeight(rimBounds));
+            UIBezierPath *capsulePath=[UIBezierPath bezierPathWithRoundedRect:rimBounds cornerRadius:rimRadius];
+            UIBezierPath *outerShadowClip=[UIBezierPath bezierPathWithRect:clipBounds];
+            [outerShadowClip appendPath:[UIBezierPath bezierPathWithRoundedRect:cutoutRect cornerRadius:rimRadius]];
+            outerShadowClip.usesEvenOddFillRule=YES;
+            CGFloat ringWidth=MIN(1.35,MIN(rimBounds.size.width,rimBounds.size.height)*0.22);
+            CGRect innerRect=CGRectInset(rimBounds,ringWidth,ringWidth);
+            CGFloat innerRadius=MAX(0.0,rimRadius-ringWidth);
+            UIBezierPath *meniscusRing=[UIBezierPath bezierPathWithRoundedRect:rimBounds cornerRadius:rimRadius];
+            [meniscusRing appendPath:[UIBezierPath bezierPathWithRoundedRect:innerRect cornerRadius:innerRadius]];
+            meniscusRing.usesEvenOddFillRule=YES;
             [CATransaction begin];[CATransaction setDisableActions:YES];
             self.contourRimLayer.frame=rimBounds;
-            self.contourRimLayer.path=rimPath.CGPath;
-            self.contourRimLayer.lineWidth=strokeW;
-            self.contourRimLayer.strokeColor=[UIColor colorWithWhite:0 alpha:(native ? 0.14 : 0.18)].CGColor;
-            self.contourRimLayer.fillColor=(native ? UIColor.clearColor : [UIColor colorWithWhite:0 alpha:0.025]).CGColor;
-            self.contourRimLayer.shadowColor=UIColor.blackColor.CGColor;
-            self.contourRimLayer.shadowOpacity=self.clipsToBounds ? 0.0f : (native ? 0.055f : 0.065f);
-            self.contourRimLayer.shadowRadius=native ? 0.85 : 0.95;
-            self.contourRimLayer.shadowOffset=CGSizeMake(0,native ? 0.35 : 0.40);
-            self.contourRimLayer.shadowPath=shadowPath.CGPath;
+            self.contourRimLayer.path=capsulePath.CGPath;
+            self.contourRimLayer.lineWidth=0.0;
+            self.contourRimLayer.strokeColor=NULL;
+            self.contourRimLayer.fillColor=(native ? UIColor.clearColor : [UIColor colorWithWhite:1.0 alpha:0.18]).CGColor;
+            self.contourRimLayer.shadowColor=[UIColor colorWithRed:0.06 green:0.09 blue:0.16 alpha:1.0].CGColor;
+            self.contourRimLayer.shadowOpacity=self.clipsToBounds ? 0.0f : (native ? 0.115f : 0.125f);
+            self.contourRimLayer.shadowRadius=native ? 5.0 : 5.5;
+            self.contourRimLayer.shadowOffset=CGSizeMake(0.0,native ? 2.0 : 2.2);
+            self.contourRimLayer.shadowPath=capsulePath.CGPath;
+            self.contourShadowClipLayer.fillColor=UIColor.blackColor.CGColor;
+            self.contourShadowClipLayer.frame=clipFrame;
+            self.contourShadowClipLayer.path=outerShadowClip.CGPath;
+            self.contourRimLayer.mask=self.clipsToBounds ? nil : self.contourShadowClipLayer;
             self.contourRimLayer.hidden=NO;
+            self.glassDomeLayer.frame=rimBounds;
+            self.glassDomeMaskLayer.frame=rimBounds;
+            self.glassDomeMaskLayer.path=capsulePath.CGPath;
+            self.glassDomeLayer.hidden=NO;
+            self.glassMeniscusLayer.frame=rimBounds;
+            self.glassMeniscusMaskLayer.frame=rimBounds;
+            self.glassMeniscusMaskLayer.path=meniscusRing.CGPath;
+            self.glassMeniscusLayer.hidden=NO;
             [CATransaction commit];
         }
-    } else if(self.contourRimLayer) {
+    } else if(self.contourRimLayer || self.glassDomeLayer || self.glassMeniscusLayer) {
         [self.contourRimLayer removeFromSuperlayer];
         self.contourRimLayer=nil;
+        self.contourShadowClipLayer=nil;
+        [self.glassDomeLayer removeFromSuperlayer];
+        self.glassDomeLayer=nil;
+        self.glassDomeMaskLayer=nil;
+        [self.glassMeniscusLayer removeFromSuperlayer];
+        self.glassMeniscusLayer=nil;
+        self.glassMeniscusMaskLayer=nil;
         _lastRimBounds=CGRectNull;
     }
     uint64_t key=[self currentMaterialKey];
