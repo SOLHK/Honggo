@@ -352,25 +352,14 @@ static void HGASetPageChromeUnclipped(UIView *owner,NSArray<UIView *> *candidate
 
 static CGFloat HGAHistoryCellCapsuleWidth(UIView *cell,CGFloat baseWidth) {
     if(baseWidth<=0 || cell.clipsToBounds)return baseWidth;
-    UIView *parent=cell.superview;
-    CGFloat minGap=CGFLOAT_MAX;
-    CGRect myRect=cell.frame;
-    for(UIView *sibling in parent.subviews) {
-        if(sibling==cell || sibling.hidden || ![sibling isKindOfClass:UICollectionViewCell.class])continue;
-        CGRect r=sibling.frame;
-        if(CGRectGetMaxX(r)<=CGRectGetMinX(myRect)+0.5)
-            minGap=MIN(minGap,CGRectGetMinX(myRect)-CGRectGetMaxX(r));
-        else if(CGRectGetMinX(r)>=CGRectGetMaxX(myRect)-0.5)
-            minGap=MIN(minGap,CGRectGetMinX(r)-CGRectGetMaxX(myRect));
-    }
-    if(minGap>=5.5)return baseWidth+2.0;
-    return baseWidth;
+    CGFloat trim=baseWidth>=66.0 ? 8.0 : (baseWidth>=54.0 ? 6.0 : 0.0);
+    return baseWidth-trim;
 }
 
 static CGFloat HGAHistoryActionCapsuleWidth(UIView *target) {
     CGFloat width=CGRectGetWidth(target.bounds);
     if(width<=0 || target.clipsToBounds)return width;
-    CGFloat desired=MAX(width,48.0);
+    CGFloat desired=MAX(MIN(width,44.0),42.0);
     UIView *toolbar=target.superview;
     if(toolbar) {
         CGFloat myMidX=CGRectGetMidX(target.frame);
@@ -386,7 +375,7 @@ static CGFloat HGAHistoryActionCapsuleWidth(UIView *target) {
             }
         }
         if(minCenterDelta<CGFLOAT_MAX)
-            desired=MIN(desired,MAX(width,floor(minCenterDelta-5.5)));
+            desired=MIN(desired,MAX(36.0,floor(minCenterDelta-6.0)));
     }
     return desired;
 }
@@ -405,14 +394,14 @@ static void HGAApplyHistoryGlass(UIView *target,BOOL circle,BOOL enabled) {
     CGRect frame=enabled ? target.bounds : CGRectZero;
     if(enabled && !CGRectIsEmpty(frame)) {
         if(circle) {
-            // Match the 36x36pt top-right Mine menu glass circle for visual balance.
-            CGFloat side=target.clipsToBounds ? MIN(36.0,MIN(frame.size.width,frame.size.height)) : 36.0;
+            // Optical 29x29pt circle companion to 26pt secondary capsules, fitting
+            // cleanly inside the 30pt tab row without protruding past page margins.
+            CGFloat side=target.clipsToBounds ? MIN(29.0,MIN(frame.size.width,frame.size.height)) : 29.0;
             frame=CGRectInset(frame,(frame.size.width-side)/2,(frame.size.height-side)/2);
         } else {
-            // Enlarge History filter/action capsules to 34pt height (matching Finder
-            // 34pt controls) with unclipped strip vertical headroom so 3D floating
-            // shadows and curved specular rims are never sliced top or bottom.
-            CGFloat height=target.clipsToBounds ? MIN(34.0,frame.size.height) : 34.0;
+            // Compact 26pt capsule height harmonized across Mine Edit Profile and
+            // History sub-filter/action pills so 13pt sub-controls stay sleek.
+            CGFloat height=target.clipsToBounds ? MIN(26.0,frame.size.height) : 26.0;
             CGFloat width=isCell ? HGAHistoryCellCapsuleWidth(pressHost,frame.size.width) :
                 HGAHistoryActionCapsuleWidth(target);
             frame=CGRectInset(frame,(frame.size.width-width)/2,(frame.size.height-height)/2);
@@ -1565,7 +1554,7 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
     BOOL glass=enabled && HGAppearanceFlag(@"player.mineGlass");
     id kmpHandle=HGReadObjectGetter(controller,"minePageKMPHandle");
     UIView *profileContent=glass ? HGAViewGetter(kmpHandle,"contentView",root) : nil;
-    UIView *profileRenderer=nil,*editTarget=nil,*editGraphicsBg=nil;
+    UIView *profileRenderer=nil,*editTarget=nil,*editGraphicsBg=nil,*editDrawingText=nil;
     for(UIView *node in HGADescendants(profileContent,32)) {
         if(![NSStringFromClass(node.class) isEqual:@"DanceUICompose.ComposeRenderingUIViewImpl"] ||
             !HGAVisible(node))continue;
@@ -1586,7 +1575,7 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
                         [subCls isEqual:@"CGDrawingView"] ||
                         [sub isKindOfClass:UILabel.class])drawingText=sub;
             }
-            if(graphicsBg && drawingText){editTarget=item;editGraphicsBg=graphicsBg;break;}
+            if(graphicsBg && drawingText){editTarget=item;editGraphicsBg=graphicsBg;editDrawingText=drawingText;break;}
         }
         if(editTarget)break;
     }
@@ -1602,7 +1591,15 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
             editBacking.accessibilityElementsHidden=YES;
             objc_setAssociatedObject(root,&HGAMineEditProfileGlassKey,editBacking,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        if(!CGRectEqualToRect(editBacking.frame,editTarget.bounds))editBacking.frame=editTarget.bounds;
+        CGRect hostBounds=editTarget.bounds;
+        CGFloat targetHeight=MIN(CGRectGetHeight(hostBounds),26.0);
+        CGFloat textWidth=(editDrawingText && CGRectGetWidth(editDrawingText.bounds)>20.0) ?
+            CGRectGetWidth(editDrawingText.bounds) : MAX(0.0,CGRectGetWidth(hostBounds)-24.0);
+        CGFloat targetWidth=MIN(CGRectGetWidth(hostBounds),MAX(56.0,ceil(textWidth+18.0)));
+        CGRect backingFrame=CGRectInset(hostBounds,
+            (CGRectGetWidth(hostBounds)-targetWidth)*0.5,
+            (CGRectGetHeight(hostBounds)-targetHeight)*0.5);
+        if(!CGRectEqualToRect(editBacking.frame,backingFrame))editBacking.frame=backingFrame;
         if(editBacking.superview!=editTarget)[editTarget insertSubview:editBacking atIndex:0];
         HGAApplyIsolatedPageButtonGlass(editBacking,editBacking.bounds);
     } else if(editBacking) {

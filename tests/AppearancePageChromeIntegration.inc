@@ -9,6 +9,7 @@ static BOOL HGTestPageGlassSurface(UIView *surface,UIView *touchHost) {
         if(HGTestOpenGlass(surface)) {
             CAShapeLayer *rim=[surface valueForKey:@"contourRimLayer"];
             CAGradientLayer *dome=[surface valueForKey:@"glassDomeLayer"];
+            CAGradientLayer *specular=[surface valueForKey:@"glassSpecularLayer"];
             CAGradientLayer *meniscus=[surface valueForKey:@"glassMeniscusLayer"];
             UIUserInterfaceStyle effectiveStyle=surface.overrideUserInterfaceStyle!=UIUserInterfaceStyleUnspecified ?
                 surface.overrideUserInterfaceStyle : surface.traitCollection.userInterfaceStyle;
@@ -16,10 +17,14 @@ static BOOL HGTestPageGlassSurface(UIView *surface,UIView *touchHost) {
             BOOL rimValid=expectedRim ?
                 ([rim isKindOfClass:CAShapeLayer.class] && rim.superlayer==surface.layer &&
                  !rim.hidden && rim.path!=NULL && rim.strokeColor==NULL && rim.lineWidth==0.0 &&
-                 rim.shadowRadius>=4.5 && CGRectEqualToRect(rim.frame,surface.bounds) &&
+                 rim.shadowRadius>=2.0 && rim.shadowRadius<=3.5 && CGRectEqualToRect(rim.frame,surface.bounds) &&
                  [dome isKindOfClass:CAGradientLayer.class] && dome.superlayer==surface.layer && !dome.hidden &&
-                 [meniscus isKindOfClass:CAGradientLayer.class] && meniscus.superlayer==surface.layer && !meniscus.hidden) :
-                (rim==nil && dome==nil && meniscus==nil);
+                 dome.colors.count>=5 && CGColorGetAlpha((__bridge CGColorRef)dome.colors.firstObject)<=0.48 &&
+                 [specular isKindOfClass:CAGradientLayer.class] && specular.superlayer==surface.layer &&
+                 !specular.hidden && specular.mask!=nil &&
+                 [meniscus isKindOfClass:CAGradientLayer.class] && meniscus.superlayer==surface.layer &&
+                 !meniscus.hidden && meniscus.mask!=nil) :
+                (rim==nil && dome==nil && specular==nil && meniscus==nil);
             if(!touchHost) {
                 return HGTestButtonGlass(surface) && !((UIGlassEffect *)effectView.effect).interactive &&
                     [[surface valueForKey:@"localTouchFeedback"] boolValue] &&
@@ -2225,7 +2230,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Layout(filter);Layout(mine);
     UIView *mineSearchGlass=Find(mine.searchBtn,material);
     BOOL history=mineSearchGlass && !mine.searchBtn.clipsToBounds && CGAffineTransformIsIdentity(mine.searchBtn.transform) &&
-        mineSearchGlass.frame.size.height==36 && mineSearchGlass.frame.size.width==36 &&
+        mineSearchGlass.frame.size.height==29 && mineSearchGlass.frame.size.width==29 &&
         Find(filter,material) && filter.backgroundView.hidden && Find(edit,material) &&
         Find(all,material) && Find(watched,material) && Find(unwatched,material);
     for (UIView *target in @[mine.searchBtn, filter, edit, all, watched, unwatched]) {
@@ -2302,10 +2307,14 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
             for(UIView *pill in @[wideSearchPill,allPill,watchedPill,filterPill,editPill]) {
                 CAShapeLayer *rim=[pill valueForKey:@"contourRimLayer"];
                 CAGradientLayer *dome=[pill valueForKey:@"glassDomeLayer"];
+                CAGradientLayer *specular=[pill valueForKey:@"glassSpecularLayer"];
                 CAGradientLayer *meniscus=[pill valueForKey:@"glassMeniscusLayer"];
                 genuine3DGlass &= rim!=nil && !rim.hidden && rim.strokeColor==NULL && rim.lineWidth==0.0 &&
-                    rim.shadowOpacity>=0.09f && rim.shadowRadius>=4.5 && rim.mask!=nil &&
-                    dome!=nil && !dome.hidden && meniscus!=nil && !meniscus.hidden;
+                    rim.shadowOpacity>=0.09f && rim.shadowRadius>=2.0 && rim.shadowRadius<=3.5 && rim.mask!=nil &&
+                    dome!=nil && !dome.hidden && dome.colors.count>=5 &&
+                    CGColorGetAlpha((__bridge CGColorRef)dome.colors.firstObject)<=0.48 &&
+                    specular!=nil && !specular.hidden && specular.mask!=nil &&
+                    meniscus!=nil && !meniscus.hidden && meniscus.mask!=nil;
             }
         }
     }
@@ -2314,22 +2323,22 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         CGRectEqualToRect(wideMine.searchBtn.frame,CGRectMake(399,12,25,25)) &&
         CGAffineTransformIsIdentity(wideTopTabs.transform) &&
         CGAffineTransformIsIdentity(wideMine.searchBtn.transform) &&
-        fabs(CGRectGetWidth(wideSearchPill.frame)-36)<0.01 && fabs(CGRectGetHeight(wideSearchPill.frame)-36)<0.01 &&
+        fabs(CGRectGetWidth(wideSearchPill.frame)-29)<0.01 && fabs(CGRectGetHeight(wideSearchPill.frame)-29)<0.01 &&
         !wideScroll.clipsToBounds && wideLeftFade.hidden && wideRightFade.hidden &&
         !wideCats.clipsToBounds && !wideCollection.clipsToBounds &&
         !wideAll.clipsToBounds && !wideAll.contentView.clipsToBounds &&
-        fabs(CGRectGetWidth(allPill.frame)-58)<0.01 && fabs(CGRectGetHeight(allPill.frame)-34)<0.01 &&
-        fabs(CGRectGetWidth(watchedPill.frame)-72)<0.01 && fabs(CGRectGetHeight(watchedPill.frame)-34)<0.01 &&
-        wideDivider.hidden && fabs(CGRectGetWidth(filterInBar)-48)<0.01 && fabs(CGRectGetHeight(filterInBar)-34)<0.01 &&
-        fabs(CGRectGetWidth(editInBar)-48)<0.01 && fabs(CGRectGetHeight(editInBar)-34)<0.01 &&
+        fabs(CGRectGetWidth(allPill.frame)-50)<0.01 && fabs(CGRectGetHeight(allPill.frame)-26)<0.01 &&
+        fabs(CGRectGetWidth(watchedPill.frame)-62)<0.01 && fabs(CGRectGetHeight(watchedPill.frame)-26)<0.01 &&
+        wideDivider.hidden && fabs(CGRectGetWidth(filterInBar)-42)<0.01 && fabs(CGRectGetHeight(filterInBar)-26)<0.01 &&
+        fabs(CGRectGetWidth(editInBar)-42)<0.01 && fabs(CGRectGetHeight(editInBar)-26)<0.01 &&
         HGTestPageGlassSurface(wideSearchPill,wideMine.searchBtn) &&
         HGTestPageGlassSurface(allPill,wideAll) && HGTestPageGlassSurface(watchedPill,wideWatched) &&
         HGTestPageGlassSurface(filterPill,wideFilter) && HGTestPageGlassSurface(editPill,wideEdit) &&
         CGAffineTransformIsIdentity(wideFilter.transform) && CGAffineTransformIsIdentity(wideEdit.transform) &&
         CGRectEqualToRect(wideFilter.frame,CGRectMake(339.5,6,30,32)) &&
         CGRectEqualToRect(wideEdit.frame,CGRectMake(394,6,30,32)) &&
-        CGRectGetMinX(editInBar)>=CGRectGetMaxX(filterInBar)+6.0,
-        @"wide Mine lifts non-glass header text tabs upward, enlarges search to 36pt and History capsules to 34pt 3D Liquid Glass without plastic stroke or strip clipping");
+        CGRectGetMinX(editInBar)>=CGRectGetMaxX(filterInBar)+12.0,
+        @"wide Mine lifts non-glass header text tabs upward, harmonizes search to 29pt and History capsules to compact 26pt crystal Liquid Glass");
     HGAppearanceSet(@"player.mineGlass",@NO,nil);
     Check(!wideAll.bgLayer.hidden && !wideWatched.bgLayer.hidden && !wideDivider.hidden &&
         CGRectEqualToRect(wideTopTabs.frame,CGRectMake(16,16,375,30)) &&
@@ -2356,7 +2365,9 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Layout(wideAll);Layout(wideWatched);Layout(wideEdit);
     UIView *nightAllPill=Find(wideAll,material),*nightFilterPill=Find(wideFilter,material),*nightEditPill=Find(wideEdit,material);
     BOOL nightRimsCleared=![nightAllPill valueForKey:@"contourRimLayer"] &&
-        ![nightAllPill valueForKey:@"glassDomeLayer"] && ![nightAllPill valueForKey:@"glassMeniscusLayer"] &&
+        ![nightAllPill valueForKey:@"glassDomeLayer"] &&
+        ![nightAllPill valueForKey:@"glassSpecularLayer"] &&
+        ![nightAllPill valueForKey:@"glassMeniscusLayer"] &&
         ![nightFilterPill valueForKey:@"contourRimLayer"] &&
         ![nightEditPill valueForKey:@"contourRimLayer"];
     CGFloat watchedNightWhite=0,editNightWhite=0;
@@ -2461,10 +2472,10 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     UIView *editBacking=Find(editProfile,@"honggo.appearance.mine.editProfile");
     UIView *editGlass=editBacking ? Find(editBacking,material) : nil;
     Check(editBacking && HGTestPageGlassSurface(editGlass,nil) && editFill.hidden && !editText.hidden && !editProfile.clipsToBounds &&
-        CGRectEqualToRect(editBacking.frame,CGRectMake(0,0,72,28)) &&
+        CGRectEqualToRect(editBacking.frame,CGRectMake(3,1,66,26)) &&
         CGRectEqualToRect(editGlass.frame,editBacking.bounds) &&
         [profileHeader hitTest:editProfile.center withEvent:nil]!=editGlass,
-        @"the device's Compose Edit label keeps its original hit owner above a full-size glass capsule");
+        @"the device's Compose Edit label keeps its original hit owner above a compact 66x26 crystal glass capsule");
     HGAppearanceSet(@"player.mineGlass",@NO,nil);
     HGAppearanceProcessController(profileMine);
     Check(!editFill.hidden && editProfile.clipsToBounds && !Find(editProfile,material) && !editGlass.superview,
