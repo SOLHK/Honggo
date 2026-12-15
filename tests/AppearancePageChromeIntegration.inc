@@ -7,17 +7,25 @@ static BOOL HGTestPageGlassSurface(UIView *surface,UIView *touchHost) {
     UIVisualEffectView *effectView=(UIVisualEffectView *)surface;
     if(@available(iOS 26.0,*)) {
         if(HGTestOpenGlass(surface)) {
+            CAShapeLayer *rim=[surface valueForKey:@"contourRimLayer"];
+            UIUserInterfaceStyle effectiveStyle=surface.overrideUserInterfaceStyle!=UIUserInterfaceStyleUnspecified ?
+                surface.overrideUserInterfaceStyle : surface.traitCollection.userInterfaceStyle;
+            BOOL expectedRim=(effectiveStyle!=UIUserInterfaceStyleDark) && !UIAccessibilityIsReduceTransparencyEnabled();
+            BOOL rimValid=expectedRim ?
+                ([rim isKindOfClass:CAShapeLayer.class] && rim.superlayer==surface.layer &&
+                 !rim.hidden && rim.path!=NULL && CGRectEqualToRect(rim.frame,surface.bounds)) :
+                (rim==nil);
             if(!touchHost) {
                 return HGTestButtonGlass(surface) && !((UIGlassEffect *)effectView.effect).interactive &&
                     [[surface valueForKey:@"localTouchFeedback"] boolValue] &&
                     [surface.cornerConfiguration isEqual:UICornerConfiguration.capsuleConfiguration] &&
-                    ![surface valueForKey:@"contourRimLayer"];
+                    rimValid;
             }
             UIView *gestureHost=((UIView *(*)(id,SEL))objc_msgSend)(surface,sel_registerName("_flexInteractionGestureView"));
             return HGTestButtonGlass(surface) && ((UIGlassEffect *)effectView.effect).interactive &&
                 gestureHost==touchHost &&
                 [surface.cornerConfiguration isEqual:UICornerConfiguration.capsuleConfiguration] &&
-                ![surface valueForKey:@"contourRimLayer"];
+                rimValid;
         }
     }
     if(!surface.clipsToBounds ||
@@ -2251,7 +2259,25 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     CGRect allInScroll=[allPill convertRect:allPill.bounds toView:wideScroll];
     CGRect filterInBar=[filterPill convertRect:filterPill.bounds toView:wideBar];
     CGRect editInBar=[editPill convertRect:editPill.bounds toView:wideBar];
-    Check(wideAll.bgLayer.hidden && wideWatched.bgLayer.hidden &&
+    BOOL rimsClosedAndUnclipped=YES;
+    if(@available(iOS 26.0,*)) {
+        if(HGTestOpenGlass(allPill)) {
+            for(UIView *pill in @[allPill,watchedPill,filterPill,editPill]) {
+                CAShapeLayer *rim=[pill valueForKey:@"contourRimLayer"];
+                CGRect pathBox=(rim && rim.path) ? CGPathGetPathBoundingBox(rim.path) : CGRectZero;
+                CGFloat maxShadowBleed=rim.shadowOffset.height+rim.shadowRadius*1.5;
+                rimsClosedAndUnclipped &= rim!=nil && !rim.hidden && rim.lineWidth>=0.65 && rim.lineWidth<=1.1 &&
+                    CGRectGetMinY(pathBox)<=0.6 && CGRectGetMaxY(pathBox)>=CGRectGetHeight(pill.bounds)-0.6 &&
+                    CGRectGetMinX(pathBox)<=0.6 && CGRectGetMaxX(pathBox)>=CGRectGetWidth(pill.bounds)-0.6 &&
+                    maxShadowBleed<=1.85;
+            }
+            CAShapeLayer *allRim=[allPill valueForKey:@"contourRimLayer"];
+            CGFloat allBleed=allRim.shadowOffset.height+allRim.shadowRadius*1.5;
+            rimsClosedAndUnclipped &= (CGRectGetMinY(allInScroll)-allRim.shadowRadius*1.5)>=0.0 &&
+                (CGRectGetMaxY(allInScroll)+allBleed)<=CGRectGetHeight(wideScroll.bounds);
+        }
+    }
+    Check(wideAll.bgLayer.hidden && wideWatched.bgLayer.hidden && rimsClosedAndUnclipped &&
         wideScroll.clipsToBounds && !wideCats.clipsToBounds && !wideCollection.clipsToBounds &&
         !wideAll.clipsToBounds && !wideAll.contentView.clipsToBounds &&
         CGRectGetMinY(allInScroll)>=1.8 && CGRectGetMaxY(allInScroll)<=CGRectGetHeight(wideScroll.bounds)-1.8 &&
@@ -2288,6 +2314,10 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceSet(@"player.mineGlass",@YES,nil);
     Layout(wideBar);Layout(wideFilter);Layout(wideCats);Layout(wideMine);
     Layout(wideAll);Layout(wideWatched);Layout(wideEdit);
+    UIView *nightAllPill=Find(wideAll,material),*nightFilterPill=Find(wideFilter,material),*nightEditPill=Find(wideEdit,material);
+    BOOL nightRimsCleared=![nightAllPill valueForKey:@"contourRimLayer"] &&
+        ![nightFilterPill valueForKey:@"contourRimLayer"] &&
+        ![nightEditPill valueForKey:@"contourRimLayer"];
     CGFloat watchedNightWhite=0,editNightWhite=0;
     [wideWatched.titleLabel.textColor getWhite:&watchedNightWhite alpha:NULL];
     [[wideEdit titleColorForState:UIControlStateNormal] getWhite:&editNightWhite alpha:NULL];
@@ -2299,7 +2329,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     CGFloat dockBtnWhite=0;
     [[nightTheaterBtn titleColorForState:UIControlStateNormal] getWhite:&dockBtnWhite alpha:NULL];
     Check([wideAll.titleLabel.textColor isEqual:UIColor.systemOrangeColor] &&
-        watchedNightWhite>0.75 && editNightWhite>0.90 &&
+        nightRimsCleared && watchedNightWhite>0.75 && editNightWhite>0.90 &&
         nightDockCapsule.overrideUserInterfaceStyle==UIUserInterfaceStyleDark && dockBtnWhite>0.95,
         @"Night Mode turns Mine history pills and blur Dock captions crisp white while preserving orange selected accents");
     HGANightThemeEnabledForTests=NO;

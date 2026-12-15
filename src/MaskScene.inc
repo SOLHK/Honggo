@@ -145,11 +145,15 @@ static void HGInstallMaskScenes(void) {
         void (*original)(id, SEL, BOOL) = (void *)method_getImplementation(m);
         IMP hook = imp_implementationWithBlock(^(UIViewController *page, BOOL animated) {
             HGScenePage = page;
-            HGLog(@"page.lifecycle", @{@"class": NSStringFromClass(page.class), @"selector": name, @"phase": @"enter"});
-            // Defer automatic scene tree dumps off synchronous tab-switch/transition frames
-            // to avoid main-thread hitches during Dock animations.
-            if ([name isEqual:@"viewWillDisappear:"]) HGScheduleMaskCapture(page, @"before.leave", NO, 0.12);
+            BOOL diag = HGEnhancedDiagnostics();
+            if (diag) {
+                HGLog(@"page.lifecycle", @{@"class": NSStringFromClass(page.class), @"selector": name, @"phase": @"enter"});
+                // Defer automatic scene tree dumps off synchronous tab-switch/transition frames
+                // to avoid main-thread hitches during Dock animations.
+                if ([name isEqual:@"viewWillDisappear:"]) HGScheduleMaskCapture(page, @"before.leave", NO, 0.12);
+            }
             original(page, sel, animated);
+            if (!diag) return;
             HGLog(@"page.lifecycle", @{@"class": NSStringFromClass(page.class), @"selector": name, @"phase": @"return"});
             if ([name isEqual:@"viewWillAppear:"]) {
                 HGScheduleMaskCapture(page, @"will.appear", NO, 0.28);

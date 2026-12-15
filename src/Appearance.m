@@ -885,8 +885,10 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             if(!live)return;
             HGATraceCategoryCallback(selector, @"return");
             HGAResumeCategoryFeeds(object);
-            HGAHomeChannelPagerDidSettle(object);
-            HGAFinderCategoryDidAppear(object);
+            if(!HGAAncestorNamed(object,@"SSMyUser637TabsView")) {
+                HGAHomeChannelPagerDidSettle(object);
+                HGAFinderCategoryDidAppear(object);
+            }
         });
     } else if (!strcmp(encoding,"v32@0:8@16@24")) {
         replacement=imp_implementationWithBlock(^(id object,id first,id second) {
@@ -2244,11 +2246,14 @@ void HGInstallAppearance(void) {
                 BOOL mainTouches = NSThread.isMainThread && event.type == UIEventTypeTouches;
                 if (mainTouches) {
                     HGAGateSharedFlexGlassTouches(win, event, NO);
-                    BOOL dockMotion = HGAppearanceDockEnabled() && HGADockUsesFeedMotionMode(HGACurrentDockCollapseMode());
+                    int dockMotionState = -1;
                     for (UITouch *touch in [event touchesForWindow:win]) {
                         if (touch.phase == UITouchPhaseBegan) {
                             HGAPadClearDramaReturnGuardOnTouch(win);
-                            if (dockMotion) [HGADockScrollObserver.shared prepareForTouchOnView:touch.view];
+                            if (dockMotionState < 0)
+                                dockMotionState = (HGAppearanceDockEnabled() &&
+                                    HGADockUsesFeedMotionMode(HGACurrentDockCollapseMode())) ? 1 : 0;
+                            if (dockMotionState == 1) [HGADockScrollObserver.shared prepareForTouchOnView:touch.view];
                         }
                     }
                 }

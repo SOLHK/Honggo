@@ -100,6 +100,13 @@ UIUserInterfaceStyle HGGlassForegroundStyle(UIView *content, UITraitCollection *
     return traits.userInterfaceStyle;
 }
 
+static BOOL HGControlHasAppearanceMaterial(UIView *control) {
+    for (UIView *sub in control.subviews) {
+        if ([sub.accessibilityIdentifier isEqualToString:@"honggo.appearance.material"]) return YES;
+    }
+    return NO;
+}
+
 void HGStyleControl(UIView *control) {
     if (!control) return;
     HGControlGlass *glass = objc_getAssociatedObject(control, &HGControlKey);
@@ -115,6 +122,7 @@ void HGStyleControl(UIView *control) {
             control.bounds.size.width >= 20 && control.bounds.size.height >= 20 &&
             control.bounds.size.height <= 100 && control.bounds.size.width <= 500 &&
             !control.layer.mask && CGAffineTransformIsIdentity(control.transform) &&
+            !HGControlHasAppearanceMaterial(control) &&
             !([control isKindOfClass:UIButton.class] && ((UIButton *)control).configuration);
         if (!eligible) { [glass restore]; return; }
         if (!glass) {
@@ -246,8 +254,7 @@ void HGInstallControls(void) {
             NSString *key = [NSString stringWithFormat:@"hook.controls.instance.%@.%@", className, name];
             IMP hook = (IMP)[replacements[key] pointerValue];
             if (hook) {
-                HGInstallVerifiedHook(cls, selector, "v16@0:8", hook, @"controls");
-                if (class_getMethodImplementation(cls, selector) == hook) targetInstalled++;
+                if (HGInstallVerifiedHook(cls, selector, "v16@0:8", hook, @"controls") != NULL) targetInstalled++;
                 continue;
             }
             Method method = class_getInstanceMethod(cls, selector);
@@ -267,7 +274,7 @@ void HGInstallControls(void) {
             if (!verifiedOriginal) { imp_removeBlock(hook); continue; }
             original = verifiedOriginal;
             replacements[key] = [NSValue valueWithPointer:(const void *)hook];
-            if (class_getMethodImplementation(cls, selector) == hook) targetInstalled++;
+            targetInstalled++;
         }
         if (targetInstalled) installed++;
         HGRecordCapability([@"control." stringByAppendingString:className],

@@ -46,18 +46,61 @@ static CALayer *HGACreateGaussianBackdrop(void) {
 }
 
 static BOOL HGAHostExplicitDarkMode(UIView *view,BOOL *isDark) {
-    Protocol *adapter=objc_getProtocol("SSAdaptiveUIColorProtocol");
-    id center=adapter ? HGReadObjectGetter(objc_lookUpClass("HTSServiceCenter"),"defaultCenter") : nil;
-    SEL getter=sel_registerName("getProtocolService:");
-    Method method=center ? class_getInstanceMethod(object_getClass(center),getter) : NULL;
-    id themeManager=(method && !strcmp(method_getTypeEncoding(method),"@24@0:8@16")) ?
-        ((id (*)(id,SEL,Protocol *))objc_msgSend)(center,getter,adapter) : nil;
-    BOOL dark=NO;
-    if(HGABoolGetter(themeManager,@"isCurrentDarkMode",&dark)) {
-        if(isDark)*isDark=dark;
-        return YES;
+    static Protocol *adapter;
+    static Class centerCls;
+    static SEL defaultCenterSel,getServiceSel,isDarkModeSel;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        defaultCenterSel=sel_registerName("defaultCenter");
+        getServiceSel=sel_registerName("getProtocolService:");
+        isDarkModeSel=sel_registerName("isCurrentDarkMode");
+    });
+    if(!adapter)adapter=objc_getProtocol("SSAdaptiveUIColorProtocol");
+    if(!centerCls)centerCls=objc_lookUpClass("HTSServiceCenter");
+    id center=nil;
+    if(adapter && centerCls) {
+        static _Thread_local const void *verifiedCenterMeta;
+        static _Thread_local BOOL centerMetaValid;
+        Class meta=object_getClass(centerCls);
+        if((const void *)meta!=verifiedCenterMeta) {
+            Method cm=class_getInstanceMethod(meta,defaultCenterSel);
+            centerMetaValid=(cm && !strcmp(method_getTypeEncoding(cm),"@16@0:8"));
+            verifiedCenterMeta=(const void *)meta;
+        }
+        if(centerMetaValid)center=((id (*)(id,SEL))objc_msgSend)(centerCls,defaultCenterSel);
+    }
+    id themeManager=nil;
+    if(center) {
+        static _Thread_local const void *verifiedServiceCls;
+        static _Thread_local BOOL serviceClsValid;
+        Class cCls=object_getClass(center);
+        if((const void *)cCls!=verifiedServiceCls) {
+            Method sm=class_getInstanceMethod(cCls,getServiceSel);
+            serviceClsValid=(sm && !strcmp(method_getTypeEncoding(sm),"@24@0:8@16"));
+            verifiedServiceCls=(const void *)cCls;
+        }
+        if(serviceClsValid)themeManager=((id (*)(id,SEL,Protocol *))objc_msgSend)(center,getServiceSel,adapter);
+    }
+    if(themeManager) {
+        static _Thread_local const void *verifiedThemeCls;
+        static _Thread_local int themeDarkKind; // 0=invalid, 1=BOOL, 2=signed char
+        Class tCls=object_getClass(themeManager);
+        if((const void *)tCls!=verifiedThemeCls) {
+            Method dm=class_getInstanceMethod(tCls,isDarkModeSel);
+            const char *enc=dm ? method_getTypeEncoding(dm) : NULL;
+            themeDarkKind=!enc ? 0 : (!strcmp(enc,"B16@0:8") ? 1 : (!strcmp(enc,"c16@0:8") ? 2 : 0));
+            verifiedThemeCls=(const void *)tCls;
+        }
+        if(themeDarkKind) {
+            BOOL dark=(themeDarkKind==2) ?
+                (((signed char (*)(id,SEL))objc_msgSend)(themeManager,isDarkModeSel)!=0) :
+                ((BOOL (*)(id,SEL))objc_msgSend)(themeManager,isDarkModeSel);
+            if(isDark)*isDark=dark;
+            return YES;
+        }
     }
     UIWindow *window=view.window;
+    BOOL dark=NO;
     if(window && HGABoolGetter(window,@"isDark",&dark)) {
         if(isDark)*isDark=dark;
         return YES;
@@ -80,6 +123,7 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     CGRect _lastRimBounds;
     CGFloat _lastRimRadius;
     BOOL _lastRimClips;
+    BOOL _lastRimNative;
 }
 - (void)setMaterialSignature:(NSString *)materialSignature {
     _materialSignature=[materialSignature copy];
@@ -246,7 +290,9 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     }
     if (self.gaussianBackdrop && !CGRectEqualToRect(self.gaussianBackdrop.frame,self.bounds))
         self.gaussianBackdrop.frame=self.bounds;
-    BOOL wantsRim=self.lightContourRim && self.traitCollection.userInterfaceStyle!=UIUserInterfaceStyleDark &&
+    UIUserInterfaceStyle effectiveRimStyle=self.overrideUserInterfaceStyle!=UIUserInterfaceStyleUnspecified ?
+        self.overrideUserInterfaceStyle : self.traitCollection.userInterfaceStyle;
+    BOOL wantsRim=self.lightContourRim && effectiveRimStyle!=UIUserInterfaceStyleDark &&
         !UIAccessibilityIsReduceTransparencyEnabled();
     if(wantsRim) {
         BOOL created=!self.contourRimLayer;
@@ -262,12 +308,20 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
             MIN(self.materialCornerRadius,MIN(rimBounds.size.width,rimBounds.size.height)*0.5) :
             MIN(rimBounds.size.width,rimBounds.size.height)*0.5;
         if(created || !CGRectEqualToRect(_lastRimBounds,rimBounds) ||
-           fabs(_lastRimRadius-rimRadius)>0.01 || _lastRimClips!=self.clipsToBounds) {
+           fabs(_lastRimRadius-rimRadius)>0.01 || _lastRimClips!=self.clipsToBounds ||
+           _lastRimNative!=native) {
             _lastRimBounds=rimBounds;
             _lastRimRadius=rimRadius;
             _lastRimClips=self.clipsToBounds;
+            _lastRimNative=native;
             CGFloat scale=MAX(1.0,self.traitCollection.displayScale);
-            CGFloat strokeW=MAX(0.85,2.0/scale);
+            // Over pure #FFFFFF surfaces, UIGlassEffect clamps its top/bottom
+            // horizontal specular highlights to white (zero contrast) while drawing
+            // ~0.14 dark Fresnel arcs only on the left/right vertical curves. Close
+            // the 360-degree capsule with a crisp 2px retina hairline while keeping
+            // the native glass interior clear and shadow bleed strictly < 1.7pt so
+            // 28pt pills inside 32pt scroll strips are never sliced top or bottom.
+            CGFloat strokeW=native ? MAX(0.67,2.0/scale) : MAX(0.75,2.0/scale);
             CGRect strokeRect=CGRectInset(rimBounds,strokeW*0.5,strokeW*0.5);
             CGFloat strokeRadius=MAX(0,rimRadius-strokeW*0.5);
             UIBezierPath *rimPath=[UIBezierPath bezierPathWithRoundedRect:strokeRect cornerRadius:strokeRadius];
@@ -276,12 +330,12 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
             self.contourRimLayer.frame=rimBounds;
             self.contourRimLayer.path=rimPath.CGPath;
             self.contourRimLayer.lineWidth=strokeW;
-            self.contourRimLayer.strokeColor=[UIColor colorWithWhite:0 alpha:0.22].CGColor;
-            self.contourRimLayer.fillColor=[UIColor colorWithWhite:0 alpha:0.035].CGColor;
+            self.contourRimLayer.strokeColor=[UIColor colorWithWhite:0 alpha:(native ? 0.14 : 0.18)].CGColor;
+            self.contourRimLayer.fillColor=(native ? UIColor.clearColor : [UIColor colorWithWhite:0 alpha:0.025]).CGColor;
             self.contourRimLayer.shadowColor=UIColor.blackColor.CGColor;
-            self.contourRimLayer.shadowOpacity=self.clipsToBounds ? 0.0f : 0.08f;
-            self.contourRimLayer.shadowRadius=1.6;
-            self.contourRimLayer.shadowOffset=CGSizeMake(0,0.75);
+            self.contourRimLayer.shadowOpacity=self.clipsToBounds ? 0.0f : (native ? 0.055f : 0.065f);
+            self.contourRimLayer.shadowRadius=native ? 0.85 : 0.95;
+            self.contourRimLayer.shadowOffset=CGSizeMake(0,native ? 0.35 : 0.40);
             self.contourRimLayer.shadowPath=shadowPath.CGPath;
             self.contourRimLayer.hidden=NO;
             [CATransaction commit];
@@ -345,8 +399,22 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
 
 static void HGAGateSharedFlexGlassTouches(UIWindow *win,UIEvent *event,BOOL afterSend) {
     if(!win || (!HGASharedFlexMaterials.count && !HGALocalTouchMaterials.count))return;
-    NSSet<UITouch *> *touches=[event touchesForWindow:win];
     if(afterSend) {
+        BOOL anyGatedOrPressed=NO;
+        for(HGAAppearanceMaterial *mat in HGALocalTouchMaterials) {
+            if(mat.window==win && mat.localPressed){anyGatedOrPressed=YES;break;}
+        }
+        if(!anyGatedOrPressed) {
+            for(HGAAppearanceMaterial *mat in HGASharedFlexMaterials) {
+                if(mat.window!=win)continue;
+                for(UIGestureRecognizer *gr in mat.ownedFlexRecognizers) {
+                    if(!gr.enabled){anyGatedOrPressed=YES;break;}
+                }
+                if(anyGatedOrPressed)break;
+            }
+        }
+        if(!anyGatedOrPressed)return;
+        NSSet<UITouch *> *touches=[event touchesForWindow:win];
         BOOL anyActive=NO;
         for(UITouch *t in touches) {
             UITouchPhase ph=t.phase;
@@ -375,9 +443,14 @@ static void HGAGateSharedFlexGlassTouches(UIWindow *win,UIEvent *event,BOOL afte
         }
         return;
     }
-    NSMutableArray<UITouch *> *began=[NSMutableArray array];
-    for(UITouch *t in touches)
-        if(t.phase==UITouchPhaseBegan)[began addObject:t];
+    NSSet<UITouch *> *touches=[event touchesForWindow:win];
+    NSMutableArray<UITouch *> *began=nil;
+    for(UITouch *t in touches) {
+        if(t.phase==UITouchPhaseBegan) {
+            if(!began)began=[NSMutableArray arrayWithCapacity:touches.count];
+            [began addObject:t];
+        }
+    }
     if(!began.count)return;
 
     if(HGALocalTouchMaterials.count) {

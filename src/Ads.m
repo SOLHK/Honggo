@@ -468,33 +468,46 @@ static const HGGate HGGates[] = {
     {HGRedPacket, "SSWelfareExitWPageLocatePopupResourceHandler", "canShowExitWPageLocatePopup:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
 };
 
-typedef struct {
-    _Atomic SEL selector;
-    _Atomic Class cls;
-} HGGateLookup;
+enum {
+    HGGateCount = sizeof(HGGates) / sizeof(HGGates[0]),
+    HGGateBucketMask = 255
+};
 
 static void HGAdDecision(id object, SEL selector, BOOL result) {
-    static atomic_ulong counts[sizeof(HGGates) / sizeof(HGGates[0])];
-    static _Atomic uint64_t nextLog[sizeof(HGGates) / sizeof(HGGates[0])];
-    static HGGateLookup cache[sizeof(HGGates) / sizeof(HGGates[0])];
-    for (NSUInteger i = 0; i < sizeof(HGGates) / sizeof(HGGates[0]); i++) {
-        const HGGate *gate = &HGGates[i];
-        SEL expected = atomic_load_explicit(&cache[i].selector, memory_order_relaxed);
-        if (!expected) {
-            expected = sel_registerName(gate->selector);
-            atomic_store_explicit(&cache[i].selector, expected, memory_order_relaxed);
+    if (!selector || !object) return;
+    static atomic_ulong counts[HGGateCount];
+    static _Atomic uint64_t nextLog[HGGateCount];
+    static _Atomic Class classCache[HGGateCount];
+    static SEL selectorTable[HGGateCount];
+    static int16_t bucketHead[HGGateBucketMask + 1];
+    static int16_t nextGate[HGGateCount];
+    static dispatch_once_t indexOnce;
+    dispatch_once(&indexOnce, ^{
+        for (NSUInteger b = 0; b <= HGGateBucketMask; b++) bucketHead[b] = -1;
+        // Insert in reverse index order so bucket chains traverse in ascending
+        // 0..HGGateCount-1 rule precedence, matching the original table order in O(1).
+        for (NSInteger i = (NSInteger)HGGateCount - 1; i >= 0; i--) {
+            SEL sel = sel_registerName(HGGates[i].selector);
+            selectorTable[i] = sel;
+            NSUInteger bucket = (((uintptr_t)sel >> 3) ^ ((uintptr_t)sel >> 11)) & HGGateBucketMask;
+            nextGate[i] = bucketHead[bucket];
+            bucketHead[bucket] = (int16_t)i;
         }
-        if (selector != expected) continue;
-        Class type = atomic_load_explicit(&cache[i].cls, memory_order_relaxed);
+    });
+    NSUInteger bucket = (((uintptr_t)selector >> 3) ^ ((uintptr_t)selector >> 11)) & HGGateBucketMask;
+    for (int16_t idx = bucketHead[bucket]; idx >= 0; idx = nextGate[idx]) {
+        if (selectorTable[idx] != selector) continue;
+        const HGGate *gate = &HGGates[idx];
+        Class type = atomic_load_explicit(&classCache[idx], memory_order_relaxed);
         if (!type) {
             type = objc_lookUpClass(gate->className);
-            if (type) atomic_store_explicit(&cache[i].cls, type, memory_order_relaxed);
+            if (type) atomic_store_explicit(&classCache[idx], type, memory_order_relaxed);
         }
         if (!type || !(gate->classMethod ? [object isSubclassOfClass:type] : [object isKindOfClass:type])) continue;
-        unsigned long count = atomic_fetch_add_explicit(&counts[i], 1, memory_order_relaxed) + 1;
+        unsigned long count = atomic_fetch_add_explicit(&counts[idx], 1, memory_order_relaxed) + 1;
         // Log cumulative counts at a bounded cadence even in enhanced mode.
-        if (HGEnhancedDiagnostics() ? HGDiagnosticSample(&nextLog[i]) : (count & (count - 1)) == 0)
-            HGLog(@"ad.decision", @{@"rule": @(i), @"class": @(gate->className),
+        if (HGEnhancedDiagnostics() ? HGDiagnosticSample(&nextLog[idx]) : (count & (count - 1)) == 0)
+            HGLog(@"ad.decision", @{@"rule": @((NSUInteger)idx), @"class": @(gate->className),
                 @"requestGate": @(strstr(gate->selector, "Request") != NULL),
                 @"selector": @(gate->selector), @"count": @(count), @"returnOrSkip": @(result)});
         return;

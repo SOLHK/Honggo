@@ -135,10 +135,14 @@ static void HGAApplyPageButtonGlass(UIView *target,CGRect frame,UIView *pressHos
         return;
     }
     // Catalogue and profile controls keep their own taps. Lay out their UIKit
-    // glass directly at the host size so its compositor can draw the full rim.
+    // glass directly at the host size so its compositor can draw the full rim,
+    // and enable lightContourRim so top/bottom horizontal edges stay crisp on
+    // pure-white (#FFFFFF) surfaces without dark-mode leakage.
     UIUserInterfaceStyle appearance=HGAAdaptivePageStyle(HGAOwner(target),target);
     CGFloat radius=MIN(CGRectGetWidth(frame),CGRectGetHeight(frame))/2;
     HGAInstallButtonGlassWithAppearanceHost(target,HGALiquidButtonMaterial(),frame,radius,appearance,pressHost,YES);
+    HGAAppearanceMaterial *glass=HGAState(target,NO).glass;
+    if(glass)glass.lightContourRim=YES;
     HGAApplyAdaptiveControlInk(target,appearance,YES);
 }
 
@@ -150,10 +154,12 @@ static void HGAApplyIsolatedPageButtonGlass(UIView *target,CGRect frame) {
     // Shared Compose host containers (e.g. Mine's full-width titleBar/profile)
     // cannot share UIKit's UIGlassEffect.interactive without cross-highlighting
     // sibling buttons on iPadOS 27. Keep genuine native Liquid Glass with
-    // strictly-in-bounds single-winner local touch feedback.
+    // strictly-in-bounds single-winner local touch feedback and light-mode 360° rim.
     UIUserInterfaceStyle appearance=HGAAdaptivePageStyle(HGAOwner(target),target);
     CGFloat radius=MIN(CGRectGetWidth(frame),CGRectGetHeight(frame))/2;
     HGAInstallButtonGlassWithAppearanceHost(target,HGALiquidButtonMaterial(),frame,radius,appearance,nil,NO);
+    HGAAppearanceMaterial *glass=HGAState(target,NO).glass;
+    if(glass)glass.lightContourRim=YES;
     HGAApplyAdaptiveControlInk(target,appearance,YES);
 }
 
@@ -368,12 +374,30 @@ static void HGAApplyHistoryGlass(UIView *target,BOOL circle,BOOL enabled) {
             frame=CGRectInset(frame,(frame.size.width-side)/2,(frame.size.height-side)/2);
         } else {
             // Keep 2pt vertical breathing room inside the 32pt clipped history
-            // strip so UIGlassEffect's outer specular rim is never sliced flat,
-            // and give right-side 30pt text controls matching 28pt capsules.
+            // strip so UIGlassEffect's outer specular rim and hairline contour
+            // are never sliced flat, and give right-side 30pt text controls matching 28pt capsules.
             CGFloat height=isCell ? MIN(28,frame.size.height) : 28;
             CGFloat width=isCell ? (frame.size.width>=44 ? frame.size.width-2 : frame.size.width) :
                 HGAHistoryActionCapsuleWidth(target);
             frame=CGRectInset(frame,(frame.size.width-width)/2,(frame.size.height-height)/2);
+            if(isCell && target.window) {
+                UIView *categories=HGAAncestorNamed(pressHost,@"FQRJXCategoryTitleView");
+                UIView *strip=categories.superview;
+                if([strip isKindOfClass:UIScrollView.class] && strip.clipsToBounds &&
+                   CGRectGetHeight(strip.bounds)>=24.0) {
+                    CGFloat minPad=1.75;
+                    CGFloat maxAllowedH=MAX(20.0,CGRectGetHeight(strip.bounds)-minPad*2.0);
+                    if(frame.size.height>maxAllowedH)
+                        frame=CGRectInset(frame,0,(frame.size.height-maxAllowedH)*0.5);
+                    CGRect inStrip=[target convertRect:frame toView:strip];
+                    CGFloat dy=0;
+                    if(CGRectGetMinY(inStrip)<minPad)
+                        dy=minPad-CGRectGetMinY(inStrip);
+                    else if(CGRectGetMaxY(inStrip)>CGRectGetHeight(strip.bounds)-minPad)
+                        dy=(CGRectGetHeight(strip.bounds)-minPad)-CGRectGetMaxY(inStrip);
+                    if(fabs(dy)>0.01)frame.origin.y+=dy;
+                }
+            }
         }
     }
     HGAApplyPageButtonGlass(target,frame,pressHost);

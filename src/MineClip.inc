@@ -170,7 +170,8 @@ static void HGMineCollectHorizontalChildren(UIView *root, NSMutableArray<UIView 
     }
 }
 static UIScrollView *HGMineOuterScrollForView(UIView *view) {
-    Class outerCls = objc_lookUpClass("SSMyUser637NestedContainerScrollView");
+    static Class outerCls;
+    if (!outerCls) outerCls = objc_lookUpClass("SSMyUser637NestedContainerScrollView");
     if (!outerCls) return nil;
     for (UIView *node = view.superview; node; node = node.superview) {
         if ([node isKindOfClass:outerCls]) return (UIScrollView *)node;
@@ -179,9 +180,15 @@ static UIScrollView *HGMineOuterScrollForView(UIView *view) {
 }
 static void HGApplyMineClip(UIScrollView *scroll) {
     if (!scroll) return;
+    static _Thread_local const void *activeScroll;
+    const void *scrollPtr = (__bridge const void *)scroll;
+    if (activeScroll == scrollPtr) return;
+    activeScroll = scrollPtr;
+    @try {
     NSMapTable<UIView *, HGMineClipRecord *> *records = objc_getAssociatedObject(scroll, &HGMineClipKey);
     UIView *root = scroll.superview;
-    Class rootClass = objc_lookUpClass("SSMine737KMPRootView");
+    static Class rootClass;
+    if (!rootClass) rootClass = objc_lookUpClass("SSMine737KMPRootView");
     BOOL eligible = (HGTabBarGlassActive() || HGAppearanceDockEnabled()) &&
         scroll.window && rootClass && [root isKindOfClass:rootClass] &&
         CGAffineTransformIsIdentity(scroll.transform) && HGNear(scroll.frame.origin.x, 0) &&
@@ -291,6 +298,9 @@ static void HGApplyMineClip(UIScrollView *scroll) {
             HGRefreshBar(bar);
     }
     [CATransaction commit];
+    } @finally {
+        activeScroll = nil;
+    }
 }
 static void HGInstallMineClip(void) {
     Class cls = objc_lookUpClass("SSMyUser637NestedContainerScrollView");
