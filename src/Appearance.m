@@ -1500,7 +1500,7 @@ void HGInstallAppearance(void) {
                 HGAHook(playerComponent,sel_registerName("horizontalVideoAvoidanceFrameFromDefaultFrame:model:"),
                     "{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48",NO);
         }
-        static IMP originalTransitionLayout;
+        static IMP originalTransitionLayout, originalTransitionLayoutSubviews;
         Class transitionViewCls=objc_lookUpClass("FQVTransitionView");
         if([transitionViewCls isSubclassOfClass:UIView.class] && !originalTransitionLayout) {
             SEL layoutSel=sel_registerName("layout");
@@ -1510,6 +1510,15 @@ void HGInstallAppearance(void) {
             });
             originalTransitionLayout=HGInstallVerifiedHook(transitionViewCls,layoutSel,"v16@0:8",layoutHook,@"appearance");
             if(!originalTransitionLayout)imp_removeBlock(layoutHook);
+        }
+        if([transitionViewCls isSubclassOfClass:UIView.class] && !originalTransitionLayoutSubviews &&
+           class_getInstanceMethod(transitionViewCls,@selector(layoutSubviews))) {
+            IMP subLayoutHook=imp_implementationWithBlock(^(UIView *transition) {
+                ((void (*)(id,SEL))originalTransitionLayoutSubviews)(transition,@selector(layoutSubviews));
+                if(NSThread.isMainThread)HGAMaintainTransitionBubbleArrow(transition);
+            });
+            originalTransitionLayoutSubviews=HGInstallVerifiedHook(transitionViewCls,@selector(layoutSubviews),"v16@0:8",subLayoutHook,@"appearance");
+            if(!originalTransitionLayoutSubviews)imp_removeBlock(subLayoutHook);
         }
         Class resolutionItem=objc_lookUpClass("FQVPlayerEngineDataResolutionItem");
         if(playerComponent && resolutionItem) {

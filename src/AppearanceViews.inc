@@ -212,7 +212,7 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
 }
 - (void)setLightContourRim:(BOOL)lightContourRim {
     if(_lightContourRim==lightContourRim)return;
-    _lightContourRim=lightContourRim;[self setNeedsLayout];
+    _lightContourRim=lightContourRim;self.materialSignature=nil;[self setNeedsLayout];
 }
 - (void)setOverlayColor:(UIColor *)color {
     if(_overlayColor==color || [_overlayColor isEqual:color])return;
@@ -248,6 +248,7 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     uint64_t effectiveStyle=(uint64_t)(((self.overrideUserInterfaceStyle!=UIUserInterfaceStyleUnspecified ?
         self.overrideUserInterfaceStyle : self.traitCollection.userInterfaceStyle) + 1) & 0xF);
     return (1ULL << 63) | (styleBits << 28) | (opacityBits << 12) | (effectiveStyle << 8) |
+        ((self.lightContourRim ? 1ULL : 0ULL) << 5) |
         ((self.panelSurface ? 1ULL : 0ULL) << 4) |
         ((HGNativeGlassConfigured() ? 1ULL : 0ULL) << 3) |
         ((self.interactiveGlass ? 1ULL : 0ULL) << 2) |
@@ -255,9 +256,11 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
         (self.untintedGlass ? 1ULL : 0ULL);
 }
 - (NSString *)currentMaterialSignature {
-    return [NSString stringWithFormat:@"%@/%d/%d/%ld/%d/%.3f/%d/%d",self.style,
-        HGNativeGlassConfigured(),self.interactiveGlass,(long)self.traitCollection.userInterfaceStyle,
-        UIAccessibilityIsReduceTransparencyEnabled(),self.overlayOpacity,self.untintedGlass,self.panelSurface];
+    NSInteger effectiveStyle=(NSInteger)(self.overrideUserInterfaceStyle!=UIUserInterfaceStyleUnspecified ?
+        self.overrideUserInterfaceStyle : self.traitCollection.userInterfaceStyle);
+    return [NSString stringWithFormat:@"%@/%d/%d/%ld/%d/%.3f/%d/%d/%d",self.style,
+        HGNativeGlassConfigured(),self.interactiveGlass,(long)effectiveStyle,
+        UIAccessibilityIsReduceTransparencyEnabled(),self.overlayOpacity,self.untintedGlass,self.panelSurface,self.lightContourRim];
 }
 - (void)requestMaterialRefresh {
     if(!_materialSignature || [self currentMaterialKey]!=_materialKey)[self setNeedsLayout];
@@ -302,7 +305,11 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
         self.gaussianBackdrop.frame=self.bounds;
     UIUserInterfaceStyle effectiveRimStyle=self.overrideUserInterfaceStyle!=UIUserInterfaceStyleUnspecified ?
         self.overrideUserInterfaceStyle : self.traitCollection.userInterfaceStyle;
-    BOOL wantsRim=self.lightContourRim && effectiveRimStyle!=UIUserInterfaceStyleDark &&
+    // On iOS 26+ native Liquid Glass (UIGlassEffect), light page controls promote
+    // UIGlassEffectStyleClear -> UIGlassEffectStyleRegular directly so UIKit's native
+    // Solarium compositor renders authentic 360° dispersion, specular meniscus, and
+    // elevation without artificial CoreAnimation gradient layers covering the glass.
+    BOOL wantsRim=!native && self.lightContourRim && effectiveRimStyle!=UIUserInterfaceStyleDark &&
         !UIAccessibilityIsReduceTransparencyEnabled();
     if(wantsRim) {
         BOOL created=!self.contourRimLayer || !self.glassDomeLayer ||
@@ -481,7 +488,10 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
         [self.gaussianBackdrop removeFromSuperlayer];
         self.gaussianBackdrop=nil;
     }
-    UIVisualEffect *effect=self.gaussianBackdrop ? nil : HGAppearanceMaterial(gaussian ? @"blur" : self.style);
+    NSString *effectiveEffectStyle=gaussian ? @"blur" :
+        ((native && self.lightContourRim && effectiveRimStyle!=UIUserInterfaceStyleDark && [self.style isEqual:@"clear"]) ?
+         @"regular" : self.style);
+    UIVisualEffect *effect=self.gaussianBackdrop ? nil : HGAppearanceMaterial(effectiveEffectStyle);
     UIColor *color=native ? UIColor.clearColor : self.overlayColor ?: [UIColor.secondarySystemBackgroundColor colorWithAlphaComponent:
         effect ? self.overlayOpacity : 1];
     if(@available(iOS 26.0,*)) {

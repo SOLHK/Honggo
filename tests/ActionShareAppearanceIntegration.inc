@@ -1807,6 +1807,78 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         Check(allCyclesHarmonized && poolRestored,
             @"comment panel keeps 14pt/12.5pt typography and unclipped line height across repeated open/close cycles, 15 pooled hidden cells, YYLabel setTextLayout:/ignoreCommonProperties, CTFontRef runs, and reply cells");
 
+        // === 1.8.7 regression: Half-screen comment panel 34pt G2 continuous-curvature top corners ===
+        HGAppearanceApply(@{@"enabled":@YES,@"panels.comment":@YES,@"panels.material":@"clear"},nil);
+        FQVTransitionView *curveTrans=[[FQVTransitionView alloc] initWithFrame:root.bounds];
+        curveTrans.backgroundColor=UIColor.blackColor;
+        [root addSubview:curveTrans];
+        UIView *modalWrap=[[UIView alloc] initWithFrame:CGRectMake(0,root.bounds.size.height-520,root.bounds.size.width,520)];
+        modalWrap.clipsToBounds=YES;
+        modalWrap.layer.cornerRadius=12.0;
+        modalWrap.layer.cornerCurve=kCACornerCurveCircular;
+        CAShapeLayer *wrapMask12=[CAShapeLayer layer];
+        wrapMask12.path=[UIBezierPath bezierPathWithRoundedRect:modalWrap.bounds
+            byRoundingCorners:UIRectCornerTopLeft|UIRectCornerTopRight cornerRadii:CGSizeMake(12,12)].CGPath;
+        modalWrap.layer.mask=wrapMask12;
+        [curveTrans addSubview:modalWrap];
+
+        FQCShortVideoCommentListViewController *curvePanel=[FQCShortVideoCommentListViewController_hmd_subfix_ new];
+        [host addChildViewController:curvePanel];[curvePanel loadViewIfNeeded];
+        curvePanel.view.frame=modalWrap.bounds;
+        curvePanel.view.backgroundColor=UIColor.whiteColor;
+        curvePanel.view.clipsToBounds=NO;
+        curvePanel.view.layer.cornerRadius=12.0;
+        curvePanel.view.layer.cornerCurve=kCACornerCurveCircular;
+        CAShapeLayer *panelMask12=[CAShapeLayer layer];
+        panelMask12.path=wrapMask12.path;
+        curvePanel.view.layer.mask=panelMask12;
+        FQReadingNavigationBar *curveNav=[[FQReadingNavigationBar alloc] initWithFrame:CGRectMake(0,0,modalWrap.bounds.size.width,48)];
+        curveNav.clipsToBounds=YES;
+        curveNav.layer.cornerRadius=8.0;
+        curveNav.layer.cornerCurve=kCACornerCurveCircular;
+        [curvePanel.view addSubview:curveNav];
+        [modalWrap addSubview:curvePanel.view];[curvePanel didMoveToParentViewController:host];
+        [curvePanel viewDidLayoutSubviews];
+        UIVisualEffectView *curveGlass=(id)Find(curvePanel.view,@"honggo.appearance.material");
+        Layout(curveGlass);
+        // Simulate host FQVTransitionView re-imposing a 12pt circular mask during transition layout:
+        curvePanel.view.layer.mask=panelMask12;
+        [curveTrans layout];
+        CACornerMask topTwo=(kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner);
+        BOOL curveCornersOK=curveGlass!=nil &&
+            modalWrap.layer.mask==nil && curvePanel.view.layer.mask==nil &&
+            curvePanel.view.clipsToBounds &&
+            fabs(curvePanel.view.layer.cornerRadius-34.0)<0.01 &&
+            [curvePanel.view.layer.cornerCurve isEqual:kCACornerCurveContinuous] &&
+            curvePanel.view.layer.maskedCorners==topTwo &&
+            fabs(modalWrap.layer.cornerRadius-34.0)<0.01 &&
+            [modalWrap.layer.cornerCurve isEqual:kCACornerCurveContinuous] &&
+            modalWrap.layer.maskedCorners==topTwo &&
+            fabs(curveNav.layer.cornerRadius-34.0)<0.01 &&
+            [curveNav.layer.cornerCurve isEqual:kCACornerCurveContinuous] &&
+            curveNav.layer.maskedCorners==topTwo;
+        if(@available(iOS 26.0,*)) {
+            if(nativeGlass) {
+                curveCornersOK &= fabs([curveGlass effectiveRadiusForCorner:UIRectCornerTopLeft]-34.0)<0.01 &&
+                    fabs([curveGlass effectiveRadiusForCorner:UIRectCornerTopRight]-34.0)<0.01 &&
+                    fabs([curveGlass effectiveRadiusForCorner:UIRectCornerBottomLeft]-0.0)<0.01 &&
+                    fabs([curveGlass effectiveRadiusForCorner:UIRectCornerBottomRight]-0.0)<0.01;
+            }
+        }
+        HGAppearanceSet(@"panels.comment",@NO,nil);
+        [curvePanel viewDidLayoutSubviews];
+        BOOL curveRestored=modalWrap.layer.mask==wrapMask12 &&
+            curvePanel.view.layer.mask==panelMask12 &&
+            !curvePanel.view.clipsToBounds &&
+            fabs(curvePanel.view.layer.cornerRadius-12.0)<0.01 &&
+            [curvePanel.view.layer.cornerCurve isEqual:kCACornerCurveCircular] &&
+            fabs(modalWrap.layer.cornerRadius-12.0)<0.01 &&
+            fabs(curveNav.layer.cornerRadius-8.0)<0.01;
+        [curvePanel.view removeFromSuperview];[curvePanel removeFromParentViewController];
+        [curveTrans removeFromSuperview];
+        Check(curveCornersOK && curveRestored,
+            @"comment panel strips host 12pt circular masks across wrapper/sheet/header, enforces 34pt G2 continuous top-only curvature with flat bottom corners, survives transition relayout, and restores losslessly");
+
         // === 1.6.1beta5 regression: iPad long-press popup typography harmonization ===
         HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@NO,@"fonts.scale":@1.0,@"panels.longpress":@YES,@"panels.material":@"clear"},nil);
         UIWindow *padLPWin=[[UIWindow alloc] initWithWindowScene:root.window.windowScene];

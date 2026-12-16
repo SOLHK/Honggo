@@ -11,31 +11,18 @@ static BOOL HGTestPageGlassSurface(UIView *surface,UIView *touchHost) {
             CAGradientLayer *dome=[surface valueForKey:@"glassDomeLayer"];
             CAGradientLayer *specular=[surface valueForKey:@"glassSpecularLayer"];
             CAGradientLayer *meniscus=[surface valueForKey:@"glassMeniscusLayer"];
-            UIUserInterfaceStyle effectiveStyle=surface.overrideUserInterfaceStyle!=UIUserInterfaceStyleUnspecified ?
-                surface.overrideUserInterfaceStyle : surface.traitCollection.userInterfaceStyle;
-            BOOL expectedRim=(effectiveStyle!=UIUserInterfaceStyleDark) && !UIAccessibilityIsReduceTransparencyEnabled();
-            BOOL rimValid=expectedRim ?
-                ([rim isKindOfClass:CAShapeLayer.class] && rim.superlayer==surface.layer &&
-                 !rim.hidden && rim.path!=NULL && rim.strokeColor==NULL && rim.lineWidth==0.0 &&
-                 rim.shadowRadius>=2.0 && rim.shadowRadius<=3.5 && CGRectEqualToRect(rim.frame,surface.bounds) &&
-                 [dome isKindOfClass:CAGradientLayer.class] && dome.superlayer==surface.layer && !dome.hidden &&
-                 dome.colors.count>=5 && CGColorGetAlpha((__bridge CGColorRef)dome.colors.firstObject)<=0.48 &&
-                 [specular isKindOfClass:CAGradientLayer.class] && specular.superlayer==surface.layer &&
-                 !specular.hidden && specular.mask!=nil &&
-                 [meniscus isKindOfClass:CAGradientLayer.class] && meniscus.superlayer==surface.layer &&
-                 !meniscus.hidden && meniscus.mask!=nil) :
-                (rim==nil && dome==nil && specular==nil && meniscus==nil);
+            BOOL pureNativeGlass=(rim==nil && dome==nil && specular==nil && meniscus==nil);
             if(!touchHost) {
                 return HGTestButtonGlass(surface) && !((UIGlassEffect *)effectView.effect).interactive &&
                     [[surface valueForKey:@"localTouchFeedback"] boolValue] &&
                     [surface.cornerConfiguration isEqual:UICornerConfiguration.capsuleConfiguration] &&
-                    rimValid;
+                    pureNativeGlass;
             }
             UIView *gestureHost=((UIView *(*)(id,SEL))objc_msgSend)(surface,sel_registerName("_flexInteractionGestureView"));
             return HGTestButtonGlass(surface) && ((UIGlassEffect *)effectView.effect).interactive &&
                 gestureHost==touchHost &&
                 [surface.cornerConfiguration isEqual:UICornerConfiguration.capsuleConfiguration] &&
-                rimValid;
+                pureNativeGlass;
         }
     }
     if(!surface.clipsToBounds ||
@@ -2230,7 +2217,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Layout(filter);Layout(mine);
     UIView *mineSearchGlass=Find(mine.searchBtn,material);
     BOOL history=mineSearchGlass && !mine.searchBtn.clipsToBounds && CGAffineTransformIsIdentity(mine.searchBtn.transform) &&
-        mineSearchGlass.frame.size.height==29 && mineSearchGlass.frame.size.width==29 &&
+        mineSearchGlass.frame.size.height==34 && mineSearchGlass.frame.size.width==34 &&
         Find(filter,material) && filter.backgroundView.hidden && Find(edit,material) &&
         Find(all,material) && Find(watched,material) && Find(unwatched,material);
     for (UIView *target in @[mine.searchBtn, filter, edit, all, watched, unwatched]) {
@@ -2305,16 +2292,13 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     if(@available(iOS 26.0,*)) {
         if(HGTestOpenGlass(allPill)) {
             for(UIView *pill in @[wideSearchPill,allPill,watchedPill,filterPill,editPill]) {
-                CAShapeLayer *rim=[pill valueForKey:@"contourRimLayer"];
-                CAGradientLayer *dome=[pill valueForKey:@"glassDomeLayer"];
-                CAGradientLayer *specular=[pill valueForKey:@"glassSpecularLayer"];
-                CAGradientLayer *meniscus=[pill valueForKey:@"glassMeniscusLayer"];
-                genuine3DGlass &= rim!=nil && !rim.hidden && rim.strokeColor==NULL && rim.lineWidth==0.0 &&
-                    rim.shadowOpacity>=0.09f && rim.shadowRadius>=2.0 && rim.shadowRadius<=3.5 && rim.mask!=nil &&
-                    dome!=nil && !dome.hidden && dome.colors.count>=5 &&
-                    CGColorGetAlpha((__bridge CGColorRef)dome.colors.firstObject)<=0.48 &&
-                    specular!=nil && !specular.hidden && specular.mask!=nil &&
-                    meniscus!=nil && !meniscus.hidden && meniscus.mask!=nil;
+                UIGlassEffect *ge=[((UIVisualEffectView *)pill).effect isKindOfClass:UIGlassEffect.class] ?
+                    (UIGlassEffect *)((UIVisualEffectView *)pill).effect : nil;
+                genuine3DGlass &= ge!=nil && !ge.tintColor &&
+                    ![pill valueForKey:@"contourRimLayer"] &&
+                    ![pill valueForKey:@"glassDomeLayer"] &&
+                    ![pill valueForKey:@"glassSpecularLayer"] &&
+                    ![pill valueForKey:@"glassMeniscusLayer"];
             }
         }
     }
@@ -2323,22 +2307,22 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         CGRectEqualToRect(wideMine.searchBtn.frame,CGRectMake(399,12,25,25)) &&
         CGAffineTransformIsIdentity(wideTopTabs.transform) &&
         CGAffineTransformIsIdentity(wideMine.searchBtn.transform) &&
-        fabs(CGRectGetWidth(wideSearchPill.frame)-29)<0.01 && fabs(CGRectGetHeight(wideSearchPill.frame)-29)<0.01 &&
+        fabs(CGRectGetWidth(wideSearchPill.frame)-34)<0.01 && fabs(CGRectGetHeight(wideSearchPill.frame)-34)<0.01 &&
         !wideScroll.clipsToBounds && wideLeftFade.hidden && wideRightFade.hidden &&
         !wideCats.clipsToBounds && !wideCollection.clipsToBounds &&
         !wideAll.clipsToBounds && !wideAll.contentView.clipsToBounds &&
-        fabs(CGRectGetWidth(allPill.frame)-50)<0.01 && fabs(CGRectGetHeight(allPill.frame)-26)<0.01 &&
-        fabs(CGRectGetWidth(watchedPill.frame)-62)<0.01 && fabs(CGRectGetHeight(watchedPill.frame)-26)<0.01 &&
-        wideDivider.hidden && fabs(CGRectGetWidth(filterInBar)-42)<0.01 && fabs(CGRectGetHeight(filterInBar)-26)<0.01 &&
-        fabs(CGRectGetWidth(editInBar)-42)<0.01 && fabs(CGRectGetHeight(editInBar)-26)<0.01 &&
+        fabs(CGRectGetWidth(allPill.frame)-52)<0.01 && fabs(CGRectGetHeight(allPill.frame)-30)<0.01 &&
+        fabs(CGRectGetWidth(watchedPill.frame)-66)<0.01 && fabs(CGRectGetHeight(watchedPill.frame)-30)<0.01 &&
+        wideDivider.hidden && fabs(CGRectGetWidth(filterInBar)-44)<0.01 && fabs(CGRectGetHeight(filterInBar)-30)<0.01 &&
+        fabs(CGRectGetWidth(editInBar)-44)<0.01 && fabs(CGRectGetHeight(editInBar)-30)<0.01 &&
         HGTestPageGlassSurface(wideSearchPill,wideMine.searchBtn) &&
         HGTestPageGlassSurface(allPill,wideAll) && HGTestPageGlassSurface(watchedPill,wideWatched) &&
         HGTestPageGlassSurface(filterPill,wideFilter) && HGTestPageGlassSurface(editPill,wideEdit) &&
         CGAffineTransformIsIdentity(wideFilter.transform) && CGAffineTransformIsIdentity(wideEdit.transform) &&
         CGRectEqualToRect(wideFilter.frame,CGRectMake(339.5,6,30,32)) &&
         CGRectEqualToRect(wideEdit.frame,CGRectMake(394,6,30,32)) &&
-        CGRectGetMinX(editInBar)>=CGRectGetMaxX(filterInBar)+12.0,
-        @"wide Mine lifts non-glass header text tabs upward, harmonizes search to 29pt and History capsules to compact 26pt crystal Liquid Glass");
+        CGRectGetMinX(editInBar)>=CGRectGetMaxX(filterInBar)+10.0,
+        @"wide Mine lifts non-glass header text tabs upward, harmonizes search to 34pt circle and History capsules to 30pt native iOS 26 Liquid Glass");
     HGAppearanceSet(@"player.mineGlass",@NO,nil);
     Check(!wideAll.bgLayer.hidden && !wideWatched.bgLayer.hidden && !wideDivider.hidden &&
         CGRectEqualToRect(wideTopTabs.frame,CGRectMake(16,16,375,30)) &&
@@ -2394,6 +2378,82 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceSet(@"dock.material",prevDockMaterial,nil);
     HGAppearanceLayoutDock(bar,host);
     HGAppearanceSet(@"player.mineGlass",@YES,nil);[wideMine removeFromSuperview];
+
+    // 7.4.9.32 device Mine -> History toolbar regression: offscreen SSVideoFilterPanelEntranceView
+    // (frame x=-54.5) + live SSMineHistoryActionControlsView (84x40 with 28x40 sortButton,
+    // 1x12 divider, and 36x40 "管理" managementButton).
+    {
+        BOOL savedControls=HGIsEnabled(HGGlassControls);
+        HGSetEnabled(HGGlassControls,YES);
+        HGInstallControls();
+        SSMyUser637TabsView *modernMine=[[SSMyUser637TabsView alloc] initWithFrame:CGRectMake(0,110,440,120)];
+        [root addSubview:modernMine];
+        UIView *modernBar=[[UIView alloc] initWithFrame:CGRectMake(0,60,440,44)];
+        [modernMine addSubview:modernBar];
+        UIView *modernWrap=[[UIView alloc] initWithFrame:CGRectMake(0,6,340,32)];
+        modernWrap.clipsToBounds=YES;
+        [modernBar addSubview:modernWrap];
+        UIScrollView *modernScroll=[[UIScrollView alloc] initWithFrame:modernWrap.bounds];
+        modernScroll.clipsToBounds=YES;
+        [modernWrap addSubview:modernScroll];
+        FQRJXCategoryTitleView *modernCats=[[FQRJXCategoryTitleView alloc] initWithFrame:CGRectMake(0,0,240,32)];
+        modernCats.clipsToBounds=YES;
+        modernCats.collectionView=[[UICollectionView alloc] initWithFrame:modernCats.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
+        modernCats.collectionView.clipsToBounds=YES;
+        [modernCats addSubview:modernCats.collectionView];
+        [modernScroll addSubview:modernCats];
+        FQRJXCategoryTitleCell *modernAll=[[FQRJXCategoryTitleCell alloc] initWithFrame:CGRectMake(16,0,56,32)];
+        modernAll.clipsToBounds=YES;modernAll.contentView.clipsToBounds=YES;
+        modernAll.titleLabel=[[UILabel alloc] initWithFrame:modernAll.bounds];modernAll.titleLabel.text=@"全部";
+        [modernAll.contentView addSubview:modernAll.titleLabel];
+        [modernCats.collectionView addSubview:modernAll];
+        SSVideoFilterPanelEntranceView *offFilter=[[SSVideoFilterPanelEntranceView alloc] initWithFrame:CGRectMake(-54.5,6,30,32)];
+        offFilter.hidden=YES;
+        [modernBar addSubview:offFilter];
+        Class actionsCls=HGAPageFixtureViewClass("SSMineHistoryActionControlsView");
+        UIView *actionsBox=[[actionsCls alloc] initWithFrame:CGRectMake(340,2,84,40)];
+        actionsBox.clipsToBounds=YES;
+        [modernBar addSubview:actionsBox];
+        UIButton *mSort=[UIButton buttonWithType:UIButtonTypeCustom];
+        mSort.frame=CGRectMake(0,0,28,40);mSort.clipsToBounds=YES;
+        [mSort setImage:[UIImage systemImageNamed:@"arrow.up.arrow.down"] forState:UIControlStateNormal];
+        [mSort layoutIfNeeded];
+        mSort.imageView.frame=CGRectMake(2,8,24,24);
+        UIView *mDiv=[[UIView alloc] initWithFrame:CGRectMake(39,14,1,12)];
+        mDiv.backgroundColor=[UIColor colorWithWhite:0 alpha:0.08];
+        UIButton *mManage=[UIButton buttonWithType:UIButtonTypeCustom];
+        mManage.frame=CGRectMake(48,0,36,40);mManage.clipsToBounds=YES;
+        [mManage setTitle:@"管理" forState:UIControlStateNormal];
+        [mManage setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
+        [mManage layoutIfNeeded];
+        mManage.titleLabel.frame=CGRectMake(4,10,28,20);
+        [actionsBox addSubview:mSort];[actionsBox addSubview:mDiv];[actionsBox addSubview:mManage];
+        Layout(modernBar);Layout(offFilter);Layout(modernCats);Layout(modernAll);
+        HGStyleControl(mSort);HGStyleControl(mManage);
+        UIView *modernAllPill=Find(modernAll,material);
+        UIView *sortPlatter=mSort.subviews.firstObject;
+        UIView *managePlatter=mManage.subviews.firstObject;
+        BOOL controlsOK=!HGNativeGlassConfigured() ||
+            ([sortPlatter.accessibilityIdentifier isEqual:@"honggo.control.glass"] &&
+             [managePlatter.accessibilityIdentifier isEqual:@"honggo.control.glass"] &&
+             fabs(CGRectGetWidth(sortPlatter.frame)-30.0)<0.01 &&
+             fabs(CGRectGetHeight(sortPlatter.frame)-30.0)<0.01 &&
+             CGRectGetWidth(managePlatter.frame)>=50.0 &&
+             fabs(CGRectGetHeight(managePlatter.frame)-30.0)<0.01 &&
+             mDiv.hidden && !mSort.clipsToBounds && !mManage.clipsToBounds && !actionsBox.clipsToBounds);
+        Check(modernAllPill!=nil && !Find(offFilter,material) && !modernWrap.clipsToBounds &&
+            fabs(CGRectGetWidth(modernAllPill.frame)-52.0)<0.01 &&
+            fabs(CGRectGetHeight(modernAllPill.frame)-30.0)<0.01 &&
+            controlsOK,
+            @"7.4.9.32 History toolbar recognizes SSMineHistoryActionControlsView, skips offscreen filter entrance, and reshapes 28x40 sort + 36x40 manage into 30x30 circle + 50x30 horizontal capsule");
+        HGSetEnabled(HGGlassControls,NO);
+        if(HGNativeGlassConfigured()) {
+            Check(!mDiv.hidden && mSort.clipsToBounds && mManage.clipsToBounds && actionsBox.clipsToBounds,
+                @"disabling control glass restores SSMineHistoryActionControlsView divider and clipping");
+        }
+        HGSetEnabled(HGGlassControls,savedControls);
+        [modernMine removeFromSuperview];
+    }
 
     // 7.4.7 Mine -> History scrolling bottom white-mask regression: when outer
     // header collapses (tabs at y=106, inner 689pt UICollectionView at win_y=198..887
@@ -2472,10 +2532,10 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     UIView *editBacking=Find(editProfile,@"honggo.appearance.mine.editProfile");
     UIView *editGlass=editBacking ? Find(editBacking,material) : nil;
     Check(editBacking && HGTestPageGlassSurface(editGlass,nil) && editFill.hidden && !editText.hidden && !editProfile.clipsToBounds &&
-        CGRectEqualToRect(editBacking.frame,CGRectMake(3,1,66,26)) &&
+        CGRectEqualToRect(editBacking.frame,CGRectMake(-1,-1,74,30)) &&
         CGRectEqualToRect(editGlass.frame,editBacking.bounds) &&
         [profileHeader hitTest:editProfile.center withEvent:nil]!=editGlass,
-        @"the device's Compose Edit label keeps its original hit owner above a compact 66x26 crystal glass capsule");
+        @"the device's Compose Edit label keeps its original hit owner above a balanced 74x30 native iOS 26 Liquid Glass capsule");
     HGAppearanceSet(@"player.mineGlass",@NO,nil);
     HGAppearanceProcessController(profileMine);
     Check(!editFill.hidden && editProfile.clipsToBounds && !Find(editProfile,material) && !editGlass.superview,

@@ -75,6 +75,18 @@ static UIView *HGAHistoryFilter(UIView *toolbar) {
     return nil;
 }
 
+static BOOL HGAHistoryToolbarHasControls(UIView *toolbar) {
+    if(!toolbar)return NO;
+    if(HGAHistoryFilter(toolbar))return YES;
+    Class actionsCls=NSClassFromString(@"SSMineHistoryActionControlsView");
+    Class rightCls=NSClassFromString(@"SS703MineHistoryRightView");
+    for(UIView *child in toolbar.subviews) {
+        if((actionsCls && [child isKindOfClass:actionsCls]) ||
+           (rightCls && [child isKindOfClass:rightCls]))return YES;
+    }
+    return NO;
+}
+
 // The landscape controls own their taps. Observe the press without
 // recognizing a gesture so UIKit can highlight the backing button.
 #import <UIKit/UIGestureRecognizerSubclass.h>
@@ -352,14 +364,14 @@ static void HGASetPageChromeUnclipped(UIView *owner,NSArray<UIView *> *candidate
 
 static CGFloat HGAHistoryCellCapsuleWidth(UIView *cell,CGFloat baseWidth) {
     if(baseWidth<=0 || cell.clipsToBounds)return baseWidth;
-    CGFloat trim=baseWidth>=66.0 ? 8.0 : (baseWidth>=54.0 ? 6.0 : 0.0);
+    CGFloat trim=baseWidth>=66.0 ? 4.0 : (baseWidth>=54.0 ? 4.0 : 0.0);
     return baseWidth-trim;
 }
 
 static CGFloat HGAHistoryActionCapsuleWidth(UIView *target) {
     CGFloat width=CGRectGetWidth(target.bounds);
     if(width<=0 || target.clipsToBounds)return width;
-    CGFloat desired=MAX(MIN(width,44.0),42.0);
+    CGFloat desired=MAX(MIN(width,46.0),44.0);
     UIView *toolbar=target.superview;
     if(toolbar) {
         CGFloat myMidX=CGRectGetMidX(target.frame);
@@ -394,14 +406,14 @@ static void HGAApplyHistoryGlass(UIView *target,BOOL circle,BOOL enabled) {
     CGRect frame=enabled ? target.bounds : CGRectZero;
     if(enabled && !CGRectIsEmpty(frame)) {
         if(circle) {
-            // Optical 29x29pt circle companion to 26pt secondary capsules, fitting
-            // cleanly inside the 30pt tab row without protruding past page margins.
-            CGFloat side=target.clipsToBounds ? MIN(29.0,MIN(frame.size.width,frame.size.height)) : 29.0;
+            // 34x34pt iOS 26 circular Liquid Glass button aligned with the top-right
+            // 36x36pt menu button and giving comfortable breathing room around the 20pt icon.
+            CGFloat side=target.clipsToBounds ? MIN(34.0,MIN(frame.size.width,frame.size.height)) : 34.0;
             frame=CGRectInset(frame,(frame.size.width-side)/2,(frame.size.height-side)/2);
         } else {
-            // Compact 26pt capsule height harmonized across Mine Edit Profile and
-            // History sub-filter/action pills so 13pt sub-controls stay sleek.
-            CGFloat height=target.clipsToBounds ? MIN(26.0,frame.size.height) : 26.0;
+            // Balanced 30pt horizontal iOS 26 Liquid Glass capsules across Mine Edit Profile
+            // and History filter/action controls.
+            CGFloat height=target.clipsToBounds ? MIN(30.0,frame.size.height) : 30.0;
             CGFloat width=isCell ? HGAHistoryCellCapsuleWidth(pressHost,frame.size.width) :
                 HGAHistoryActionCapsuleWidth(target);
             frame=CGRectInset(frame,(frame.size.width-width)/2,(frame.size.height-height)/2);
@@ -1465,7 +1477,8 @@ static void HGAUpdateMineMenu(UIViewController *controller,UIView *titleBar,NSMu
     if(![button.tintColor isEqual:menuTint])button.tintColor=menuTint;
     button.overrideUserInterfaceStyle=darkStyle ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
     UIImage *glyph=objc_getAssociatedObject(button,&HGAMineMenuImageKey);
-    HGAConfigurePageButton(button,glass ? HGALiquidButtonMaterial() : nil,glyph);
+    NSString *menuGlassStyle=glass ? ((!darkStyle && HGNativeGlassConfigured()) ? @"regular" : HGALiquidButtonMaterial()) : nil;
+    HGAConfigurePageButton(button,menuGlassStyle,glyph);
     if(!glass && [button imageForState:UIControlStateNormal]!=glyph)[button setImage:glyph forState:UIControlStateNormal];
     CGFloat x=CGRectGetMaxX(titleBar.bounds)-28,y=CGRectGetMaxY(titleBar.bounds)-22;
     CGFloat circleDiameter=36.0;
@@ -1592,10 +1605,13 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
             objc_setAssociatedObject(root,&HGAMineEditProfileGlassKey,editBacking,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         CGRect hostBounds=editTarget.bounds;
-        CGFloat targetHeight=MIN(CGRectGetHeight(hostBounds),26.0);
+        CGFloat targetHeight=editTarget.clipsToBounds ? MIN(CGRectGetHeight(hostBounds),30.0) : 30.0;
         CGFloat textWidth=(editDrawingText && CGRectGetWidth(editDrawingText.bounds)>20.0) ?
             CGRectGetWidth(editDrawingText.bounds) : MAX(0.0,CGRectGetWidth(hostBounds)-24.0);
-        CGFloat targetWidth=MIN(CGRectGetWidth(hostBounds),MAX(56.0,ceil(textWidth+18.0)));
+        CGFloat desiredWidth=MAX(CGRectGetWidth(hostBounds),MAX(62.0,ceil(textWidth+26.0)));
+        CGFloat targetWidth=editTarget.clipsToBounds ?
+            MIN(CGRectGetWidth(hostBounds),desiredWidth) :
+            MIN(CGRectGetWidth(hostBounds)+4.0,desiredWidth);
         CGRect backingFrame=CGRectInset(hostBounds,
             (CGRectGetWidth(hostBounds)-targetWidth)*0.5,
             (CGRectGetHeight(hostBounds)-targetHeight)*0.5);
@@ -1750,7 +1766,7 @@ static void HGAApplyHistoryCategoryClipping(UIView *categories,BOOL enabled) {
     NSHashTable<UIView *> *existingSaved=objc_getAssociatedObject(categories,&HGAPageChromeUnclippedKey);
     BOOL wrapperEligible=wrapper && (wrapper.clipsToBounds || [existingSaved containsObject:wrapper]) &&
         CGRectGetHeight(wrapper.bounds)>=28;
-    BOOL unclip=mine && wrapperEligible && HGAHistoryFilter(toolbar)!=nil;
+    BOOL unclip=mine && wrapperEligible && HGAHistoryToolbarHasControls(toolbar);
     UIView *collection=HGAViewGetter(categories,"collectionView",categories);
     NSMutableArray<UIView *> *views=[NSMutableArray array];
     if(wrapper)[views addObject:wrapper];
@@ -1936,7 +1952,7 @@ static void HGAApplyChannelOrHistoryTitle(UIView *cell,BOOL enabled) {
     if(mine && [@[@"全部",@"已看完",@"未看完"] containsObject:title ?: @""]) {
         // The native history filters are in a nested horizontal row with the
         // filter entrance sharing its toolbar. The top Mine tabs lack it.
-        history=HGAHistoryFilter(categories.superview.superview)!=nil;
+        history=HGAHistoryToolbarHasControls(categories.superview.superview);
     }
     HGAApplyHistoryGlass(cell,NO,history);
 }
@@ -1983,7 +1999,8 @@ static void HGAApplyNativePageChrome(UIView *view,NSString *name,BOOL enabled) {
         UIImageView *icon=[search isKindOfClass:UIButton.class] ? ((UIButton *)search).imageView : nil;
         HGAApplyPageChromeIcons(view,mine && icon ? @[icon] : nil);
     } else if([view isKindOfClass:NSClassFromString(@"SSVideoFilterPanelEntranceView")]) {
-        BOOL mine=enabled && HGAppearanceFlag(@"player.mineGlass") && HGAAncestorNamed(view,@"SSMyUser637TabsView");
+        BOOL onScreen=CGRectGetMaxX(view.frame)>0.0 && CGRectGetMinX(view.frame)<4096.0;
+        BOOL mine=enabled && onScreen && HGAppearanceFlag(@"player.mineGlass") && HGAAncestorNamed(view,@"SSMyUser637TabsView");
         HGASetPageChromeCover(view,"backgroundView",mine);
         UIView *toolbar=view.superview;
         UIView *editButton=nil;
