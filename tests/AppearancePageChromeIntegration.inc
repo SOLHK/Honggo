@@ -2390,19 +2390,16 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         [root addSubview:modernMine];
         UIView *modernBar=[[UIView alloc] initWithFrame:CGRectMake(0,60,440,44)];
         [modernMine addSubview:modernBar];
-        UIView *modernWrap=[[UIView alloc] initWithFrame:CGRectMake(0,6,340,32)];
-        modernWrap.clipsToBounds=YES;
-        [modernBar addSubview:modernWrap];
-        UIScrollView *modernScroll=[[UIScrollView alloc] initWithFrame:modernWrap.bounds];
+        UIScrollView *modernScroll=[[UIScrollView alloc] initWithFrame:CGRectMake(0,6,336,32)];
         modernScroll.clipsToBounds=YES;
-        [modernWrap addSubview:modernScroll];
-        FQRJXCategoryTitleView *modernCats=[[FQRJXCategoryTitleView alloc] initWithFrame:CGRectMake(0,0,240,32)];
+        [modernBar addSubview:modernScroll];
+        SSHGBookStoreCategoryTitleView *modernCats=[[SSHGBookStoreCategoryTitleView alloc] initWithFrame:CGRectMake(0,1,336,30)];
         modernCats.clipsToBounds=YES;
-        modernCats.collectionView=[[UICollectionView alloc] initWithFrame:modernCats.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
+        modernCats.collectionView=[[UICollectionView alloc] initWithFrame:CGRectMake(0,1,336,28) collectionViewLayout:[UICollectionViewFlowLayout new]];
         modernCats.collectionView.clipsToBounds=YES;
         [modernCats addSubview:modernCats.collectionView];
         [modernScroll addSubview:modernCats];
-        FQRJXCategoryTitleCell *modernAll=[[FQRJXCategoryTitleCell alloc] initWithFrame:CGRectMake(16,0,56,32)];
+        FQRJXCategoryTitleCell *modernAll=[[FQRJXCategoryTitleCell alloc] initWithFrame:CGRectMake(16,0,56,28)];
         modernAll.clipsToBounds=YES;modernAll.contentView.clipsToBounds=YES;
         modernAll.titleLabel=[[UILabel alloc] initWithFrame:modernAll.bounds];modernAll.titleLabel.text=@"全部";
         [modernAll.contentView addSubview:modernAll.titleLabel];
@@ -2441,7 +2438,8 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
              CGRectGetWidth(managePlatter.frame)>=50.0 &&
              fabs(CGRectGetHeight(managePlatter.frame)-30.0)<0.01 &&
              mDiv.hidden && !mSort.clipsToBounds && !mManage.clipsToBounds && !actionsBox.clipsToBounds);
-        Check(modernAllPill!=nil && !Find(offFilter,material) && !modernWrap.clipsToBounds &&
+        Check(modernAllPill!=nil && !Find(offFilter,material) && !modernScroll.clipsToBounds &&
+            !modernCats.clipsToBounds && !modernCats.collectionView.clipsToBounds &&
             fabs(CGRectGetWidth(modernAllPill.frame)-52.0)<0.01 &&
             fabs(CGRectGetHeight(modernAllPill.frame)-30.0)<0.01 &&
             controlsOK,
