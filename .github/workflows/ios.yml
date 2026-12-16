@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name == 'test' }}
+
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
   HG_SIMULATOR_OS: "27.2"
@@ -80,6 +84,7 @@ jobs:
 
   adscene:
     name: Check screenshot diagnostics in UIKit
+    if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
     runs-on: xcode-27
     timeout-minutes: 18
     steps:
@@ -106,6 +111,7 @@ jobs:
           if-no-files-found: warn
 
   appearance:
+    if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
     runs-on: xcode-27
     timeout-minutes: 18
     steps:
@@ -132,12 +138,14 @@ jobs:
   iphoneos:
     needs: [tabbar, settings, adscene, appearance]
     if: >-
-      ${{ !cancelled() && needs.adscene.result == 'success' && needs.appearance.result == 'success' &&
-          ((needs.tabbar.result == 'success' && needs.settings.result == 'success') ||
+      ${{ !cancelled() &&
+          ((needs.tabbar.result == 'success' && needs.settings.result == 'success' &&
+            needs.adscene.result == 'success' && needs.appearance.result == 'success') ||
            (github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') &&
-            needs.tabbar.result == 'skipped' && needs.settings.result == 'skipped')) }}
+            needs.tabbar.result == 'skipped' && needs.settings.result == 'skipped' &&
+            needs.adscene.result == 'skipped' && needs.appearance.result == 'skipped')) }}
     runs-on: xcode-27
-    timeout-minutes: 5
+    timeout-minutes: 25
     outputs:
       version: ${{ steps.version.outputs.value }}
       release_tag: ${{ steps.version.outputs.release_tag }}
@@ -170,6 +178,27 @@ jobs:
       - name: Check IPA preparation and version rules
         if: env.HG_FAST_TEST_BUILD == 'true'
         run: python3 -B -m unittest discover -s tests -v
+      - name: Validate appearance preference boundaries (fast-ci single-runner)
+        if: env.HG_FAST_TEST_BUILD == 'true'
+        run: bash tools/test-appearance-preferences.sh
+      - name: Validate visual adapters and restoration in UIKit (fast-ci single-runner)
+        if: env.HG_FAST_TEST_BUILD == 'true'
+        run: bash tools/test-appearance-ios.sh
+      - name: Check ad filtering and disabled behavior (fast-ci single-runner)
+        if: env.HG_FAST_TEST_BUILD == 'true'
+        run: bash tools/test-ads-ios.sh
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        if: always() && env.HG_FAST_TEST_BUILD == 'true'
+        with:
+          name: Honggo-fast-simulator-evidence
+          path: |
+            build/toolchain/BUILD-ENVIRONMENT.json
+            build/appearance-tests/*.json
+            build/appearance-tests/*.log
+            build/appearance-tests/*.png
+            build/ads-tests/*.json
+            build/ads-tests/*.log
+          if-no-files-found: warn
       - name: Build and inspect device dylib
         env:
           PLUGIN_VERSION: ${{ steps.version.outputs.value }}

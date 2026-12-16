@@ -1874,6 +1874,12 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
             [curvePanel.view.layer.cornerCurve isEqual:kCACornerCurveCircular] &&
             fabs(modalWrap.layer.cornerRadius-12.0)<0.01 &&
             fabs(curveNav.layer.cornerRadius-8.0)<0.01;
+        if(!(curveCornersOK && curveRestored)) {
+            NSLog(@"COMMENT_CURVE_187 ok=%d rest=%d wrapMask=%d panelMask=%d clips=%d pR=%.2f wR=%.2f nR=%.2f",
+                curveCornersOK,curveRestored,modalWrap.layer.mask!=nil,curvePanel.view.layer.mask!=nil,
+                curvePanel.view.clipsToBounds,curvePanel.view.layer.cornerRadius,
+                modalWrap.layer.cornerRadius,curveNav.layer.cornerRadius);
+        }
         [curvePanel.view removeFromSuperview];[curvePanel removeFromParentViewController];
         [curveTrans removeFromSuperview];
         Check(curveCornersOK && curveRestored,

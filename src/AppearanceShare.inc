@@ -549,16 +549,16 @@ static void HGARestoreCommentTopCorners(HGAActionSheetState *state) {
     for(UIView *view in state.commentCornerBackups.keyEnumerator.allObjects) {
         HGASheetCornerBackup *backup=[state.commentCornerBackups objectForKey:view];
         if(!backup)continue;
+        if(@available(iOS 26.0,*)) {
+            if(backup.hadCornerConfiguration && backup.cornerConfiguration)
+                view.cornerConfiguration=backup.cornerConfiguration;
+        }
         view.layer.cornerRadius=backup.cornerRadius;
         view.layer.cornerCurve=backup.cornerCurve;
         view.layer.maskedCorners=backup.maskedCorners;
         view.clipsToBounds=backup.clipsToBounds;
         view.layer.masksToBounds=backup.masksToBounds;
         if(backup.hadLayerMask && !view.layer.mask)view.layer.mask=backup.layerMask;
-        if(@available(iOS 26.0,*)) {
-            if(backup.hadCornerConfiguration && backup.cornerConfiguration)
-                view.cornerConfiguration=backup.cornerConfiguration;
-        }
     }
     [state.commentCornerBackups removeAllObjects];
     [CATransaction commit];
@@ -579,10 +579,6 @@ static void HGAApplyCommentTopCornerView(HGAActionSheetState *state,UIView *view
             backup.layerMask=view.layer.mask;
             backup.hadLayerMask=YES;
         }
-        if(@available(iOS 26.0,*)) {
-            backup.cornerConfiguration=view.cornerConfiguration;
-            backup.hadCornerConfiguration=YES;
-        }
         [state.commentCornerBackups setObject:backup forKey:view];
     } else if(view.layer.mask) {
         backup.layerMask=view.layer.mask;
@@ -596,18 +592,6 @@ static void HGAApplyCommentTopCornerView(HGAActionSheetState *state,UIView *view
     if(fabs(view.layer.cornerRadius-radius)>0.01)view.layer.cornerRadius=radius;
     if(![view.layer.cornerCurve isEqual:kCACornerCurveContinuous])view.layer.cornerCurve=kCACornerCurveContinuous;
     if(view.layer.maskedCorners!=corners)view.layer.maskedCorners=corners;
-    if(@available(iOS 26.0,*)) {
-        if(corners==(kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner)) {
-            UICornerRadius *topR=[UICornerRadius fixedRadius:radius];
-            UICornerRadius *flatR=[UICornerRadius fixedRadius:0.0];
-            UICornerConfiguration *cfg=(radius>0.0) ?
-                [UICornerConfiguration configurationWithUniformTopRadius:topR
-                                                        bottomLeftRadius:flatR
-                                                       bottomRightRadius:flatR] :
-                [UICornerConfiguration configurationWithUniformRadius:flatR];
-            if(![view.cornerConfiguration isEqual:cfg])view.cornerConfiguration=cfg;
-        }
-    }
 }
 
 static void HGASyncCommentContinuousTopCorners(HGAActionSheetState *state) {
@@ -624,12 +608,9 @@ static void HGASyncCommentContinuousTopCorners(HGAActionSheetState *state) {
     HGAApplyCommentTopCornerView(state,surface,radius,corners,YES);
     HGAAppearanceMaterial *glass=HGAState(surface,NO).glass;
     if(glass) {
-        glass.materialCornerRadius=radius;
-        if(fabs(glass.layer.cornerRadius-radius)>0.01)glass.layer.cornerRadius=radius;
-        if(![glass.layer.cornerCurve isEqual:kCACornerCurveContinuous])glass.layer.cornerCurve=kCACornerCurveContinuous;
-        if(glass.layer.maskedCorners!=corners)glass.layer.maskedCorners=corners;
-        if(@available(iOS 26.0,*)) {
-            if(state.nativeClear) {
+        if(state.nativeClear) {
+            glass.materialCornerRadius=0;
+            if(@available(iOS 26.0,*)) {
                 UICornerRadius *topR=[UICornerRadius fixedRadius:radius];
                 UICornerRadius *flatR=[UICornerRadius fixedRadius:0.0];
                 UICornerConfiguration *cfg=splitContainer ?
@@ -639,6 +620,11 @@ static void HGASyncCommentContinuousTopCorners(HGAActionSheetState *state) {
                                                            bottomRightRadius:flatR];
                 if(![glass.cornerConfiguration isEqual:cfg])glass.cornerConfiguration=cfg;
             }
+        } else {
+            glass.materialCornerRadius=radius;
+            if(fabs(glass.layer.cornerRadius-radius)>0.01)glass.layer.cornerRadius=radius;
+            if(![glass.layer.cornerCurve isEqual:kCACornerCurveContinuous])glass.layer.cornerCurve=kCACornerCurveContinuous;
+            if(glass.layer.maskedCorners!=corners)glass.layer.maskedCorners=corners;
         }
     }
     if(sheetBoundary && !splitContainer) {
@@ -746,7 +732,7 @@ static void HGAApplySheetAppearanceStyle(HGAActionSheetState *state,BOOL clear) 
 
 static void HGAApplySheetOptics(HGAActionSheetState *state) {
     UIView *surface=state.surface;
-    HGARestoreSheetRounding(state);
+    if(!state.isCommentSheet)HGARestoreSheetRounding(state);
     // The glass owns its optical shape. A host mask can belong to a transition.
     if(!state.isCommentSheet && !surface.layer.mask && surface.clipsToBounds){state.unclipped=YES;surface.clipsToBounds=NO;}
     UIView *transition=HGASheetTransition(surface);
@@ -2168,7 +2154,7 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
     state.nativeClear=clear;
     HGAApplySheetAppearanceStyle(state,clear || ((share || speed) && !reduceTransparency));
     NSString *renderStyle=material;
-    HGAInstallGlass(surface,renderStyle,(clear && !comment)?0:radius,opacity);
+    HGAInstallGlass(surface,renderStyle,clear?0:radius,opacity);
     HGAAppearanceMaterial *glass=HGAState(surface,NO).glass;
     glass.panelSurface=YES;
     UIView *splitContainer=HGASplitSheetContainer(surface);
