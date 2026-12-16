@@ -586,7 +586,10 @@ static id HGALandscapeEpisodeRoute(UIView *player) {
     if(!start || start!=HGReadObjectGetter(self.player,"videoDataModel") ||
        travel.x>-48 || -travel.x<=fabs(travel.y)*1.4 || HGAHomePagerCanPageLeft(self.player))return;
     id manager=HGALandscapeEpisodeRoute(self.player);
-    if(manager)((void(*)(id,SEL))objc_msgSend)(manager,sel_registerName("distributionViewDidClick"));
+    if(manager) {
+        HGACapturePendingNavEpisodeTitle(self.player,HGReadObjectGetter(manager,"videoDataModel") ?: start,nil);
+        ((void(*)(id,SEL))objc_msgSend)(manager,sel_registerName("distributionViewDidClick"));
+    }
 }
 @end
 

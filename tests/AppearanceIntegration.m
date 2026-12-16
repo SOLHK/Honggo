@@ -1031,6 +1031,7 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
     RunPlayerChromeChecks(self.host);
     RunPlayerGestureChecks(self.host.view);
     RunPlaybackQualityChecks();
+    RunDetailNavTitlePrimingChecks(self.host);
     RunAutoEnterSeriesChecks();
     RunEpisodeMediaChecks();
     RunCommentMovementChecks();

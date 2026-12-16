@@ -1105,7 +1105,12 @@ static void HGAWrapEpisodeSwipeDecision(UIViewController *owner) {
     HGALeftEpisodeDecision decision=[^BOOL(UIPanGestureRecognizer *gesture) {
         if (HGAppearanceEnabled() && (HGAppearanceFlag(@"player.disableEpisodeSwipe") ||
             (NSThread.isMainThread && HGAHomePagerHandlesEpisodeSwipe(weakOwner)))) return NO;
-        return original(gesture);
+        BOOL allow=original(gesture);
+        if (allow && NSThread.isMainThread) {
+            UIViewController *liveOwner=weakOwner;
+            HGACapturePendingNavEpisodeTitle(liveOwner.viewIfLoaded ?: gesture.view,nil,nil);
+        }
+        return allow;
     } copy];
     objc_setAssociatedObject(owner,&HGAEpisodeSwipeDecisionKey,decision,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ((void(*)(id,SEL,HGALeftEpisodeDecision))objc_msgSend)(owner,set,decision);
@@ -1156,7 +1161,9 @@ static void HGAInstallHomeEpisodeSwipeGate(void) {
                 return NO;
             }
         }
-        return ((BOOL(*)(id,SEL,id,id))original)(delegate,selector,navigation,context);
+        BOOL allow=((BOOL(*)(id,SEL,id,id))original)(delegate,selector,navigation,context);
+        if (allow && NSThread.isMainThread) HGACapturePendingNavEpisodeTitleFromContext(context,nil);
+        return allow;
     });
     IMP previous=HGInstallVerifiedHook(delegateClass,selector,"B32@0:8@16@24",replacement,@"appearance");
     if (previous) original=previous;

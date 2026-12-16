@@ -36,6 +36,10 @@ static BOOL HGAIsBottomControl(UIView *view);
 static void HGAResumeSettledHUDs(UIScrollView *feed);
 static void HGAReconcileCategoryEpisodes(UIView *pager);
 static void HGACategoryPagerDidScroll(UIView *pager, UIScrollView *scroll);
+static void HGACapturePendingNavEpisodeTitle(UIView *sourceView, id model, id params);
+static void HGACapturePendingNavEpisodeTitleFromContext(id context, id params);
+static void HGAInstallNavEpisodePrimingHooks(void);
+static BOOL HGAHasActivePlayerNavPrime(void);
 
 // The native collection can be assembling cells or transferring a renderer
 // inside these callbacks. Read its settled hierarchy once after they unwind.
@@ -628,6 +632,10 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                         if([media isKindOfClass:objc_lookUpClass("FQVPlayer")])target=media;
                     }
                     HGRefreshVideoBackdropForPlayer(target);
+                    if((selector==sel_registerName("modelWillDisplay") || selector==sel_registerName("modelDidDisplay")) &&
+                       HGAHasActivePlayerNavPrime()) {
+                        for(id component in HGAPlayerNavigations.allObjects)HGAApplyPlayerNavigation(component);
+                    }
                 }
                 return;
             }
@@ -652,7 +660,8 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             if(playerNavigation){HGAApplyPlayerNavigation(object);return;}
             if (controller) {
                 HGAppearanceProcessController(object);
-                if([@[@"FQVShortVideoListViewController",@"SSShortVideoDetailViewController"] containsObject:className])
+                if([@[@"FQVShortVideoListViewController",@"SSShortVideoDetailViewController",
+                      @"SSShortVideoAlbumDetailViewController"] containsObject:className])
                     for(id component in HGAPlayerNavigations.allObjects)HGAApplyPlayerNavigation(component);
             }
             else if ((selector==@selector(didMoveToWindow) || selector==@selector(didMoveToSuperview)) && [(UIView *)object window]) {
@@ -946,8 +955,11 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                     HGAPadHandleSplitSecondaryLifecycle(object,selector);
                 else if([className isEqual:@"FQVShortVideoListViewController"] ||
                         [className isEqual:@"SSShortVideoDetailViewController"] ||
-                        [className isEqual:@"SSShortVideoAlbumDetailViewController"])
+                        [className isEqual:@"SSShortVideoAlbumDetailViewController"]) {
                     HGAPadHandleDramaControllerLifecycle(object,selector);
+                    if(selector==@selector(viewDidDisappear:) && HGAHasActivePlayerNavPrime())
+                        for(id component in HGAPlayerNavigations.allObjects)HGAApplyPlayerNavigation(component);
+                }
             } else if (scrubClipping) {
                 // Ending a seek reclips the control's feed ancestors. Reapply
                 // the active dock extension after the original clipping pass.
@@ -959,6 +971,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                        [className isEqual:@"FQVShortVideoListViewController"]) {
                 HGAPadHandleDramaControllerLifecycle(object,selector);
                 HGAppearanceProcessController(object);
+                for(id component in HGAPlayerNavigations.allObjects)HGAApplyPlayerNavigation(component);
                 // The incoming feed is known here even when the old tab or pushed
                 // detail is still in the transition tree. Scan nested wrappers too.
                 for (UIView *child in HGADescendants(((UIViewController *)object).viewIfLoaded,96))
@@ -981,6 +994,10 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                         (selector==@selector(viewWillAppear:) || selector==@selector(viewDidAppear:)))
                     HGAPadHandleDramaControllerLifecycle(object,selector);
                 HGAppearanceProcessController(object);
+                if(([className isEqual:@"SSShortVideoDetailViewController"] ||
+                    [className isEqual:@"SSShortVideoAlbumDetailViewController"]) &&
+                   (selector==@selector(viewWillAppear:) || selector==@selector(viewDidAppear:)))
+                    for(id component in HGAPlayerNavigations.allObjects)HGAApplyPlayerNavigation(component);
             }
             else HGAppearanceProcessView(object);
         });
@@ -1416,6 +1433,7 @@ void HGInstallAppearance(void) {
         if (!HGAHooks) HGAHooks=[NSMutableDictionary dictionary];
         HGAInstallEpisodeMedia();
         HGAInstallSeriesNavigation();
+        HGAInstallNavEpisodePrimingHooks();
         HGAInstallExitCollectGuard();
         HGAInstallHeaderLayoutAdapters();
         Class leftInfo=objc_lookUpClass("FQVShortVideoBaseLeftContainerView");
@@ -2187,13 +2205,15 @@ void HGInstallAppearance(void) {
             HGAHook(playbackController,@selector(viewDidDisappear:),"v20@0:8B16",YES);
             HGAHook(playbackController,@selector(viewDidLayoutSubviews),"v16@0:8",YES);
         }
-        Class detailController=NSClassFromString(@"SSShortVideoDetailViewController");
-        if([detailController isSubclassOfClass:UIViewController.class]) {
-            HGAHook(detailController,@selector(viewWillAppear:),"v20@0:8B16",YES);
-            HGAHook(detailController,@selector(viewDidAppear:),"v20@0:8B16",YES);
-            HGAHook(detailController,@selector(viewWillDisappear:),"v20@0:8B16",YES);
-            HGAHook(detailController,@selector(viewDidDisappear:),"v20@0:8B16",YES);
-            HGAHook(detailController,@selector(viewDidLayoutSubviews),"v16@0:8",YES);
+        for (NSString *detailName in @[@"SSShortVideoDetailViewController",@"SSShortVideoAlbumDetailViewController"]) {
+            Class detailController=NSClassFromString(detailName);
+            if([detailController isSubclassOfClass:UIViewController.class]) {
+                HGAHook(detailController,@selector(viewWillAppear:),"v20@0:8B16",YES);
+                HGAHook(detailController,@selector(viewDidAppear:),"v20@0:8B16",YES);
+                HGAHook(detailController,@selector(viewWillDisappear:),"v20@0:8B16",YES);
+                HGAHook(detailController,@selector(viewDidDisappear:),"v20@0:8B16",YES);
+                HGAHook(detailController,@selector(viewDidLayoutSubviews),"v16@0:8",YES);
+            }
         }
         if ([dockController isSubclassOfClass:UIViewController.class]) {
             HGAHook(dockController,@selector(viewWillAppear:),"v20@0:8B16",YES);

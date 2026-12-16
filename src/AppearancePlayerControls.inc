@@ -887,24 +887,588 @@ static CGRect HGAPlayerNavigationContent(UIView *view,UIView *bar) {
     CGRect bounds=view.bounds;
     if([view isKindOfClass:UILabel.class]) {
         UILabel *label=(UILabel *)view;
-        if(!label.text.length)return CGRectNull;
+        if(!label.text.length && !label.attributedText.length)return CGRectNull;
         bounds=[label textRectForBounds:bounds limitedToNumberOfLines:label.numberOfLines];
     }
     return CGRectIsEmpty(bounds) ? CGRectNull : [view convertRect:bounds toView:bar];
 }
 
-static UIView *HGAPlayerDetailNavigationTitle(UIView *bar) {
-    // Detail playback can put the episode label on the enclosing controller's
-    // own navigation view. The player component owns the adjacent back arrow.
+static UIViewController *HGAPlayerDetailNavigationOwner(UIView *bar) {
     Class detail=NSClassFromString(@"SSShortVideoDetailViewController");
     Class album=NSClassFromString(@"SSShortVideoAlbumDetailViewController");
     for(UIViewController *owner=HGAOwner(bar);owner;owner=owner.parentViewController) {
-        if([owner isKindOfClass:detail] || [owner isKindOfClass:album]) {
-            UIView *label=HGAViewGetter(owner,"navLeftLabel",owner.view);
-            return label.window==bar.window ? label : nil;
-        }
+        if((detail && [owner isKindOfClass:detail]) || (album && [owner isKindOfClass:album]))
+            return owner;
     }
     return nil;
+}
+
+static UIView *HGAPlayerDetailNavigationTitle(UIView *bar) {
+    // Detail playback can put the episode label on the enclosing controller's
+    // own navigation view. The player component owns the adjacent back arrow.
+    UIViewController *owner=HGAPlayerDetailNavigationOwner(bar);
+    if(!owner)return nil;
+    UIView *label=HGAViewGetter(owner,"navLeftLabel",owner.view);
+    return label.window==bar.window ? label : nil;
+}
+
+static BOOL HGAViewIsInCleanPlayback(UIView *view) {
+    if(!HGACleanPages.count || !view.window)return NO;
+    HGACleanPlayback *clean=[HGACleanPages objectForKey:view.window];
+    return clean.page && [view isDescendantOfView:clean.page];
+}
+
+static NSString *HGAViewPlainTextOrAttributed(UIView *view) {
+    if(!view)return nil;
+    NSString *text=HGAViewPlainText(view);
+    if(text.length)return text;
+    if([view isKindOfClass:UILabel.class])return [(UILabel *)view attributedText].string;
+    return nil;
+}
+
+static BOOL HGAIsEpisodeTitleSeparator(unichar ch) {
+    if([NSCharacterSet.whitespaceAndNewlineCharacterSet characterIsMember:ch])return YES;
+    switch(ch) {
+        case '|': case 0xFF5C: case 0x00B7: case ':': case 0xFF1A:
+        case ',': case 0xFF0C: case '.': case '/': case '-':
+        case 0x3001: case 0x3002: case '!': case 0xFF01: case '?': case 0xFF1F:
+        case 0x300A: case '[': case 0x3010: case '(': case 0xFF08:
+            return YES;
+        default:
+            return NO;
+    }
+}
+
+static NSString *HGAExtractLeadingEpisodeTitle(NSString *raw) {
+    if(![raw isKindOfClass:NSString.class] || raw.length<3)return nil;
+    NSUInteger start=0,rawLen=raw.length;
+    while(start<rawLen) {
+        unichar c=[raw characterAtIndex:start];
+        if([NSCharacterSet.whitespaceAndNewlineCharacterSet characterIsMember:c] ||
+           c==0xFFFC || c==0x200B || c==0xFEFF) {
+            start++;
+        } else break;
+    }
+    if(rawLen-start<3 || [raw characterAtIndex:start]!=0x7B2C)return nil; // '第'
+    unichar first=[raw characterAtIndex:start+1];
+    if(first<'1' || first>'9')return nil;
+    NSInteger num=0;
+    NSUInteger idx=start+1;
+    while(idx<rawLen && idx-start<=6) {
+        unichar c=[raw characterAtIndex:idx];
+        if(c<'0' || c>'9')break;
+        num=num*10+(NSInteger)(c-'0');
+        idx++;
+    }
+    if(num<=0 || idx>=rawLen || [raw characterAtIndex:idx]!=0x96C6)return nil; // '集'
+    NSUInteger after=idx+1;
+    if(after<rawLen && !HGAIsEpisodeTitleSeparator([raw characterAtIndex:after]))return nil;
+    return [NSString stringWithFormat:@"第%ld集",(long)num];
+}
+
+static NSString *HGAReadEpisodeNumberGetter(id object,const char *selectorName) {
+    if(!object || !selectorName || !selectorName[0])return nil;
+    SEL sel=sel_registerName(selectorName);
+    Method method=class_getInstanceMethod(object_getClass(object),sel);
+    const char *enc=method ? method_getTypeEncoding(method) : NULL;
+    if(!enc)return nil;
+    NSInteger value=0;
+    if(!strcmp(enc,"q16@0:8") || !strcmp(enc,"Q16@0:8")) {
+        value=((NSInteger(*)(id,SEL))objc_msgSend)(object,sel);
+    } else if(!strcmp(enc,"i16@0:8") || !strcmp(enc,"I16@0:8")) {
+        value=(NSInteger)((int(*)(id,SEL))objc_msgSend)(object,sel);
+    } else if(!strcmp(enc,"@16@0:8")) {
+        id raw=((id(*)(id,SEL))objc_msgSend)(object,sel);
+        if([raw isKindOfClass:NSNumber.class]) {
+            value=[(NSNumber *)raw integerValue];
+        } else if([raw isKindOfClass:NSString.class]) {
+            NSString *str=(NSString *)raw;
+            NSString *leading=HGAExtractLeadingEpisodeTitle(str);
+            if(leading)return leading;
+            if(str.length>=1 && str.length<=6) {
+                unichar c0=[str characterAtIndex:0];
+                BOOL allDigits=(c0>='1' && c0<='9');
+                for(NSUInteger i=1;allDigits && i<str.length;i++) {
+                    unichar c=[str characterAtIndex:i];
+                    if(c<'0' || c>'9')allDigits=NO;
+                }
+                if(allDigits)value=str.integerValue;
+            }
+        }
+    }
+    return (value>=1 && value<=999999) ? [NSString stringWithFormat:@"第%ld集",(long)value] : nil;
+}
+
+static NSString *HGAEpisodeTitleFromObject(id obj) {
+    if(!obj)return nil;
+    static const char *const textGetters[]={
+        "episodeTitle","episodeName","episodeText","chapterTitle",
+        "videoChapterInfo","navTitle","leftTitle","title","desc","content"
+    };
+    for(NSUInteger i=0;i<sizeof(textGetters)/sizeof(textGetters[0]);i++) {
+        id val=HGReadObjectGetter(obj,textGetters[i]);
+        NSString *str=[val isKindOfClass:NSString.class] ? val :
+            ([val isKindOfClass:NSAttributedString.class] ? [(NSAttributedString *)val string] : nil);
+        NSString *parsed=HGAExtractLeadingEpisodeTitle(str);
+        if(parsed)return parsed;
+    }
+    static const char *const numGetters[]={
+        "episodeIndexNumber","episodeNumber","episodeNum","episodeNo","episode"
+    };
+    for(NSUInteger i=0;i<sizeof(numGetters)/sizeof(numGetters[0]);i++) {
+        NSString *parsed=HGAReadEpisodeNumberGetter(obj,numGetters[i]);
+        if(parsed)return parsed;
+    }
+    return nil;
+}
+
+static NSString *HGAEpisodeTitleFromLeftContainer(UIView *scope) {
+    if(!scope)return nil;
+    Class leftCls=objc_lookUpClass("FQVShortVideoBaseLeftContainerView");
+    Class cellCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
+    UIView *left=(leftCls && [scope isKindOfClass:leftCls]) ? scope : nil;
+    if(!left) {
+        UIView *baseInfo=HGAViewGetter(scope,"baseInfoView",scope);
+        left=HGAViewGetter(baseInfo,"leftContainer",baseInfo);
+    }
+    if(!left && cellCls && [scope isKindOfClass:cellCls]) {
+        UIView *hud=HGAViewGetter(scope,"vPlayerControlView",scope);
+        UIView *baseInfo=HGAViewGetter(hud,"baseInfoView",hud);
+        left=HGAViewGetter(baseInfo,"leftContainer",baseInfo);
+    }
+    if(!left && leftCls) {
+        UIView *fallback=nil;
+        for(UIView *node in HGADescendants(scope,96)) {
+            if(![node isKindOfClass:leftCls])continue;
+            if(HGAVisible(node)){left=node;break;}
+            if(!fallback)fallback=node;
+        }
+        if(!left)left=fallback;
+    }
+    if(!left)return nil;
+    UIView *nameLabel=HGALazyControlSubview(left,"_nameLabel","nameLabel");
+    static const struct { const char *ivar; const char *getter; } slots[]={
+        {"_videoChapterInfoLabel",NULL},
+        {"_titleLabel","titleLabel"},
+        {"_expandedLabel","expandedLabel"}
+    };
+    for(NSUInteger i=0;i<sizeof(slots)/sizeof(slots[0]);i++) {
+        UIView *candidate=HGALazyControlSubview(left,slots[i].ivar,slots[i].getter);
+        if(!candidate || candidate==nameLabel)continue;
+        NSString *parsed=HGAExtractLeadingEpisodeTitle(HGAViewPlainTextOrAttributed(candidate));
+        if(parsed)return parsed;
+    }
+    for(UIView *node in HGADescendants(left,32)) {
+        if(node==left || node==nameLabel || (nameLabel && [node isDescendantOfView:nameLabel]))continue;
+        if(![node isKindOfClass:UILabel.class] && !HGAIsYYLabel(node))continue;
+        NSString *parsed=HGAExtractLeadingEpisodeTitle(HGAViewPlainTextOrAttributed(node));
+        if(parsed)return parsed;
+    }
+    return nil;
+}
+
+static NSString *HGAStringGetter(id obj,const char *name) {
+    id val=HGReadObjectGetter(obj,name);
+    return [val isKindOfClass:NSString.class] && [(NSString *)val length] ? val : nil;
+}
+
+static UIWindow *HGAFindWindowForNavPrime(UIView *sourceView,id model) {
+    if(sourceView.window)return sourceView.window;
+    if(model) {
+        id cellCtx=HGReadObjectGetter(model,"cellViewContext");
+        if([cellCtx isKindOfClass:UIView.class] && [(UIView *)cellCtx window])return [(UIView *)cellCtx window];
+        id cellView=HGReadObjectGetter(model,"cellView");
+        if([cellView isKindOfClass:UIView.class] && [(UIView *)cellView window])return [(UIView *)cellView window];
+    }
+    UIWindow *fallback=nil;
+    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if(![scene isKindOfClass:UIWindowScene.class])continue;
+        for(UIWindow *w in ((UIWindowScene *)scene).windows) {
+            if(w.hidden || w.windowLevel!=UIWindowLevelNormal)continue;
+            if(w.isKeyWindow)return w;
+            if(!fallback)fallback=w;
+        }
+    }
+    return fallback;
+}
+
+@interface HGAPendingEpisodeNavTitle : NSObject
+@property(nonatomic,copy) NSString *title;
+@property(nonatomic,copy) NSString *seriesId;
+@property(nonatomic,copy) NSString *vid;
+@property(nonatomic,weak) UIWindow *window;
+@property(nonatomic) CFTimeInterval capturedAt;
+@end
+@implementation HGAPendingEpisodeNavTitle @end
+
+static HGAPendingEpisodeNavTitle *HGAPendingNavTitle;
+
+static void HGACapturePendingNavEpisodeTitle(UIView *sourceView,id model,id params) {
+    if(!NSThread.isMainThread)return;
+    id clip=HGReadObjectGetter(model,"shortVideoModel");
+    id sourceData=HGReadObjectGetter(clip,"videoData");
+    id series=HGReadObjectGetter(model,"seriesShortVideoModel");
+    id paramEpisodeInfo=HGReadObjectGetter(params,"episodeInfo");
+    NSString *sourceVid=HGAStringGetter(sourceData,"vid");
+    NSString *paramVid=HGAStringGetter(params,"vid") ?: HGAStringGetter(paramEpisodeInfo,"vid");
+    NSString *targetVid=paramVid ?: sourceVid;
+    NSString *seriesId=HGAStringGetter(params,"seriesId") ?: HGAStringGetter(series,"seriesId") ?: HGAStringGetter(sourceData,"seriesId");
+    BOOL redirected=(params!=nil && paramVid.length && sourceVid.length && ![paramVid isEqualToString:sourceVid]);
+
+    NSString *title=nil;
+    if(params) {
+        title=HGAReadEpisodeNumberGetter(params,"episodeIndexNumber");
+        if(!title)title=HGAEpisodeTitleFromObject(paramEpisodeInfo);
+        if(!title && targetVid.length) {
+            id list=HGReadObjectGetter(series,"videoList");
+            if([list isKindOfClass:NSArray.class]) {
+                NSUInteger checked=0;
+                for(id entry in (NSArray *)list) {
+                    if(++checked>200)break;
+                    id vdata=HGReadObjectGetter(entry,"videoData");
+                    if([targetVid isEqualToString:HGAStringGetter(vdata,"vid")]) {
+                        title=HGAEpisodeTitleFromObject(vdata) ?: HGAEpisodeTitleFromObject(entry);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if(!title && !redirected) {
+        title=HGAEpisodeTitleFromObject(sourceData) ?: HGAEpisodeTitleFromObject(model);
+        if(!title) {
+            UIView *scope=sourceView;
+            if(!scope && model) {
+                id c=HGReadObjectGetter(model,"cellViewContext") ?: HGReadObjectGetter(model,"cellView");
+                if([c isKindOfClass:UIView.class])scope=c;
+            }
+            if(scope)title=HGAEpisodeTitleFromLeftContainer(scope);
+        }
+    }
+    UIWindow *win=HGAFindWindowForNavPrime(sourceView,model);
+    CFTimeInterval now=CACurrentMediaTime();
+    if(title.length) {
+        HGAPendingEpisodeNavTitle *pending=[HGAPendingEpisodeNavTitle new];
+        pending.title=title;
+        pending.seriesId=seriesId;
+        pending.vid=targetVid;
+        pending.window=win;
+        pending.capturedAt=now;
+        HGAPendingNavTitle=pending;
+    } else if(redirected) {
+        HGAPendingNavTitle=nil;
+    } else if(HGAPendingNavTitle && now-HGAPendingNavTitle.capturedAt<1.0 &&
+              (!win || !HGAPendingNavTitle.window || HGAPendingNavTitle.window==win)) {
+        BOOL seriesMismatch=(seriesId.length && HGAPendingNavTitle.seriesId.length &&
+                             ![seriesId isEqualToString:HGAPendingNavTitle.seriesId]);
+        BOOL vidMismatch=(targetVid.length && HGAPendingNavTitle.vid.length &&
+                          ![targetVid isEqualToString:HGAPendingNavTitle.vid]);
+        if(seriesMismatch || vidMismatch)HGAPendingNavTitle=nil;
+        else {
+            if(seriesId.length && !HGAPendingNavTitle.seriesId.length)HGAPendingNavTitle.seriesId=seriesId;
+            if(targetVid.length && !HGAPendingNavTitle.vid.length)HGAPendingNavTitle.vid=targetVid;
+            if(win && !HGAPendingNavTitle.window)HGAPendingNavTitle.window=win;
+        }
+    }
+}
+
+static void HGACapturePendingNavEpisodeTitleFromContext(id context,id params) {
+    if(!NSThread.isMainThread)return;
+    id model=HGReadObjectGetter(context,"currentPlayModel") ?:
+        HGReadObjectGetter(context,"currentVideoDataModel") ?:
+        HGReadObjectGetter(context,"currentModel");
+    UIView *sourceView=nil;
+    if(model) {
+        id c=HGReadObjectGetter(model,"cellViewContext") ?: HGReadObjectGetter(model,"cellView");
+        if([c isKindOfClass:UIView.class])sourceView=c;
+    }
+    if(!sourceView) {
+        id vc=HGReadObjectGetter(context,"viewController");
+        if([vc isKindOfClass:UIViewController.class])sourceView=[(UIViewController *)vc viewIfLoaded];
+    }
+    HGACapturePendingNavEpisodeTitle(sourceView,model,params);
+}
+
+static void (*HGAOriginalDistributionClick)(id,SEL);
+static void (*HGAOriginalNavPrepareSeries)(id,SEL,id,id,NSInteger);
+
+static void HGADistributionDidClickPrimed(id manager,SEL cmd) {
+    if(NSThread.isMainThread) {
+        id model=HGReadObjectGetter(manager,"videoDataModel");
+        UIView *dist=HGReadObjectGetter(manager,"distributionView");
+        UIView *scope=nil;
+        if([dist isKindOfClass:UIView.class]) {
+            Class hudCls=objc_lookUpClass("FQVShortVideoVPlayerControlView");
+            Class cellCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
+            for(UIView *anc=dist;anc;anc=anc.superview) {
+                if((hudCls && [anc isKindOfClass:hudCls]) || (cellCls && [anc isKindOfClass:cellCls])) {
+                    scope=anc;
+                    break;
+                }
+            }
+            if(!scope)scope=dist.superview ?: dist;
+        }
+        HGACapturePendingNavEpisodeTitle(scope,model,nil);
+    }
+    if(HGAOriginalDistributionClick)HGAOriginalDistributionClick(manager,cmd);
+}
+
+static void HGANavPrepareSeriesObserver(id manager,SEL cmd,id context,id params,NSInteger feedType) {
+    if(HGAOriginalNavPrepareSeries)HGAOriginalNavPrepareSeries(manager,cmd,context,params,feedType);
+    HGACapturePendingNavEpisodeTitleFromContext(context,params);
+}
+
+static void HGAInstallNavEpisodePrimingHooks(void) {
+    Class distMgr=objc_lookUpClass("SSShortVideoAboveProgressViewManager");
+    if(distMgr && !HGAOriginalDistributionClick) {
+        HGAOriginalDistributionClick=(void(*)(id,SEL))HGInstallVerifiedHook(distMgr,
+            sel_registerName("distributionViewDidClick"),"v16@0:8",(IMP)HGADistributionDidClickPrimed,@"appearance");
+    }
+    Class videoMgr=objc_lookUpClass("SSShortVideoManager");
+    if(videoMgr && !HGAOriginalPrepareSeries && !HGAOriginalNavPrepareSeries) {
+        HGAOriginalNavPrepareSeries=(void(*)(id,SEL,id,id,NSInteger))HGInstallVerifiedHook(videoMgr,
+            sel_registerName("shortVideoListVCContext:willShowSingleShortVideoListVCWithParams:feedType:"),
+            "v40@0:8@16@24q32",(IMP)HGANavPrepareSeriesObserver,@"appearance");
+    }
+}
+
+static void HGAApplyPlayerNavigation(id component);
+static char HGAPlayerNavPrimeKey;
+static NSUInteger HGAPlayerNavActivePrimeCount;
+
+static BOOL HGAHasActivePlayerNavPrime(void) {
+    return HGAPlayerNavActivePrimeCount>0;
+}
+
+@interface HGAPlayerNavPrimeWatcher : NSObject
+@property(nonatomic,weak) id component;
+@property(nonatomic,weak) UIView *bar;
+@property(nonatomic,strong) CADisplayLink *displayLink;
+@property(nonatomic) CFTimeInterval deadline;
+- (void)start;
+- (void)stop;
+@end
+
+@interface HGAPlayerNavPrimeState : NSObject
+@property(nonatomic,strong) UILabel *label;
+@property(nonatomic,copy) NSString *primedTitle;
+@property(nonatomic,weak) UIWindow *attachedWindow;
+@property(nonatomic) BOOL nativeTitleObserved;
+@property(nonatomic) BOOL activeCounted;
+@property(nonatomic) CFTimeInterval armedAt;
+@property(nonatomic,strong) HGAPlayerNavPrimeWatcher *watcher;
+@end
+
+@implementation HGAPlayerNavPrimeWatcher
+- (void)start {
+    if(self.displayLink || !NSThread.isMainThread)return;
+    CADisplayLink *link=[CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+    [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    self.displayLink=link;
+}
+- (void)stop {
+    CADisplayLink *link=self.displayLink;
+    self.displayLink=nil;
+    if(!link)return;
+    if(NSThread.isMainThread)[link invalidate];
+    else dispatch_async(dispatch_get_main_queue(),^{[link invalidate];});
+}
+- (void)tick:(__unused CADisplayLink *)link {
+    if(!NSThread.isMainThread || HGAApplying)return;
+    id comp=self.component;
+    UIView *bar=self.bar;
+    if(!comp || !bar || !bar.window) {
+        [self stop];
+        if(comp)HGAApplyPlayerNavigation(comp);
+        return;
+    }
+    HGAPlayerNavPrimeState *prime=objc_getAssociatedObject(comp,&HGAPlayerNavPrimeKey);
+    if(!prime || !prime.label) {[self stop];return;}
+    if(!HGAppearanceEnabled() || HGAViewIsInCleanPlayback(bar)) {
+        [self stop];
+        HGAApplyPlayerNavigation(comp);
+        return;
+    }
+    UIView *compNavTitle=HGAViewGetter(comp,"navLeftLabel",bar);
+    UIView *detailNavTitle=HGAPlayerDetailNavigationTitle(bar);
+    BOOL nativeReady=!CGRectIsNull(HGAPlayerNavigationContent(compNavTitle,bar)) ||
+        !CGRectIsNull(HGAPlayerNavigationContent(detailNavTitle,bar));
+    if(nativeReady || CACurrentMediaTime()>=self.deadline) {
+        if(!nativeReady)prime.nativeTitleObserved=YES;
+        [self stop];
+        HGAApplyPlayerNavigation(comp);
+    }
+}
+@end
+
+@implementation HGAPlayerNavPrimeState
+- (void)dealloc {
+    HGAPlayerNavPrimeWatcher *w=_watcher;
+    UILabel *l=_label;
+    BOOL counted=_activeCounted;
+    _watcher=nil;_label=nil;_activeCounted=NO;
+    if(NSThread.isMainThread) {
+        if(counted && HGAPlayerNavActivePrimeCount>0)HGAPlayerNavActivePrimeCount--;
+        [w stop];
+        [l removeFromSuperview];
+    } else if(w || l || counted) {
+        dispatch_async(dispatch_get_main_queue(),^{
+            if(counted && HGAPlayerNavActivePrimeCount>0)HGAPlayerNavActivePrimeCount--;
+            [w stop];
+            [l removeFromSuperview];
+        });
+    }
+}
+@end
+
+static void HGAClearPlayerNavPrime(HGAPlayerNavPrimeState *prime,BOOL resetObservation) {
+    if(!prime)return;
+    [prime.watcher stop];
+    prime.watcher=nil;
+    [prime.label removeFromSuperview];
+    prime.label=nil;
+    if(prime.activeCounted) {
+        prime.activeCounted=NO;
+        if(HGAPlayerNavActivePrimeCount>0)HGAPlayerNavActivePrimeCount--;
+    }
+    prime.primedTitle=nil;
+    prime.armedAt=0;
+    if(resetObservation)prime.nativeTitleObserved=NO;
+}
+
+static NSString *HGADirectEpisodeTitleForDetail(UIViewController *detailOwner,UIView *compNavTitle,UIView *detailNavTitle) {
+    NSString *title=HGAExtractLeadingEpisodeTitle(HGAViewPlainTextOrAttributed(compNavTitle));
+    if(title)return title;
+    title=HGAExtractLeadingEpisodeTitle(HGAViewPlainTextOrAttributed(detailNavTitle));
+    if(title)return title;
+    if(!detailOwner)return nil;
+    static const char *const paramGetters[]={"openParams","params","videoOpenParams"};
+    for(NSUInteger i=0;i<sizeof(paramGetters)/sizeof(paramGetters[0]);i++) {
+        id p=HGReadObjectGetter(detailOwner,paramGetters[i]);
+        if(!p)continue;
+        title=HGAReadEpisodeNumberGetter(p,"episodeIndexNumber") ?: HGAEpisodeTitleFromObject(HGReadObjectGetter(p,"episodeInfo"));
+        if(title)return title;
+    }
+    return nil;
+}
+
+static NSString *HGAConsumePrimedNavTitle(UIViewController *detailOwner,UIView *bar,
+                                          UIView *compNavTitle,UIView *detailNavTitle,CFTimeInterval now) {
+    NSString *direct=HGADirectEpisodeTitleForDetail(detailOwner,compNavTitle,detailNavTitle);
+    if(direct.length) {
+        if(HGAPendingNavTitle && (!HGAPendingNavTitle.window || HGAPendingNavTitle.window==bar.window))
+            HGAPendingNavTitle=nil;
+        return direct;
+    }
+    HGAPendingEpisodeNavTitle *pending=HGAPendingNavTitle;
+    if(!pending || !pending.title.length)return nil;
+    if(now-pending.capturedAt>=2.0) {
+        HGAPendingNavTitle=nil;
+        return nil;
+    }
+    if(pending.window && bar.window && pending.window!=bar.window)return nil;
+    NSString *detailSeries=HGAStringGetter(detailOwner,"seriesId") ?:
+        HGAStringGetter(HGReadObjectGetter(detailOwner,"openParams"),"seriesId") ?:
+        HGAStringGetter(HGReadObjectGetter(detailOwner,"params"),"seriesId");
+    if(detailSeries.length && pending.seriesId.length && ![detailSeries isEqualToString:pending.seriesId])
+        return nil;
+    NSString *consumed=pending.title;
+    HGAPendingNavTitle=nil;
+    return consumed;
+}
+
+static UILabel *HGAPlacePrimedNavTitleLabel(HGAPlayerNavPrimeState *prime,UIView *bar,UIView *back,CGRect backInk,
+                                            UIView *compNavTitle,UIView *detailNavTitle,NSString *text,
+                                            CGFloat anchorMidY,CGFloat maxRight) {
+    UILabel *hostLabel=[detailNavTitle isKindOfClass:UILabel.class] ? (UILabel *)detailNavTitle :
+        ([compNavTitle isKindOfClass:UILabel.class] ? (UILabel *)compNavTitle : nil);
+    UILabel *label=prime.label;
+    if(!label) {
+        label=[UILabel new];
+        label.accessibilityIdentifier=@"honggo.appearance.primedNavTitle";
+        label.accessibilityElementsHidden=YES;
+        label.isAccessibilityElement=NO;
+        label.userInteractionEnabled=NO;
+        label.backgroundColor=UIColor.clearColor;
+        label.numberOfLines=1;
+        label.lineBreakMode=NSLineBreakByClipping;
+        prime.label=label;
+    }
+    UIFont *font=hostLabel.font ?: HGADerivedTypographyFont([UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium],
+        15.5,HGAppearanceFlag(@"fonts.enabled"));
+    if(font && ![label.font isEqual:font])label.font=font;
+    UIColor *color=hostLabel.textColor;
+    if(!color || CGColorGetAlpha(color.CGColor)<=0.05)color=UIColor.whiteColor;
+    if(![label.textColor isEqual:color])label.textColor=color;
+    if(![label.text isEqualToString:text])label.text=text;
+
+    CGFloat originX=NAN,centerY=anchorMidY;
+    UIView *posCandidates[2]={detailNavTitle,compNavTitle};
+    for(NSUInteger i=0;i<2;i++) {
+        UIView *cand=posCandidates[i];
+        if(!cand || cand.window!=bar.window)continue;
+        CGPoint originInBar=[cand convertPoint:CGPointZero toView:bar];
+        if(originInBar.x>=CGRectGetMaxX(backInk)+2.0 && originInBar.x<=CGRectGetMaxX(backInk)+36.0) {
+            originX=originInBar.x;
+            if(CGRectGetHeight(cand.bounds)>=10.0) {
+                CGFloat midY=[cand convertPoint:CGPointMake(0,CGRectGetMidY(cand.bounds)) toView:bar].y;
+                if(fabs(midY-anchorMidY)<=8.0)centerY=midY;
+            }
+            break;
+        }
+    }
+    if(isnan(originX)) {
+        CGFloat backMaxX=back ? CGRectGetMaxX([back convertRect:back.bounds toView:bar]) : CGRectGetMaxX(backInk);
+        originX=MAX(CGRectGetMaxX(backInk)+14.0,MIN(backMaxX+2.0,CGRectGetMaxX(backInk)+20.0));
+    }
+    CGSize fit=[label sizeThatFits:CGSizeMake(220.0,40.0)];
+    CGFloat available=maxRight-originX;
+    CGFloat width=MIN(ceil(fit.width),available);
+    CGFloat height=MAX(ceil(fit.height),18.0);
+    if(width<8.0) {
+        [label removeFromSuperview];
+        return nil;
+    }
+    CGRect frame=CGRectMake(originX,centerY-height*0.5,width,height);
+    if(!CGRectEqualToRect(label.frame,frame))label.frame=frame;
+    if(label.hidden)label.hidden=NO;
+    if(label.alpha<0.99)label.alpha=1.0;
+    if(label.superview!=bar)[bar addSubview:label];
+    HGAAppearanceMaterial *glass=HGAState(bar,NO).glass;
+    if(glass && glass.superview==bar) {
+        NSUInteger li=[bar.subviews indexOfObjectIdenticalTo:label];
+        NSUInteger gi=[bar.subviews indexOfObjectIdenticalTo:glass];
+        if(li!=NSNotFound && gi!=NSNotFound && li<gi)[bar insertSubview:label aboveSubview:glass];
+    }
+    if(!prime.activeCounted) {
+        prime.activeCounted=YES;
+        HGAPlayerNavActivePrimeCount++;
+    }
+    return label;
+}
+
+static void HGAEnsurePlayerNavPrimeWatcher(HGAPlayerNavPrimeState *prime,id component,UIView *bar,CFTimeInterval deadline) {
+    HGAPlayerNavPrimeWatcher *watcher=prime.watcher;
+    if(!watcher) {
+        watcher=[HGAPlayerNavPrimeWatcher new];
+        prime.watcher=watcher;
+    }
+    watcher.component=component;
+    watcher.bar=bar;
+    watcher.deadline=deadline;
+    [watcher start];
+}
+
+static BOOL HGAPlayerNavIsDetailContext(UIView *bar,UIViewController *detailOwner) {
+    if(detailOwner)return YES;
+    UIViewController *owner=HGAOwner(bar);
+    if(!owner)return NO;
+    Class tabCtrlCls=objc_lookUpClass("SSTabBarController");
+    for(UIViewController *anc=owner;anc;anc=anc.parentViewController) {
+        if((tabCtrlCls && [anc isKindOfClass:tabCtrlCls]) || [anc isKindOfClass:UITabBarController.class])
+            return NO;
+    }
+    return YES;
 }
 
 static void HGAApplyPlayerNavigation(id component) {
@@ -914,26 +1478,38 @@ static void HGAApplyPlayerNavigation(id component) {
         if(!HGAPlayerNavigations)HGAPlayerNavigations=[NSHashTable weakObjectsHashTable];
         [HGAPlayerNavigations addObject:component];
         HGAApplyCleanNavigation(component);
+        HGAPlayerNavPrimeState *prime=objc_getAssociatedObject(component,&HGAPlayerNavPrimeKey);
         id candidate=HGReadObjectGetter(component,"navBar");
-        if(![candidate isKindOfClass:UIView.class]){HGAPlayerChromeTargets(component,nil,nil);return;}
+        if(![candidate isKindOfClass:UIView.class]) {
+            HGAClearPlayerNavPrime(prime,YES);
+            HGAPlayerChromeTargets(component,nil,nil);
+            return;
+        }
         UIView *bar=candidate;
-        if(!bar.window){HGAPlayerChromeTargets(component,nil,nil);return;}
+        if(!bar.window) {
+            HGAClearPlayerNavPrime(prime,YES);
+            HGAPlayerChromeTargets(component,nil,nil);
+            return;
+        }
+        if(prime && prime.attachedWindow!=bar.window) {
+            HGAClearPlayerNavPrime(prime,YES);
+            prime.attachedWindow=bar.window;
+        }
+        UIViewController *detailOwner=HGAPlayerDetailNavigationOwner(bar);
         UIView *compNavTitle=HGAViewGetter(component,"navLeftLabel",bar);
         UIView *detailNavTitle=HGAPlayerDetailNavigationTitle(bar);
         if(compNavTitle)objc_setAssociatedObject(compNavTitle,&HGAPlayerNavTitleTagKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if(detailNavTitle)objc_setAssociatedObject(detailNavTitle,&HGAPlayerNavTitleTagKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         HGAApplyTypography(bar);
         if(detailNavTitle && ![detailNavTitle isDescendantOfView:bar])HGAApplyTypography(detailNavTitle);
-        if(!HGAppearanceEnabled() || !HGAppearanceFlag(@"player.controlsGlass")) {
-            HGAPlayerChromeTargets(component,nil,nil);return;
+        if(!HGAppearanceEnabled()) {
+            HGAClearPlayerNavPrime(prime,NO);
+            HGAPlayerChromeTargets(component,nil,nil);
+            return;
         }
         [bar layoutIfNeeded];
-        NSMutableArray *targets=[NSMutableArray array];
         UIView *back=HGAViewGetter(component,"backBtn",bar);
         CGRect backInk=HGAPlayerNavigationContent(back,bar);
-        CGRect title=HGAPlayerNavigationContent(compNavTitle,bar);
-        if(CGRectIsNull(title))title=HGAPlayerNavigationContent(detailNavTitle,bar);
-        CGRect left=CGRectIsNull(backInk) ? CGRectNull : CGRectUnion(backInk,title);
         UIView *rate=HGAViewGetter(component,"playRateView",bar);
         CGRect rateInk=rate ? CGRectUnion(HGAPlayerNavigationContent(HGAViewGetter(component,"playRateImgView",rate),bar),
             HGAPlayerNavigationContent(HGAViewGetter(component,"playRateLabel",rate),bar)) : CGRectNull;
@@ -942,7 +1518,59 @@ static void HGAApplyPlayerNavigation(id component) {
         CGRect moreInk=HGAPlayerNavigationContent(more,bar);
         CGRect anchor=!CGRectIsNull(backInk) ? [back convertRect:back.bounds toView:bar] :
             (!CGRectIsNull(rateInk) ? rateInk : moreInk);
+        CGRect nativeTitle=HGAPlayerNavigationContent(compNavTitle,bar);
+        if(CGRectIsNull(nativeTitle))nativeTitle=HGAPlayerNavigationContent(detailNavTitle,bar);
+        CGRect title=nativeTitle;
+        if(!CGRectIsNull(nativeTitle)) {
+            if(HGAPendingNavTitle && (!HGAPendingNavTitle.window || HGAPendingNavTitle.window==bar.window))
+                HGAPendingNavTitle=nil;
+            if(prime) {
+                prime.nativeTitleObserved=YES;
+                HGAClearPlayerNavPrime(prime,NO);
+            }
+        } else if(HGAPlayerNavIsDetailContext(bar,detailOwner) && !CGRectIsNull(backInk) && !CGRectIsNull(anchor) &&
+                  !HGAViewIsInCleanPlayback(bar) && !prime.nativeTitleObserved) {
+            CFTimeInterval now=CACurrentMediaTime();
+            NSString *primedText=nil;
+            if(prime.primedTitle.length && now-prime.armedAt<1.5) {
+                primedText=prime.primedTitle;
+            } else {
+                primedText=HGAConsumePrimedNavTitle(detailOwner,bar,compNavTitle,detailNavTitle,now);
+            }
+            if(primedText.length) {
+                if(!prime) {
+                    prime=[HGAPlayerNavPrimeState new];
+                    objc_setAssociatedObject(component,&HGAPlayerNavPrimeKey,prime,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                }
+                prime.attachedWindow=bar.window;
+                if(![prime.primedTitle isEqualToString:primedText]) {
+                    prime.primedTitle=primedText;
+                    prime.armedAt=now;
+                }
+                CGFloat maxRight=CGRectGetWidth(bar.bounds)-16.0;
+                if(!CGRectIsNull(rateInk))maxRight=MIN(maxRight,CGRectGetMinX(rateInk)-12.0);
+                if(!CGRectIsNull(moreInk))maxRight=MIN(maxRight,CGRectGetMinX(moreInk)-12.0);
+                UILabel *primedLabel=HGAPlacePrimedNavTitleLabel(prime,bar,back,backInk,compNavTitle,detailNavTitle,
+                    primedText,CGRectGetMidY(anchor),maxRight);
+                if(primedLabel) {
+                    title=HGAPlayerNavigationContent(primedLabel,bar);
+                    HGAEnsurePlayerNavPrimeWatcher(prime,component,bar,prime.armedAt+1.5);
+                } else {
+                    HGAClearPlayerNavPrime(prime,NO);
+                }
+            } else if(prime) {
+                HGAClearPlayerNavPrime(prime,NO);
+            }
+        } else if(prime) {
+            HGAClearPlayerNavPrime(prime,NO);
+        }
+        if(!HGAppearanceFlag(@"player.controlsGlass")) {
+            HGAPlayerChromeTargets(component,nil,nil);
+            return;
+        }
         if(CGRectIsNull(anchor)){HGAPlayerChromeTargets(component,nil,nil);return;}
+        NSMutableArray *targets=[NSMutableArray array];
+        CGRect left=CGRectIsNull(backInk) ? CGRectNull : CGRectUnion(backInk,title);
         CGFloat height=34,centerY=CGRectGetMidY(anchor);
         UIView *controls[]={bar,rate,more};
         CGRect content[]={left,rateInk,moreInk};

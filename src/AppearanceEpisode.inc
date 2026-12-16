@@ -143,6 +143,7 @@ static void HGAPrepareSeries(id manager,SEL cmd,id context,id<HGAPreviewOpenPara
         NSString *result=HGARepairPreviewTarget(model,context,params);
         HGLog(@"playback.preview-entry",@{@"reason":result});
     }
+    HGACapturePendingNavEpisodeTitleFromContext(context,params);
 }
 
 static BOOL HGAPreviewMethod(Class cls,NSString *name,const char *encoding) {
