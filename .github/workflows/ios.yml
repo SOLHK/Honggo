@@ -12,14 +12,12 @@ concurrency:
   cancel-in-progress: ${{ github.ref_name == 'test' }}
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-  HG_SIMULATOR_OS: "27.2"
   HG_FAST_TEST_BUILD: ${{ github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') }}
 
 jobs:
   tabbar:
     if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
-    runs-on: xcode-27
+    runs-on: macos-26
     # Thirteen compositor scenarios, including bounded simctl capture retries.
     timeout-minutes: 30
     steps:
@@ -27,7 +25,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Require Xcode 27.2 and iOS 27.2 runtime
+      - name: Require Xcode 26+ and iOS 26+ runtime
+        id: toolchain
         run: bash tools/verify-ios-toolchain.sh
       - name: Check IPA preparation and version rules
         run: python3 -B -m unittest discover -s tests -v
@@ -47,13 +46,14 @@ jobs:
 
   settings:
     if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Require Xcode 27.2 and iOS 27.2 runtime
+      - name: Require Xcode 26+ and iOS 26+ runtime
+        id: toolchain
         run: bash tools/verify-ios-toolchain.sh
       - name: Check settings in UIKit with a simulated host
         run: bash tools/test-settings-ios.sh
@@ -85,13 +85,14 @@ jobs:
   adscene:
     name: Check screenshot diagnostics in UIKit
     if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Require Xcode 27.2 and iOS 27.2 runtime
+      - name: Require Xcode 26+ and iOS 26+ runtime
+        id: toolchain
         run: bash tools/verify-ios-toolchain.sh
       - name: Check player and popup scene capture without UI mutation
         if: env.HG_FAST_TEST_BUILD != 'true'
@@ -112,13 +113,14 @@ jobs:
 
   appearance:
     if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Require Xcode 27.2 and iOS 27.2 runtime
+      - name: Require Xcode 26+ and iOS 26+ runtime
+        id: toolchain
         run: bash tools/verify-ios-toolchain.sh
       - name: Validate appearance preference boundaries
         run: bash tools/test-appearance-preferences.sh
@@ -144,17 +146,21 @@ jobs:
            (github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') &&
             needs.tabbar.result == 'skipped' && needs.settings.result == 'skipped' &&
             needs.adscene.result == 'skipped' && needs.appearance.result == 'skipped')) }}
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 25
     outputs:
       version: ${{ steps.version.outputs.value }}
       release_tag: ${{ steps.version.outputs.release_tag }}
+      xcode_version: ${{ steps.toolchain.outputs.xcode_version }}
+      sdk_version: ${{ steps.toolchain.outputs.sdk_version }}
+      simulator_os: ${{ steps.toolchain.outputs.simulator_os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Require Xcode 27.2 and iOS 27.2 runtime
+      - name: Require Xcode 26+ and iOS 26+ runtime
+        id: toolchain
         run: bash tools/verify-ios-toolchain.sh
       - name: Verify plugin version
         id: version
@@ -253,6 +259,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLUGIN_VERSION: ${{ needs.iphoneos.outputs.version }}
           RELEASE_TAG: ${{ needs.iphoneos.outputs.release_tag }}
+          XCODE_VERSION: ${{ needs.iphoneos.outputs.xcode_version }}
+          SDK_VERSION: ${{ needs.iphoneos.outputs.sdk_version }}
+          SIMULATOR_OS: ${{ needs.iphoneos.outputs.simulator_os }}
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF_NAME" = main ]; then
@@ -263,7 +272,7 @@ jobs:
           else
             [[ "$PLUGIN_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)((-R|beta)[1-9][0-9]*)?$ ]]
             release_args=(--prerelease)
-            release_title="Honggo ${PLUGIN_VERSION} 测试版 · iOS 27.2"
+            release_title="Honggo ${PLUGIN_VERSION} 测试版 · iOS ${SDK_VERSION}"
             release_description="Honggo ${PLUGIN_VERSION} testing build."
           fi
           tag="$RELEASE_TAG"
@@ -283,15 +292,15 @@ jobs:
               -f "ref=refs/tags/${tag}" -f "sha=${GITHUB_SHA}" > /dev/null
           fi
           if [ "$HG_FAST_TEST_BUILD" = true ]; then
-            validation="Targeted appearance and feed-filter checks ran on the pinned iOS 27.2 simulator."
+            validation="Targeted appearance and feed-filter checks ran on the verified iOS ${SIMULATOR_OS} simulator."
           else
-            validation="Required UIKit regression suites ran on the pinned iOS 27.2 simulator."
+            validation="Required UIKit regression suites ran on the verified iOS ${SIMULATOR_OS} simulator."
           fi
           printf '%s\n' \
             "$release_description" \
             "GitHub Actions build #${GITHUB_RUN_NUMBER}." \
             "Source commit: ${GITHUB_SHA}" \
-            "Built with Xcode 27.2 / iPhoneOS SDK 27.2. $validation" \
+            "Built with Xcode ${XCODE_VERSION} / iPhoneOS SDK ${SDK_VERSION}. $validation" \
             "Version history: https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/src/ReleaseNotes.h" \
             "CI and simulator checks do not establish acceptance in the real Hongguo app on a physical device." \
             "Inject only one Honggo dylib into the supported host app." \
