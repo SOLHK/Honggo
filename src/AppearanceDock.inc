@@ -1983,7 +1983,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         UIView *bar=self.hostBar;
         if(!HGAppearanceDockEnabled() || !bar.window || !HGAVisible(bar)) {
             BOOL keepWarmSystem=HGAppearanceDockEnabled() && self.systemTabBar!=nil &&
-                (self.systemDockActive || self.systemWarmupComplete) && self.systemTabController==nil;
+                ((self.systemDockActive && HGAUsesPhoneLayout(bar)) || self.systemWarmupComplete) && self.systemTabController==nil;
             [self restorePreservingSystemDock:keepWarmSystem];
             return;
         }
@@ -2190,11 +2190,12 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     if(systemCarrier.accessibilityElementsHidden!=self.quietSystemTouches)
         systemCarrier.accessibilityElementsHidden=self.quietSystemTouches;
     CGRect actual=useSystem ? self.systemCapsuleFrame : expanded;
-    if(!useSystem && nativeGlass && liquidSelection && !self.collapsed && radius>=height/2-0.5 &&
+    if(!useSystem && nativeGlass && liquidSelection && !self.collapsed && radius>=height/2-0.5 && HGAUsesPhoneLayout(self) &&
         CGSizeEqualToSize(expanded.size,self.fittedRequest) && [self.fittedTabs isEqual:visible] &&
         [self.fittedContent isEqual:content] && self.fittedWidth<expanded.size.width &&
         fabs(HGAppearanceNumber(@"dock.width")-HGADockDefaultWidth)<0.00001) {
         actual=CGRectInset(expanded,(expanded.size.width-self.fittedWidth)/2,0);
+        expanded=actual;
         requestedIcon=MIN(requestedIcon,height*0.36);
     }
     CGRect capsuleFrame=self.collapsed ? compact : actual;
@@ -2297,7 +2298,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     }
     CGRect selectedFrame=CGRectNull;
     NSInteger flatIndex=UISegmentedControlNoSegment;
-    CGFloat slotWidth=actual.size.width/visible.count;
+    CGFloat slotWidth=expanded.size.width/visible.count;
     for(NSString *key in self.buttons) {
         HGADockTabButton *b=(id)self.buttons[key];NSUInteger index=[HGATabIDs() indexOfObject:key];
         if(b.superview!=self.capsule)[self.capsule addSubview:b];
@@ -2323,7 +2324,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         }
         CGRect slotFrame=CGRectMake(position*slotWidth,0,slotWidth,height);
         if(!CGRectEqualToRect(b.frame,slotFrame))b.frame=slotFrame;
-        CGRect thumb=HGADockSelectionFrame(CGRectGetMidX(b.frame),actual.size.width,height,slotWidth,NO);
+        CGRect thumb=HGADockSelectionFrame(CGRectGetMidX(b.frame),expanded.size.width,height,slotWidth,NO);
         CGFloat nextOffset=(flat && !customSelectionColor) ? 0 : CGRectGetMidX(thumb)-CGRectGetMidX(b.frame);
         if(fabs(b.faceOffsetX-nextOffset)>0.001){b.faceOffsetX=nextOffset;[b setNeedsLayout];}
         UIColor *color=active ? UIColor.labelColor :

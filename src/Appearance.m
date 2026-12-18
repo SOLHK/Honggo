@@ -15,6 +15,10 @@
 // Original Honggo implementation. Adapter names are interoperability facts;
 // no reference-project implementation, graphics or fonts are incorporated.
 static BOOL HGAApplying;
+static BOOL HGAUsesPhoneLayout(UIView *view) {
+    CGSize size=view.window.bounds.size;
+    return UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone && MIN(size.width,size.height)<600;
+}
 static __unsafe_unretained UIView *HGALayoutReceiver;
 static NSHashTable<UIView *> *HGAManaged;
 static NSHashTable<UIViewController *> *HGAControllers;

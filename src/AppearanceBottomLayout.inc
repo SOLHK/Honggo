@@ -361,7 +361,7 @@ static BOOL HGABottomCanvasIsCurrent(UIView *control, UIScrollView **nativeFeed,
 // A preloaded cell may not lay out again until the end of deceleration.
 static void HGAResumeEnteringHUDs(UIScrollView *feed) {
     NSHashTable *pending=objc_getAssociatedObject(feed,&HGDeferredHUDsKey);
-    if(!pending.count || HGAApplying || HGFeedSidebarOwnsLayout(feed.window))return;
+    if(!pending.count || HGAApplying || !HGAUsesPhoneLayout(feed) || HGFeedSidebarOwnsLayout(feed.window))return;
     for(UIView *control in pending.allObjects) {
         UIScrollView *owner=nil;
         CGFloat offset=NAN;
@@ -371,7 +371,13 @@ static void HGAResumeEnteringHUDs(UIScrollView *feed) {
     }
 }
 static void HGAResumeSettledHUDs(UIScrollView *feed) {
-    HGAResumeEnteringHUDs(feed);
+    NSHashTable *pending=objc_getAssociatedObject(feed,&HGDeferredHUDsKey);
+    for(UIView *control in pending.allObjects) {
+        UIScrollView *owner=nil;
+        BOOL current=HGABottomCanvasIsCurrent(control,&owner,NULL,NULL);
+        if(owner!=feed || current)[pending removeObject:control];
+        if(owner==feed && current)[control setNeedsLayout];
+    }
     Class cellClass = objc_lookUpClass("FQVShortVideoPlayerCellView");
     Class hudClass = objc_lookUpClass("FQVShortVideoVPlayerControlView");
     if (cellClass && hudClass && !HGAApplying) {
@@ -498,10 +504,12 @@ static void HGAUpdateBottomLayoutForView(UIView *view) {
     CGFloat pageOffset = NAN;
     BOOL movingSideways = NO;
     BOOL currentCanvas = HGABottomCanvasIsCurrent(control, &feed, &pageOffset, &movingSideways);
-    if (feed && !currentCanvas && !isfinite(pageOffset)) {
+    BOOL visibleInFeed=isfinite(pageOffset);
+    BOOL phonePaging=visibleInFeed && HGAUsesPhoneLayout(control);
+    if (feed && !currentCanvas && !phonePaging) {
         [HGADeferredViews(feed, &HGDeferredHUDsKey) addObject:control];
         HGARegisterCategoryFeed(feed);
-        if (!movingSideways) {
+        if (!visibleInFeed && !movingSideways) {
             if(!resuming)HGARestoreBottomState(state);
             return;
         }
@@ -584,8 +592,8 @@ static void HGAUpdateBottomLayoutForView(UIView *view) {
     // Measure the stationary Dock at each page's landing position. The raw
     // converted Y includes the inverse of the moving canvas offset.
     CGFloat overlap=NAN;
-    CGRect dock=(currentCanvas || movingSideways || isfinite(pageOffset)) ? HGADockRectInView(control) : CGRectNull;
-    if(isfinite(pageOffset) && !CGRectIsNull(dock))dock.origin.y+=pageOffset;
+    CGRect dock=(currentCanvas || movingSideways || phonePaging) ? HGADockRectInView(control) : CGRectNull;
+    if(phonePaging && !CGRectIsNull(dock))dock.origin.y+=pageOffset;
     if(measured && !CGRectIsNull(dock) && !CGRectIsEmpty(dock) &&
         CGRectGetMinY(dock)>height*0.65 && CGRectGetMinY(dock)<height+100 &&
         (movingSideways || (CGRectGetMaxX(dock)>width*0.25 && CGRectGetMinX(dock)<width*0.75))) {

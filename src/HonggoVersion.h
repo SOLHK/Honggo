@@ -2,4 +2,4 @@
 
 // The sole plugin-version source. The host build is independent.
 #define HG_PLUGIN_NAME @"Honggo"
-#define HG_PLUGIN_VERSION @"1.9.1-R1"
+#define HG_PLUGIN_VERSION @"1.9.2"

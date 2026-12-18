@@ -1143,7 +1143,8 @@ static CGFloat HGAMineContentHeight(id owner,SEL cmd) {
 static void HGAInstallMineShortcutHooks(void) {
     Class mine=objc_lookUpClass("SSMine737KMPViewController");
     SEL height=sel_registerName("minePageKMPContentHeight");
-    if(!HGAOriginalMineContentHeight && class_getInstanceMethod(mine,height))
+    if(UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone &&
+       !HGAOriginalMineContentHeight && class_getInstanceMethod(mine,height))
         HGAOriginalMineContentHeight=HGInstallVerifiedHook(mine,height,"d16@0:8",(IMP)HGAMineContentHeight,@"appearance");
     Class depend=objc_lookUpClass("SSMinePageKMPDepend");
     if(!HGAMineDrawerSetVisible)
@@ -1470,7 +1471,8 @@ static void HGAWatchMineComposeRenderer(UIViewController *page,UIView *renderer,
     if(!HGAMineTitleWillRemove)HGAMineTitleWillRemove=HGInstallVerifiedHook(cls,@selector(willRemoveSubview:),"v24@0:8@16",(IMP)HGAMineTitleGlyphsChanged,@"appearance");
     if(!HGAMineTitleDidAdd || !HGAMineTitleWillRemove)return;
     SEL render=sel_registerName("renderImmediately");
-    if(!HGAMineRenderImmediately && class_getInstanceMethod(cls,render))
+    if(UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone &&
+       !HGAMineRenderImmediately && class_getInstanceMethod(cls,render))
         HGAMineRenderImmediately=HGInstallVerifiedHook(cls,render,"v16@0:8",(IMP)HGAMineDidRender,@"appearance");
     if(!watch)watch=[HGAMineTitleWatch new];
     watch.page=page;watch.renderer=renderer;
@@ -1572,7 +1574,7 @@ static void HGAUpdateMineMenu(UIViewController *controller,UIView *titleBar,NSMu
 static char HGAMineWorksGlassKey;
 static void HGAApplyMineWorksGlass(UIViewController *page) {
     UIView *root=page.viewIfLoaded;
-    BOOL enabled=root.window && HGAppearanceFlag(@"player.mineGlass") && HGAppearanceEnabled();
+    BOOL enabled=root.window && HGAUsesPhoneLayout(root) && HGAppearanceFlag(@"player.mineGlass") && HGAppearanceEnabled();
     UIView *renderer=nil;
     if(enabled)for(UIView *node in HGADescendants(root,32)) {
         if([node isKindOfClass:HGAMineComposeRendererClass()] && HGAVisible(node)){renderer=node;break;}
@@ -1707,7 +1709,7 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
     }
     BOOL glass=enabled && HGAppearanceFlag(@"player.mineGlass");
     id kmpHandle=HGReadObjectGetter(controller,"minePageKMPHandle");
-    BOOL blockPromo=root.window && HGAMineBlocksPromotionCards();
+    BOOL blockPromo=root.window && HGAUsesPhoneLayout(root) && HGAMineBlocksPromotionCards();
     UIView *profileContent=(glass || blockPromo) ? HGAViewGetter(kmpHandle,"contentView",root) : nil;
     UIView *profileRenderer=nil,*editTarget=nil,*editGraphicsBg=nil,*editDrawingText=nil;
     for(UIView *node in HGADescendants(profileContent,32)) {
