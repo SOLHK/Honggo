@@ -3,7 +3,7 @@ static NSArray<NSString *> *HGAPageChromeViews(void) {
         @"SSBookStoreEntranceView",@"SSBookStoreKingKongBannerView",
         @"SSVideoDistributionGoldenPositionCell",@"SSVideoDistributionGoldenPositionSubCell",
         @"FQFeedTabFilterPanelEntranceView",@"SSMyUser637TabsView",@"SSVideoFilterPanelEntranceView",
-        @"SSMyUser637Bar",@"SSMyUserFollowItemView",@"SSMyUser637JGZoneCell"];
+        @"SSMyUser637Bar",@"SSMyUserFollowItemView",@"SSMyUser637JGZoneCell",@"SSTagListViewEx"];
 }
 
 static NSArray<NSString *> *HGAFinderControllers(void) {
@@ -305,6 +305,7 @@ static void HGASetHistoryCellBackingHidden(UIView *cell,BOOL hide) {
     if(![cell isKindOfClass:UICollectionViewCell.class])return;
     UICollectionViewCell *item=(UICollectionViewCell *)cell;
     HGASetGlassHostBackground(item,hide);
+    HGASetGlassHostBackground(item.contentView,hide);
     NSMapTable<CALayer *,NSNumber *> *saved=objc_getAssociatedObject(item,&HGAHistoryCellLayersKey);
     if(!hide) {
         for(CALayer *layer in saved.keyEnumerator.allObjects)
@@ -336,6 +337,20 @@ static void HGASetHistoryCellBackingHidden(UIView *cell,BOOL hide) {
     }
     UIView *bgView=HGAViewGetter(item,"bgView",item) ?: HGAViewGetter(item,"backgroundView",item);
     if(bgView==item || bgView==item.contentView || [bgView isKindOfClass:UILabel.class])bgView=nil;
+    if(!bgView) {
+        UIView *installedGlass=HGAState(item,NO).glass;
+        CGRect contentBounds=item.contentView.bounds;
+        for(UIView *sub in item.contentView.subviews) {
+            if(sub==installedGlass || [sub isKindOfClass:HGAAppearanceMaterial.class] ||
+               [sub isKindOfClass:UILabel.class] || [sub isKindOfClass:UIControl.class] ||
+               sub.subviews.count>0)continue;
+            BOOL fillsCell=fabs(CGRectGetWidth(sub.bounds)-CGRectGetWidth(contentBounds))<=4.0 &&
+                fabs(CGRectGetHeight(sub.bounds)-CGRectGetHeight(contentBounds))<=4.0;
+            BOOL painted=(sub.backgroundColor && CGColorGetAlpha(sub.backgroundColor.CGColor)>0.01) ||
+                sub.layer.cornerRadius>=2.0 || sub.layer.borderWidth>0.0;
+            if(fillsCell && painted) { bgView=sub; break; }
+        }
+    }
     UIView *borderView=HGAViewGetter(item,"borderView",item);
     if(borderView==item || borderView==item.contentView || [borderView isKindOfClass:UILabel.class])borderView=nil;
     HGAHidePageChromeTarget(item,@"historyCellBgView",bgView);
@@ -1594,9 +1609,9 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
     }
     HGAWatchMineComposeRenderer(controller,glass ? profileRenderer : nil,&HGAMineProfileWatchKey);
     HGAHidePageChromeTarget(root,@"mineProfileEditBg",glass ? editGraphicsBg : nil);
-    HGASetPageChromeUnclipped(root,glass && editTarget ? @[editTarget] : nil);
+    HGASetPageChromeUnclipped(root,nil);
     UIView *editBacking=objc_getAssociatedObject(root,&HGAMineEditProfileGlassKey);
-    if(glass && editTarget) {
+    if(glass && editTarget && profileContent) {
         if(!editBacking) {
             editBacking=[UIView new];
             editBacking.accessibilityIdentifier=@"honggo.appearance.mine.editProfile";
@@ -1604,19 +1619,21 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
             editBacking.accessibilityElementsHidden=YES;
             objc_setAssociatedObject(root,&HGAMineEditProfileGlassKey,editBacking,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        CGRect hostBounds=editTarget.bounds;
-        CGFloat targetHeight=editTarget.clipsToBounds ? MIN(CGRectGetHeight(hostBounds),30.0) : 30.0;
+        // Compose clips DanceUI._InheritedView to its 72x28 bounds, slicing all
+        // four edges of a child glass capsule. Mount the backing in the
+        // transparent Compose profileContent behind the Compose text layer so
+        // the 74x30 capsule renders completely unclipped while keeping native hits.
+        CGRect inContent=[editTarget convertRect:editTarget.bounds toView:profileContent];
+        CGFloat targetHeight=30.0;
         CGFloat textWidth=(editDrawingText && CGRectGetWidth(editDrawingText.bounds)>20.0) ?
-            CGRectGetWidth(editDrawingText.bounds) : MAX(0.0,CGRectGetWidth(hostBounds)-24.0);
-        CGFloat desiredWidth=MAX(CGRectGetWidth(hostBounds),MAX(62.0,ceil(textWidth+26.0)));
-        CGFloat targetWidth=editTarget.clipsToBounds ?
-            MIN(CGRectGetWidth(hostBounds),desiredWidth) :
-            MIN(CGRectGetWidth(hostBounds)+4.0,desiredWidth);
-        CGRect backingFrame=CGRectInset(hostBounds,
-            (CGRectGetWidth(hostBounds)-targetWidth)*0.5,
-            (CGRectGetHeight(hostBounds)-targetHeight)*0.5);
+            CGRectGetWidth(editDrawingText.bounds) : MAX(0.0,CGRectGetWidth(inContent)-24.0);
+        CGFloat desiredWidth=MAX(CGRectGetWidth(inContent)+2.0,MAX(74.0,ceil(textWidth+26.0)));
+        CGFloat targetWidth=MIN(CGRectGetWidth(inContent)+6.0,desiredWidth);
+        CGRect backingFrame=CGRectInset(inContent,
+            (CGRectGetWidth(inContent)-targetWidth)*0.5,
+            (CGRectGetHeight(inContent)-targetHeight)*0.5);
         if(!CGRectEqualToRect(editBacking.frame,backingFrame))editBacking.frame=backingFrame;
-        if(editBacking.superview!=editTarget)[editTarget insertSubview:editBacking atIndex:0];
+        if(editBacking.superview!=profileContent)[profileContent insertSubview:editBacking atIndex:0];
         HGAApplyIsolatedPageButtonGlass(editBacking,editBacking.bounds);
     } else if(editBacking) {
         HGARemoveGlass(editBacking);
@@ -1757,53 +1774,75 @@ static void HGAUpdateFinderCategories(UIView *categories,BOOL enabled) {
     }
 }
 
+static UIView *HGAMineTopCategoryTitleView(UIView *tabsView);
+static BOOL HGAIsMineSubCategoryTitleView(UIView *categories) {
+    if(!categories)return NO;
+    UIView *tabsView=HGAAncestorNamed(categories,@"SSMyUser637TabsView");
+    if(!tabsView)return NO;
+    if(categories==HGAMineTopCategoryTitleView(tabsView))return NO;
+    if(HGAAncestorNamed(categories,@"FQRJXCategoryListContainerView"))return YES;
+    return HGAHistoryToolbarHasControls(categories.superview.superview);
+}
+
 static char HGAHistoryStripMaskKey;
+static void HGAClearHistoryStripMask(UIView *host) {
+    if(!host)return;
+    CAShapeLayer *stripMask=objc_getAssociatedObject(host,&HGAHistoryStripMaskKey);
+    if(stripMask && host.layer.mask==stripMask)host.layer.mask=nil;
+    if(stripMask)objc_setAssociatedObject(host,&HGAHistoryStripMaskKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 static void HGAApplyHistoryCategoryClipping(UIView *categories,BOOL enabled) {
     if(!categories)return;
     UIView *wrapper=categories.superview;
     UIView *toolbar=wrapper.superview;
-    BOOL mine=enabled && HGAppearanceFlag(@"player.mineGlass") && HGAAncestorNamed(categories,@"SSMyUser637TabsView");
+    BOOL mine=enabled && HGAppearanceFlag(@"player.mineGlass") && HGAIsMineSubCategoryTitleView(categories);
     NSHashTable<UIView *> *existingSaved=objc_getAssociatedObject(categories,&HGAPageChromeUnclippedKey);
-    BOOL wrapperEligible=wrapper && (wrapper.clipsToBounds || [existingSaved containsObject:wrapper]) &&
-        CGRectGetHeight(wrapper.bounds)>=28;
-    BOOL unclip=mine && wrapperEligible && HGAHistoryToolbarHasControls(toolbar);
+    BOOL compactWrapper=wrapper &&
+        (([wrapper isKindOfClass:UIScrollView.class] && CGRectGetHeight(wrapper.bounds)<=52.0) ||
+         (CGRectGetHeight(wrapper.bounds)>=24.0 && CGRectGetHeight(wrapper.bounds)<=52.0 &&
+          (wrapper.clipsToBounds || [existingSaved containsObject:wrapper])));
+    BOOL unclip=mine && CGRectGetHeight(categories.bounds)>=24.0;
     UIView *collection=HGAViewGetter(categories,"collectionView",categories);
     NSMutableArray<UIView *> *views=[NSMutableArray array];
-    if(wrapper)[views addObject:wrapper];
+    if(compactWrapper)[views addObject:wrapper];
     [views addObject:categories];
     if(collection && collection!=categories)[views addObject:collection];
     HGASetPageChromeUnclipped(categories,unclip ? views : nil);
 
-    CAShapeLayer *stripMask=wrapper ? objc_getAssociatedObject(wrapper,&HGAHistoryStripMaskKey) : nil;
+    UIView *clipHost=compactWrapper ? wrapper : categories;
+    if(clipHost!=wrapper)HGAClearHistoryStripMask(wrapper);
+    if(clipHost!=categories)HGAClearHistoryStripMask(categories);
     CGFloat contentW=0;
     if([collection isKindOfClass:UIScrollView.class])contentW=((UIScrollView *)collection).contentSize.width;
-    if([wrapper isKindOfClass:UIScrollView.class])contentW=MAX(contentW,((UIScrollView *)wrapper).contentSize.width);
-    BOOL overflowsHorizontally=unclip && wrapper && contentW>CGRectGetWidth(wrapper.bounds)+1.0;
+    if([clipHost isKindOfClass:UIScrollView.class])contentW=MAX(contentW,((UIScrollView *)clipHost).contentSize.width);
+    BOOL overflowsHorizontally=unclip && clipHost && contentW>CGRectGetWidth(clipHost.bounds)+1.0;
     if(overflowsHorizontally) {
+        CAShapeLayer *stripMask=objc_getAssociatedObject(clipHost,&HGAHistoryStripMaskKey);
         if(!stripMask) {
             stripMask=[CAShapeLayer layer];
             stripMask.fillColor=UIColor.blackColor.CGColor;
-            objc_setAssociatedObject(wrapper,&HGAHistoryStripMaskKey,stripMask,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(clipHost,&HGAHistoryStripMaskKey,stripMask,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        CGRect maskRect=CGRectMake(wrapper.bounds.origin.x-8.0,wrapper.bounds.origin.y-14.0,
-            CGRectGetWidth(wrapper.bounds)+8.0,CGRectGetHeight(wrapper.bounds)+28.0);
+        CGRect maskRect=CGRectMake(clipHost.bounds.origin.x-8.0,clipHost.bounds.origin.y-14.0,
+            CGRectGetWidth(clipHost.bounds)+8.0,CGRectGetHeight(clipHost.bounds)+28.0);
         if(!CGRectEqualToRect(stripMask.frame,maskRect)) {
             stripMask.frame=maskRect;
             stripMask.path=[UIBezierPath bezierPathWithRect:(CGRect){CGPointZero,maskRect.size}].CGPath;
         }
-        if(wrapper.layer.mask!=stripMask)wrapper.layer.mask=stripMask;
-    } else if(wrapper) {
-        if(stripMask && wrapper.layer.mask==stripMask)wrapper.layer.mask=nil;
-        if(stripMask)objc_setAssociatedObject(wrapper,&HGAHistoryStripMaskKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if(clipHost.layer.mask!=stripMask)clipHost.layer.mask=stripMask;
+    } else {
+        HGAClearHistoryStripMask(clipHost);
     }
 
-    // Hide non-interactive edge-fade gradient strips over the non-scrolling
-    // 3-pill History bar so they never slice off the left/right 3D glass shadow.
+    // Hide non-interactive edge-fade gradient strips over non-scrolling Mine
+    // sub-category bars so they never slice off the left/right 3D glass shadow.
     UIView *leftFade=nil,*rightFade=nil;
-    if(unclip && !overflowsHorizontally && toolbar) {
+    if(unclip && !overflowsHorizontally && compactWrapper && toolbar) {
         for(UIView *sibling in toolbar.subviews) {
             if(sibling==wrapper || [sibling isKindOfClass:UIControl.class])continue;
-            if(CGRectGetWidth(sibling.bounds)>28.0 || CGRectGetHeight(sibling.bounds)<20.0)continue;
+            if(CGRectGetWidth(sibling.bounds)>28.0 || CGRectGetHeight(sibling.bounds)<20.0 ||
+               CGRectGetHeight(sibling.bounds)>52.0)continue;
+            if(fabs(CGRectGetMinY(sibling.frame)-CGRectGetMinY(wrapper.frame))>4.0)continue;
             BOOL hasGradient=NO;
             for(CALayer *sub in sibling.layer.sublayers)
                 if([sub isKindOfClass:CAGradientLayer.class]){hasGradient=YES;break;}
@@ -1949,10 +1988,10 @@ static void HGAApplyChannelOrHistoryTitle(UIView *cell,BOOL enabled) {
     BOOL history=NO;
     UIView *categories=HGAAncestorNamed(cell,@"FQRJXCategoryTitleView");
     if(categories)HGAApplyHistoryCategoryClipping(categories,enabled);
-    if(mine && [@[@"全部",@"已看完",@"未看完"] containsObject:title ?: @""]) {
-        // The native history filters are in a nested horizontal row with the
-        // filter entrance sharing its toolbar. The top Mine tabs lack it.
-        history=HGAHistoryToolbarHasControls(categories.superview.superview);
+    if(mine && HGAIsMineSubCategoryTitleView(categories)) {
+        // Cover all Mine sub-category pill bars (History, Favorites, Likes,
+        // Reservations) while keeping the top Mine tabs native.
+        history=YES;
     }
     HGAApplyHistoryGlass(cell,NO,history);
 }
@@ -2043,6 +2082,8 @@ static void HGAApplyNativePageChrome(UIView *view,NSString *name,BOOL enabled) {
         for(UIView *target in targets)HGAApplyHistoryGlass(target,NO,YES);
         UIView *icon=mine ? HGAViewGetter(view,"icon",view) : nil;
         HGAApplyPageChromeIcons(view,icon ? @[icon] : nil);
+    } else if([view isKindOfClass:NSClassFromString(@"SSTagListViewEx")]) {
+        if(view.window)HGAReconcileTheaterHeaderBackdropForView(view);
     } else if([view isKindOfClass:NSClassFromString(@"SSVideoDistributionGoldenPositionCell")]) {
         HGAUpdateFinderShortcuts(view,enabled);
     } else if([name isEqual:@"FQFeedTabFilterPanelEntranceView"] || [name isEqual:@"SSBookStoreEntranceView"] ||
@@ -2075,12 +2116,98 @@ static void HGAApplyNativePageChrome(UIView *view,NSString *name,BOOL enabled) {
     }
 }
 
-static char HGAFinderHeaderBackdropKey;
+static char HGAFinderHeaderBackdropKey,HGAFinderTagBarBackdropsKey;
+static UIColor *HGAOpaqueSurfaceColorForStyle(UIColor *color,BOOL dark) {
+    if(!color)return nil;
+    UIColor *resolved=[color resolvedColorWithTraitCollection:
+        [UITraitCollection traitCollectionWithUserInterfaceStyle:dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight]];
+    if(CGColorGetAlpha(resolved.CGColor)<0.95)return nil;
+    CGFloat r=0,g=0,b=0,a=0,w=0;
+    CGFloat lum=-1.0;
+    if([resolved getRed:&r green:&g blue:&b alpha:&a]) lum=0.299*r+0.587*g+0.114*b;
+    else if([resolved getWhite:&w alpha:&a]) lum=w;
+    if(lum<0.0)return nil;
+    if(dark ? lum>0.25 : lum<0.75)return nil;
+    return resolved;
+}
+static UIColor *HGATheaterBackdropFill(UIView *root,UIView *listBranch,UIView *headerBg,BOOL dark) {
+    Class feedCls=objc_lookUpClass("FQFeedListView");
+    Class feedCollCls=objc_lookUpClass("FQFeedListCollectionView");
+    if(listBranch && (feedCls || feedCollCls)) {
+        NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:listBranch];
+        for(NSUInteger idx=0;idx<queue.count && idx<128;idx++) {
+            UIView *node=queue[idx];
+            if((feedCollCls && [node isKindOfClass:feedCollCls]) || (feedCls && [node isKindOfClass:feedCls])) {
+                UIColor *feedFill=HGAOpaqueSurfaceColorForStyle(node.backgroundColor,dark);
+                if(feedFill)return feedFill;
+            }
+            if([node isKindOfClass:UICollectionView.class] || [node isKindOfClass:UITableView.class])continue;
+            for(UIView *sub in node.subviews) [queue addObject:sub];
+        }
+    }
+    UIColor *fill=HGAOpaqueSurfaceColorForStyle(listBranch.backgroundColor,dark) ?:
+        HGAOpaqueSurfaceColorForStyle(root.backgroundColor,dark) ?:
+        HGAOpaqueSurfaceColorForStyle(headerBg.backgroundColor,dark);
+    return fill ?: (dark ? UIColor.blackColor : UIColor.whiteColor);
+}
+static void HGAUpdateTheaterTagBarBackdrops(UIView *root,UIView *listBranch,UIColor *fill,BOOL active) {
+    NSMapTable<UIView *,id> *saved=objc_getAssociatedObject(root,&HGAFinderTagBarBackdropsKey);
+    NSMutableArray<UIView *> *targets=[NSMutableArray array];
+    if(active && listBranch && fill) {
+        Class tagCls=objc_lookUpClass("SSTagListViewEx");
+        Class feedCls=objc_lookUpClass("FQFeedListView");
+        if(tagCls) {
+            NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:listBranch];
+            for(NSUInteger idx=0;idx<queue.count && idx<160;idx++) {
+                UIView *node=queue[idx];
+                if([node isKindOfClass:tagCls]) {
+                    if(HGAVisible(node)) {
+                        UIView *host=node.superview;
+                        BOOL compactHost=host && CGRectGetHeight(host.bounds)>1.0 && CGRectGetHeight(host.bounds)<=56.0;
+                        UIView *candidate=compactHost ? host : node;
+                        UIView *container=candidate.superview;
+                        BOOL overlaysFeed=NO;
+                        if(feedCls && container) {
+                            for(UIView *sibling in container.subviews) {
+                                if(sibling!=candidate && [sibling isKindOfClass:feedCls]) { overlaysFeed=YES; break; }
+                            }
+                        }
+                        if(overlaysFeed && ![targets containsObject:candidate]) [targets addObject:candidate];
+                    }
+                    continue;
+                }
+                if((feedCls && [node isKindOfClass:feedCls]) ||
+                   [node isKindOfClass:UICollectionView.class] || [node isKindOfClass:UITableView.class])continue;
+                for(UIView *sub in node.subviews) [queue addObject:sub];
+            }
+        }
+    }
+    for(UIView *prev in saved.keyEnumerator.allObjects) {
+        if([targets containsObject:prev])continue;
+        id original=[saved objectForKey:prev];
+        prev.backgroundColor=(original==NSNull.null) ? nil : (UIColor *)original;
+        [saved removeObjectForKey:prev];
+    }
+    if(!targets.count) {
+        if(saved && !saved.count)
+            objc_setAssociatedObject(root,&HGAFinderTagBarBackdropsKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    if(!saved) {
+        saved=[NSMapTable weakToStrongObjectsMapTable];
+        objc_setAssociatedObject(root,&HGAFinderTagBarBackdropsKey,saved,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for(UIView *host in targets) {
+        if(![saved objectForKey:host]) [saved setObject:host.backgroundColor ?: NSNull.null forKey:host];
+        if(![host.backgroundColor isEqual:fill]) host.backgroundColor=fill;
+    }
+}
 static void HGAUpdateTheaterHeaderBackdrop(UIViewController *controller,UIView *root,UIView *field,BOOL active) {
     UIView *backdrop=objc_getAssociatedObject(root,&HGAFinderHeaderBackdropKey);
     if(!active || !root.window || !field || ![field isDescendantOfView:root]) {
         [backdrop removeFromSuperview];
         if(backdrop)objc_setAssociatedObject(root,&HGAFinderHeaderBackdropKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        HGAUpdateTheaterTagBarBackdrops(root,nil,nil,NO);
         return;
     }
     Class pagerCls=objc_lookUpClass("FQRJXCategoryListContainerView");
@@ -2108,6 +2235,7 @@ static void HGAUpdateTheaterHeaderBackdrop(UIViewController *controller,UIView *
     if(!hostContainer || !listBranch || !headerBar) {
         [backdrop removeFromSuperview];
         if(backdrop)objc_setAssociatedObject(root,&HGAFinderHeaderBackdropKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        HGAUpdateTheaterTagBarBackdrops(root,nil,nil,NO);
         return;
     }
     CGRect searchInHost=[field convertRect:field.bounds toView:hostContainer];
@@ -2124,6 +2252,7 @@ static void HGAUpdateTheaterHeaderBackdrop(UIViewController *controller,UIView *
         bottomY=MIN(bottomY,CGRectGetMaxY(barInHost));
     if(bottomY<=1 || CGRectGetWidth(hostContainer.bounds)<=1) {
         [backdrop removeFromSuperview];
+        HGAUpdateTheaterTagBarBackdrops(root,nil,nil,NO);
         return;
     }
     if(!backdrop) {
@@ -2134,13 +2263,7 @@ static void HGAUpdateTheaterHeaderBackdrop(UIViewController *controller,UIView *
         objc_setAssociatedObject(root,&HGAFinderHeaderBackdropKey,backdrop,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     BOOL dark=HGAAdaptivePageStyle(controller,root)==UIUserInterfaceStyleDark;
-    UIColor *fill=nil;
-    if(headerBg.backgroundColor) {
-        UIColor *resolved=[headerBg.backgroundColor resolvedColorWithTraitCollection:
-            [UITraitCollection traitCollectionWithUserInterfaceStyle:dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight]];
-        if(CGColorGetAlpha(resolved.CGColor)>=0.95)fill=resolved;
-    }
-    if(!fill)fill=dark ? [UIColor colorWithRed:0.07 green:0.07 blue:0.08 alpha:1.0] : UIColor.whiteColor;
+    UIColor *fill=HGATheaterBackdropFill(root,listBranch,headerBg,dark);
     if(![backdrop.backgroundColor isEqual:fill])backdrop.backgroundColor=fill;
     CGRect targetFrame=CGRectMake(0,0,CGRectGetWidth(hostContainer.bounds),bottomY);
     if(!CGRectEqualToRect(backdrop.frame,targetFrame))backdrop.frame=targetFrame;
@@ -2149,6 +2272,7 @@ static void HGAUpdateTheaterHeaderBackdrop(UIViewController *controller,UIView *
     NSUInteger barIdx=[hostContainer.subviews indexOfObjectIdenticalTo:headerBar];
     if(backdrop.superview!=hostContainer || backIdx==NSNotFound || backIdx<listIdx || backIdx>barIdx)
         [hostContainer insertSubview:backdrop aboveSubview:listBranch];
+    HGAUpdateTheaterTagBarBackdrops(root,listBranch,fill,YES);
 }
 
 static void HGAReconcileTheaterHeaderBackdropForView(UIView *view) {

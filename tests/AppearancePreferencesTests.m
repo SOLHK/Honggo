@@ -171,6 +171,22 @@ int main(void) {@autoreleasepool {
         [HGAppearanceSearch(@"退出收藏").firstObject[@"key"] isEqual:@"player.hideExitCollectPopup"] &&
         HGAppearanceSet(@"player.hideExitCollectPopup",@NO,nil),
         @"hide exit-collect popup defaults off, persists, and is discoverable via search");
+    Check(!HGAppearanceFlag(@"panels.commentHideCloseButton") &&
+        !HGAppearanceFlag(@"panels.commentHideHotSearch") &&
+        !HGAppearanceFlag(@"panels.commentHideInputPlaceholder") &&
+        HGAppearanceSet(@"panels.commentHideCloseButton",@YES,nil) &&
+        HGAppearanceSet(@"panels.commentHideHotSearch",@YES,nil) &&
+        HGAppearanceSet(@"panels.commentHideInputPlaceholder",@YES,nil) &&
+        HGAppearanceFlag(@"panels.commentHideCloseButton") &&
+        HGAppearanceFlag(@"panels.commentHideHotSearch") &&
+        HGAppearanceFlag(@"panels.commentHideInputPlaceholder") &&
+        [[HGAppearanceSearch(@"左上角 收起按钮") valueForKey:@"key"] containsObject:@"panels.commentHideCloseButton"] &&
+        [[HGAppearanceSearch(@"大家都在搜") valueForKey:@"key"] containsObject:@"panels.commentHideHotSearch"] &&
+        [[HGAppearanceSearch(@"评论框 提示文字") valueForKey:@"key"] containsObject:@"panels.commentHideInputPlaceholder"] &&
+        HGAppearanceSet(@"panels.commentHideCloseButton",@NO,nil) &&
+        HGAppearanceSet(@"panels.commentHideHotSearch",@NO,nil) &&
+        HGAppearanceSet(@"panels.commentHideInputPlaceholder",@NO,nil),
+        @"comment sheet element visibility switches default shown, persist, and are discoverable via search");
     Check(HGAppearanceFlag(@"player.homePreviewRepair") &&
         [[HGAppearanceSearch(@"首页预览 错集") valueForKey:@"key"] isEqual:@[@"player.homePreviewRepair"]],
         @"the preview episode setting defaults on and can be found by the reported symptom");

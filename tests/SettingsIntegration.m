@@ -394,7 +394,7 @@ static NSArray<UIView *> *HGFindMenus(UIView *view) {
 
     NSArray<NSString *> *keys = @[@"glass", @"splash", @"topview", @"feed", @"comment", @"pause", @"patch",
         @"commerce", @"marketing", @"redPacket", @"bookstoreAd", @"couponPendant", @"miniGamePendant",
-        @"welfareGuide", @"survey", @"glassControls", @"sidebarGameCenter", @"screenshotShopping"];
+        @"welfareGuide", @"survey", @"glassControls", @"sidebarGameCenter", @"screenshotShopping", @"couponBubble"];
     NSMutableSet<NSNumber *> *seenFeatures = [NSMutableSet set];
     BOOL saved = YES;
     for (NSString *pid in @[@"ads.startup", @"ads.playback", @"ads.popups", @"ads.misc"]) {
@@ -419,7 +419,10 @@ static NSArray<UIView *> *HGFindMenus(UIView *view) {
         }
     }
     [self check:seenFeatures.count == HGFeatureCount-2 && ![seenFeatures containsObject:@(HGGlass)] && ![seenFeatures containsObject:@(HGGlassControls)]
-        name:@"the ad categories expose all sixteen blocking functions and omit the retired glass switches"];
+        name:@"the ad categories expose all seventeen blocking functions and omit the retired glass switches"];
+    [self check:[HGFeatureSearchText(HGCouponBubble) containsString:@"消费券"] &&
+        [HGFeatureSearchText(HGSurvey) containsString:@"调研问卷"]
+        name:@"coupon bubble and questionnaire survey switches are searchable by reported user terms"];
     [self check:saved name:@"switch events across subpages write the existing preference keys"];
     BOOL restored = YES;
     for (NSString *pid in @[@"ads.startup", @"ads.playback", @"ads.popups", @"ads.misc"]) {

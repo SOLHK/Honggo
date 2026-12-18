@@ -187,6 +187,42 @@ static NSUInteger nativeGameInitializations;
 @end
 @implementation SSVideoSeriesFeedSideBarFunctionItemModel @end
 
+@interface SSBubbleConfigFixture : NSObject
+@property(nonatomic,copy) NSString *text;
+@end
+@implementation SSBubbleConfigFixture @end
+
+@interface SSBubbleView : UIView
+@property(nonatomic,strong) UILabel *contentLabel;
+@property(nonatomic,strong) id config;
+@property(nonatomic) NSUInteger queueShows;
+@property(nonatomic) NSUInteger contextShows;
+- (BOOL)shouldDisplay:(id)ctx;
+- (void)showInGuideQueue:(id)queue;
+- (void)showWithContext:(id)ctx;
+- (void)setupWithConfig:(id)config;
+@end
+@implementation SSBubbleView
+- (BOOL)shouldDisplay:(id)ctx { (void)ctx; return YES; }
+- (void)showInGuideQueue:(id)queue { (void)queue; self.queueShows++; }
+- (void)showWithContext:(id)ctx { (void)ctx; self.contextShows++; }
+- (void)setupWithConfig:(id)config {
+    self.config = config;
+    if (!self.contentLabel) {
+        self.contentLabel = [[UILabel alloc] initWithFrame:self.bounds];
+        [self addSubview:self.contentLabel];
+    }
+    if ([config isKindOfClass:SSBubbleConfigFixture.class])
+        self.contentLabel.text = [(SSBubbleConfigFixture *)config text];
+}
+@end
+
+@interface SSShortVideoQuestionnaireCardModel : NSObject
+@property(nonatomic,copy) NSString *title;
+@property(nonatomic,strong) NSDictionary *questionnaireData;
+@end
+@implementation SSShortVideoQuestionnaireCardModel @end
+
 @interface SSBizVideoScanShoppingService : NSObject
 @property(nonatomic) BOOL shareEnabled;
 @property(nonatomic) NSUInteger systemScreenshotCallbacks;
@@ -1809,9 +1845,75 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     [self check:[SSBizVideoABTestHelper enableSeriesEndDirectGame] &&
         [HGGameFeedFixture(games) isEqual:@[@"drama-1", @"game-legacy", @"game-native", @"drama-2"]]
         name:@"fresh host game implementations remain original after disabling feed filtering"];
+    [self checkCouponBubbleAndFeedQuestionnaire];
     [self checkPatchLifecycleWithCompletion:^{
         [self checkDisplayedGamesWithDisabledModel:disabledGame];
     }];
+}
+- (void)checkCouponBubbleAndFeedQuestionnaire {
+    BOOL savedCoupon = HGIsEnabled(HGCouponBubble);
+    BOOL savedSurvey = HGIsEnabled(HGSurvey);
+    BOOL savedFeed = HGIsEnabled(HGFeed);
+
+    HGSetEnabled(HGCouponBubble, YES);
+    SSBubbleConfigFixture *couponCfg = [SSBubbleConfigFixture new];
+    couponCfg.text = @"1275元消费券待领取";
+    SSBubbleView *couponBubble = [[SSBubbleView alloc] initWithFrame:CGRectMake(20, 40, 180, 32)];
+    [couponBubble setupWithConfig:couponCfg];
+    BOOL blockedDisplay = ![couponBubble shouldDisplay:couponCfg];
+    [couponBubble showInGuideQueue:@"queue"];
+    [couponBubble showWithContext:couponCfg];
+    [self.window addSubview:couponBubble];
+    BOOL couponHidden = blockedDisplay && couponBubble.hidden && couponBubble.alpha < 0.01 &&
+        couponBubble.queueShows == 0 && couponBubble.contextShows == 0;
+    [couponBubble removeFromSuperview];
+
+    SSBubbleConfigFixture *guideCfg = [SSBubbleConfigFixture new];
+    guideCfg.text = @"长按可开启倍速播放";
+    SSBubbleView *guideBubble = [[SSBubbleView alloc] initWithFrame:CGRectMake(20, 80, 180, 32)];
+    [guideBubble setupWithConfig:guideCfg];
+    BOOL guideAllowed = [guideBubble shouldDisplay:guideCfg];
+    [guideBubble showInGuideQueue:@"queue"];
+    [self.window addSubview:guideBubble];
+    BOOL guidePreserved = guideAllowed && !guideBubble.hidden && guideBubble.alpha > 0.9 && guideBubble.queueShows == 1;
+    [guideBubble removeFromSuperview];
+
+    HGSetEnabled(HGCouponBubble, NO);
+    SSBubbleView *restoredCoupon = [[SSBubbleView alloc] initWithFrame:CGRectMake(20, 120, 180, 32)];
+    [restoredCoupon setupWithConfig:couponCfg];
+    BOOL allowedWhenOff = [restoredCoupon shouldDisplay:couponCfg];
+    [restoredCoupon showWithContext:couponCfg];
+    [self.window addSubview:restoredCoupon];
+    BOOL couponRestored = allowedWhenOff && !restoredCoupon.hidden && restoredCoupon.contextShows == 1;
+    [restoredCoupon removeFromSuperview];
+    [self check:couponHidden && guidePreserved && couponRestored
+        name:@"coupon bubble toggle blocks 消费券提示气泡 while preserving generic tooltips and restores when disabled"];
+
+    HGSetEnabled(HGFeed, NO);
+    HGSetEnabled(HGSurvey, YES);
+    HGInstallAds();
+    SSShortVideoQuestionnaireCardModel *surveyCard = [SSShortVideoQuestionnaireCardModel new];
+    surveyCard.questionnaireData = @{@"id": @"q-1"};
+    HGKeywordFixtureCell *dramaNamedSurvey = [HGKeywordFixtureCell new];
+    dramaNamedSurvey.filterableSeriesVideoData = [HGKeywordFixtureCell new];
+    [dramaNamedSurvey.filterableSeriesVideoData setTitle:@"调研问卷风云"];
+    SSShortVideoRecommendOutterListDataSource *feedSource = [SSShortVideoRecommendOutterListDataSource new];
+    [feedSource reqVideoDataIfNeedWithCellViewDataArr:@[dramaNamedSurvey, surveyCard] beforeBuild:nil completion:nil];
+    BOOL filteredFeedPage = [feedSource.built isEqual:@[dramaNamedSurvey]];
+    FQVShortVideoListVCInsertComponent *inserter = [FQVShortVideoListVCInsertComponent new];
+    NSInteger surveyInsert = [inserter insertModel:surveyCard videoIndex:5 isAfter:YES];
+    NSInteger dramaInsert = [inserter insertModel:dramaNamedSurvey videoIndex:5 isAfter:YES];
+    BOOL blockedInsert = (surveyInsert == 2 && dramaInsert == 5);
+    HGSetEnabled(HGSurvey, NO);
+    [feedSource reqVideoDataIfNeedWithCellViewDataArr:@[dramaNamedSurvey, surveyCard] beforeBuild:nil completion:nil];
+    BOOL keptWhenSurveyOff = [feedSource.built isEqual:@[dramaNamedSurvey, surveyCard]] &&
+        [inserter insertModel:surveyCard videoIndex:7 isAfter:YES] == 7;
+    [self check:filteredFeedPage && blockedInsert && keptWhenSurveyOff
+        name:@"HGSurvey blocks full-screen questionnaire feed cards across pagination and insert components independently of HGFeed while preserving ordinary dramas"];
+
+    HGSetEnabled(HGCouponBubble, savedCoupon);
+    HGSetEnabled(HGSurvey, savedSurvey);
+    HGSetEnabled(HGFeed, savedFeed);
 }
 - (void)finish {
     NSUInteger failed = 0;

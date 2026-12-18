@@ -692,15 +692,139 @@ static BOOL HGIsFilteredRecommendPeopleCell(id<HGKeywordFeedSource> source, id c
     return [clsName containsString:@"RecommendPeople"];
 }
 
+static BOOL HGStringContainsSurveyToken(NSString *text) {
+    if (![text isKindOfClass:NSString.class] || !text.length) return NO;
+    NSString *lower = text.lowercaseString;
+    static NSArray<NSString *> *tokens;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        tokens = @[@"questionnaire", @"satisfactionsurvey", @"surveycard", @"surveydata",
+            @"surveymodel", @"surveyinsert", @"emojifeedback", @"feedbacksurvey",
+            @"feedbackcard", @"shortvideosurvey", @"videosurvey"];
+    });
+    for (NSString *token in tokens) {
+        if ([lower containsString:token]) return YES;
+    }
+    return NO;
+}
+
+static BOOL HGValueIsPopulatedSurveyField(id value) {
+    if (!value || value == NSNull.null) return NO;
+    if ([value isKindOfClass:NSString.class]) return [(NSString *)value length] > 0;
+    if ([value isKindOfClass:NSArray.class]) return [(NSArray *)value count] > 0;
+    if ([value isKindOfClass:NSDictionary.class]) return [(NSDictionary *)value count] > 0;
+    if ([value isKindOfClass:NSNumber.class]) return [(NSNumber *)value boolValue];
+    return YES;
+}
+
+static BOOL HGIsFeedQuestionnaireModel(id root) {
+    if (!root || !HGFeedIsModelObject(root)) return NO;
+    static const char *const surveyBools[] = {"isQuestionnaire", "isSurvey", "isSurveyCard",
+        "isSatisfactionSurvey", "isFeedSurvey"};
+    static const char *const surveyObjects[] = {"questionnaireData", "questionnaireModel",
+        "questionnaireInfo", "surveyData", "surveyModel", "surveyInfo",
+        "satisfactionSurveyData", "satisfactionSurveyModel"};
+    static const char *const typeGetters[] = {"cardType", "cellType", "bizType", "sceneType"};
+    static const char *const childGetters[] = {"videoData", "shortVideoModel", "videoDataModel",
+        "materielData", "insertModel", "insertData", "cardData", "extraInfoModel",
+        "extraInfo", "businessData", "feedData", "insertView"};
+    static const char *const surveyIvarTokens[] = {"questionnaire", "survey"};
+    static const char *const childIvarTokens[] = {"questionnaire", "survey", "insert",
+        "materiel", "card", "extra", "video", "feed", "data"};
+
+    NSMutableArray *queue = [NSMutableArray arrayWithObject:@[root, @0]];
+    NSMutableSet *visited = [NSMutableSet setWithObject:[NSValue valueWithNonretainedObject:root]];
+    for (NSUInteger q = 0; q < queue.count && q < 24; q++) {
+        NSArray *entry = queue[q];
+        id obj = entry[0];
+        NSUInteger depth = [entry[1] unsignedIntegerValue];
+        if (HGStringContainsSurveyToken(NSStringFromClass(object_getClass(obj)))) return YES;
+
+        Class objClass = object_getClass(obj);
+        static const char *const classGetters[] = {"cellViewClass", "cellClass"};
+        for (NSUInteger i = 0; i < sizeof(classGetters) / sizeof(classGetters[0]); i++) {
+            SEL sel = sel_registerName(classGetters[i]);
+            Method method = class_getInstanceMethod(objClass, sel);
+            const char *enc = method ? method_getTypeEncoding(method) : NULL;
+            if (!enc) continue;
+            if (strcmp(enc, "#16@0:8") == 0) {
+                Class cellCls = ((Class (*)(id, SEL))objc_msgSend)(obj, sel);
+                if (cellCls && HGStringContainsSurveyToken(NSStringFromClass(cellCls))) return YES;
+            } else if (strcmp(enc, "@16@0:8") == 0) {
+                id cellClsObj = ((id (*)(id, SEL))objc_msgSend)(obj, sel);
+                if ([cellClsObj isKindOfClass:NSString.class] && HGStringContainsSurveyToken((NSString *)cellClsObj)) return YES;
+                if (cellClsObj && object_isClass(cellClsObj) && HGStringContainsSurveyToken(NSStringFromClass((Class)cellClsObj))) return YES;
+            }
+        }
+        for (NSUInteger i = 0; i < sizeof(surveyBools) / sizeof(surveyBools[0]); i++) {
+            if (HGFeedBoolGetter(obj, surveyBools[i])) return YES;
+        }
+        for (NSUInteger i = 0; i < sizeof(surveyObjects) / sizeof(surveyObjects[0]); i++) {
+            if (HGValueIsPopulatedSurveyField(HGReadObjectGetter(obj, surveyObjects[i]))) return YES;
+        }
+        for (NSUInteger i = 0; i < sizeof(typeGetters) / sizeof(typeGetters[0]); i++) {
+            id typeVal = HGReadObjectGetter(obj, typeGetters[i]);
+            if ([typeVal isKindOfClass:NSString.class] && HGStringContainsSurveyToken((NSString *)typeVal)) return YES;
+        }
+
+        void (^enqueue)(id) = ^(id child) {
+            if (depth >= 3 || visited.count >= 24 || !child) return;
+            if ([child isKindOfClass:UIView.class]) {
+                if (HGStringContainsSurveyToken(NSStringFromClass(object_getClass(child)))) {
+                    [queue addObject:@[child, @(depth + 1)]];
+                }
+                return;
+            }
+            if (!HGFeedIsModelObject(child)) return;
+            NSValue *key = [NSValue valueWithNonretainedObject:child];
+            if ([visited containsObject:key]) return;
+            [visited addObject:key];
+            [queue addObject:@[child, @(depth + 1)]];
+        };
+        for (NSUInteger i = 0; i < sizeof(childGetters) / sizeof(childGetters[0]); i++) {
+            enqueue(HGReadObjectGetter(obj, childGetters[i]));
+        }
+
+        for (Class cls = objClass; cls && cls != NSObject.class; cls = class_getSuperclass(cls)) {
+            if ([cls isSubclassOfClass:UIResponder.class]) break;
+            unsigned int ivarCount = 0;
+            Ivar *ivars = class_copyIvarList(cls, &ivarCount);
+            if (!ivars) continue;
+            BOOL matched = NO;
+            for (unsigned int i = 0; i < ivarCount && i < 96; i++) {
+                const char *enc = ivar_getTypeEncoding(ivars[i]);
+                if (!enc || enc[0] != '@') continue;
+                const char *name = ivar_getName(ivars[i]);
+                id val = object_getIvar(obj, ivars[i]);
+                if (!val || val == NSNull.null) continue;
+                if (HGFeedIvarContainsAny(name, surveyIvarTokens, sizeof(surveyIvarTokens) / sizeof(surveyIvarTokens[0])) &&
+                        HGValueIsPopulatedSurveyField(val)) {
+                    matched = YES;
+                    break;
+                }
+                if (HGFeedIsModelObject(val) &&
+                        HGFeedIvarContainsAny(name, childIvarTokens, sizeof(childIvarTokens) / sizeof(childIvarTokens[0]))) {
+                    enqueue(val);
+                }
+            }
+            free(ivars);
+            if (matched) return YES;
+        }
+    }
+    return NO;
+}
+
 static NSArray *HGFilterFeedPageForSource(id<HGKeywordFeedSource> source, NSArray *cells, NSArray<NSString *> *keywords) {
     if (![cells isKindOfClass:NSArray.class] || !cells.count) return cells;
     BOOL hideRecUsers = HGAppearanceEnabled() && HGAppearanceFlag(@"player.hideFollowRecommendUsers");
-    if (!keywords.count && !hideRecUsers) return cells;
+    BOOL hideSurvey = HGIsEnabled(HGSurvey);
+    if (!keywords.count && !hideRecUsers && !hideSurvey) return cells;
     BOOL matchesAlbumBadge = keywords.count && HGFeedTextHasKeyword(@"合集",keywords);
     NSMutableIndexSet *hidden = nil;
     for (NSUInteger i = 0; i < cells.count; i++) {
         id cell = cells[i];
         BOOL drop = (hideRecUsers && HGIsFilteredRecommendPeopleCell(source, cell)) ||
+            (hideSurvey && HGIsFeedQuestionnaireModel(cell)) ||
             (keywords.count && HGFeedCellMatchesKeywords(cell, keywords, matchesAlbumBadge));
         if (!drop) continue;
         if (!hidden) hidden = [NSMutableIndexSet indexSet];
@@ -885,7 +1009,7 @@ static void HGInstallHomepageAdModelFilter(void) {
     if (!HGAdMethodMatches(adModel,homepage,"B16@0:8")) adModel=Nil;
     Class sdkModel=objc_lookUpClass("SSShortVideoInsertModel");
     if (!HGAdMethodMatches(sdkModel,sel_registerName("materielData"),"@16@0:8")) sdkModel=Nil;
-    if (!adModel && !sdkModel && !HGNaturalAdDataClass) return;
+    if (!adModel && !sdkModel && !HGNaturalAdDataClass && !HGIsEnabled(HGSurvey)) return;
     static BOOL installed[2][2];
     const char *owners[]={"FQVShortVideoListVCInsertComponent","FQVShortVideoListVCLandSpaceInsertComponent"};
     const char *selectors[]={"insertModel:videoDataModelUUID:","insertModel:videoIndex:isAfter:"};
@@ -897,6 +1021,7 @@ static void HGInstallHomepageAdModelFilter(void) {
         if (!HGAdMethodMatches(owner,sel,encodings[i])) continue;
         __block IMP original=class_getMethodImplementation(owner,sel);
         BOOL (^blocked)(id)=^BOOL(id model) {
+            if (HGIsEnabled(HGSurvey) && HGIsFeedQuestionnaireModel(model)) return YES;
             if (!HGIsEnabled(HGFeed)) return NO;
             if (HGIsSkippableNaturalAd(model)) return YES;
             if (adModel && [model isKindOfClass:adModel]) return YES;
@@ -913,6 +1038,155 @@ static void HGInstallHomepageAdModelFilter(void) {
         IMP prior=HGInstallVerifiedHook(owner,sel,encodings[i],hook,@"ads");
         if (prior) { original=prior; installed[c][i]=YES; }
         else imp_removeBlock(hook);
+    }
+}
+
+static char HGCouponBubbleSuppressedKey;
+static HGForwardingAdHook HGBubbleShouldDisplayHook;
+static HGForwardingAdHook HGBubbleShowInQueueHook;
+static HGForwardingAdHook HGBubbleShowWithContextHook;
+static HGForwardingAdHook HGBubbleSetupConfigHook;
+static HGForwardingAdHook HGBubbleDidMoveWindowHook;
+
+static BOOL HGTextMatchesCouponBubblePrompt(NSString *text) {
+    if (![text isKindOfClass:NSString.class] || !text.length) return NO;
+    static NSArray<NSString *> *tokens;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        tokens = @[@"消费券", @"优惠券", @"代金券", @"神券", @"抵扣券",
+            @"无门槛券", @"满减券", @"券待领取", @"元券", @"领券"];
+    });
+    for (NSString *token in tokens) {
+        if ([text containsString:token]) return YES;
+    }
+    return NO;
+}
+
+static BOOL HGObjectHasCouponBubblePrompt(id obj, NSUInteger depth) {
+    if (!obj || depth > 2) return NO;
+    if ([obj isKindOfClass:NSString.class]) return HGTextMatchesCouponBubblePrompt((NSString *)obj);
+    if ([obj isKindOfClass:NSAttributedString.class]) {
+        return HGTextMatchesCouponBubblePrompt([(NSAttributedString *)obj string]);
+    }
+    static const char *const kGetters[] = {"text", "title", "content", "desc",
+        "attributedText", "attributedString", "contentText", "bubbleText",
+        "subTitle", "subtitle", "message", "contentLabel", "titleLabel",
+        "label", "config", "bubbleConfig", "model", "data"};
+    for (NSUInteger i = 0; i < sizeof(kGetters) / sizeof(kGetters[0]); i++) {
+        id val = HGReadObjectGetter(obj, kGetters[i]);
+        if (val && val != obj && HGObjectHasCouponBubblePrompt(val, depth + 1)) return YES;
+    }
+    if ([obj isKindOfClass:UIView.class]) {
+        NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:(UIView *)obj];
+        for (NSUInteger seen = 0; stack.count && seen < 32; seen++) {
+            UIView *view = stack.lastObject;
+            [stack removeLastObject];
+            if ([view isKindOfClass:UILabel.class]) {
+                UILabel *label = (UILabel *)view;
+                if (HGTextMatchesCouponBubblePrompt(label.text) ||
+                    HGTextMatchesCouponBubblePrompt(label.attributedText.string)) return YES;
+            } else if ([view isKindOfClass:UIButton.class]) {
+                UIButton *button = (UIButton *)view;
+                if (HGTextMatchesCouponBubblePrompt(button.currentTitle) ||
+                    HGTextMatchesCouponBubblePrompt(button.currentAttributedTitle.string)) return YES;
+            }
+            for (UIView *sub in view.subviews) [stack addObject:sub];
+        }
+    }
+    return NO;
+}
+
+static void HGHiddenCouponBubbleView(id bubble) {
+    if (![bubble isKindOfClass:UIView.class]) return;
+    UIView *view = (UIView *)bubble;
+    objc_setAssociatedObject(view, &HGCouponBubbleSuppressedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    view.hidden = YES;
+    view.alpha = 0.0;
+    view.userInteractionEnabled = NO;
+}
+
+static BOOL HGBubbleShouldDisplay(id self, SEL cmd, id ctx) {
+    if (HGIsEnabled(HGCouponBubble) &&
+        (HGObjectHasCouponBubblePrompt(self, 0) || HGObjectHasCouponBubblePrompt(ctx, 0))) {
+        HGHiddenCouponBubbleView(self);
+        HGAdDecision(self, cmd, NO);
+        return NO;
+    }
+    BOOL (*original)(id, SEL, id) = (BOOL (*)(id, SEL, id))atomic_load_explicit(
+        &HGBubbleShouldDisplayHook.original, memory_order_acquire);
+    return original ? original(self, cmd, ctx) : YES;
+}
+
+static void HGBubbleShowInGuideQueue(id self, SEL cmd, id queue) {
+    if (HGIsEnabled(HGCouponBubble) &&
+        (HGObjectHasCouponBubblePrompt(self, 0) || HGObjectHasCouponBubblePrompt(queue, 0))) {
+        HGHiddenCouponBubbleView(self);
+        HGAdDecision(self, cmd, NO);
+        return;
+    }
+    void (*original)(id, SEL, id) = (void (*)(id, SEL, id))atomic_load_explicit(
+        &HGBubbleShowInQueueHook.original, memory_order_acquire);
+    if (original) original(self, cmd, queue);
+}
+
+static void HGBubbleShowWithContext(id self, SEL cmd, id ctx) {
+    if (HGIsEnabled(HGCouponBubble) &&
+        (HGObjectHasCouponBubblePrompt(self, 0) || HGObjectHasCouponBubblePrompt(ctx, 0))) {
+        HGHiddenCouponBubbleView(self);
+        HGAdDecision(self, cmd, NO);
+        return;
+    }
+    void (*original)(id, SEL, id) = (void (*)(id, SEL, id))atomic_load_explicit(
+        &HGBubbleShowWithContextHook.original, memory_order_acquire);
+    if (original) original(self, cmd, ctx);
+}
+
+static void HGBubbleSetupWithConfig(id self, SEL cmd, id config) {
+    void (*original)(id, SEL, id) = (void (*)(id, SEL, id))atomic_load_explicit(
+        &HGBubbleSetupConfigHook.original, memory_order_acquire);
+    if (original) original(self, cmd, config);
+    if (HGIsEnabled(HGCouponBubble) &&
+        (HGObjectHasCouponBubblePrompt(self, 0) || HGObjectHasCouponBubblePrompt(config, 0))) {
+        HGHiddenCouponBubbleView(self);
+        HGAdDecision(self, cmd, NO);
+    } else if ([self isKindOfClass:UIView.class]) {
+        objc_setAssociatedObject(self, &HGCouponBubbleSuppressedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+static void HGBubbleDidMoveToWindow(id self, SEL cmd) {
+    void (*original)(id, SEL) = (void (*)(id, SEL))atomic_load_explicit(
+        &HGBubbleDidMoveWindowHook.original, memory_order_acquire);
+    if (original) original(self, cmd);
+    if (![self isKindOfClass:UIView.class] || ![(UIView *)self window]) return;
+    if (HGIsEnabled(HGCouponBubble) &&
+        (objc_getAssociatedObject(self, &HGCouponBubbleSuppressedKey) ||
+         HGObjectHasCouponBubblePrompt(self, 0))) {
+        HGHiddenCouponBubbleView(self);
+        HGAdDecision(self, cmd, NO);
+    }
+}
+
+static void HGInstallCouponBubbleFilter(void) {
+    Class bubble = objc_lookUpClass("SSBubbleView");
+    if (!bubble) return;
+    static const struct {
+        const char *selector;
+        const char *encoding;
+        IMP replacement;
+        HGForwardingAdHook *hook;
+    } hooks[] = {
+        {"shouldDisplay:", "B24@0:8@16", (IMP)HGBubbleShouldDisplay, &HGBubbleShouldDisplayHook},
+        {"showInGuideQueue:", "v24@0:8@16", (IMP)HGBubbleShowInGuideQueue, &HGBubbleShowInQueueHook},
+        {"showWithContext:", "v24@0:8@16", (IMP)HGBubbleShowWithContext, &HGBubbleShowWithContextHook},
+        {"setupWithConfig:", "v24@0:8@16", (IMP)HGBubbleSetupWithConfig, &HGBubbleSetupConfigHook},
+        {"didMoveToWindow", "v16@0:8", (IMP)HGBubbleDidMoveToWindow, &HGBubbleDidMoveWindowHook},
+    };
+    for (NSUInteger i = 0; i < sizeof(hooks) / sizeof(hooks[0]); i++) {
+        SEL sel = sel_registerName(hooks[i].selector);
+        if (HGAdMethodMatches(bubble, sel, hooks[i].encoding)) {
+            HGInstallForwardingAdHook(bubble, sel, hooks[i].encoding, hooks[i].replacement, hooks[i].hook);
+        }
     }
 }
 
@@ -933,11 +1207,12 @@ static void HGInstallNewAdManagerRequestFilter(void) {
 void HGInstallAds(void) {
     HGInstallKeywordFeedFilter();
     HGInstallSidebarLists();
+    HGInstallCouponBubbleFilter();
     BOOL enabled[HGFeatureCount] = {NO};
     for (HGFeature feature = HGSplash; feature < HGFeatureCount; feature++) {
         enabled[feature] = HGIsEnabled(feature);
     }
-    if (enabled[HGFeed]) HGInstallHomepageAdModelFilter();
+    if (enabled[HGFeed] || enabled[HGSurvey]) HGInstallHomepageAdModelFilter();
     if (enabled[HGFeed] || enabled[HGPause] || enabled[HGPatch]) HGInstallNewAdManagerRequestFilter();
 
     NSUInteger installed = 0;

@@ -13,6 +13,7 @@ BOOL HGNativeGlassStartupOverride(void);
 IMP HGReplaceMethod(Class target, SEL selector, const char *encoding, IMP replacement);
 void HGInstallAds(void);
 void HGInstallPlaybackDiagnostics(void);
+void HGARecordPlaybackResolutionFailure(id player, id engine, id error);
 BOOL HGInstallTabBar(void);
 BOOL HGTabBarKeepsFallbackFill(UIView *bar, UIColor *color);
 CGRect HGTabBarGlassRectInWindow(UIWindow *window);

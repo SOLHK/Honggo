@@ -533,7 +533,7 @@ BOOL HGConfigurationBackupApply(NSDictionary *backup, NSError **error) {
         for (NSNumber *f in @[@(HGFeed), @(HGComment), @(HGPause), @(HGPatch)]) [rows addObject:@{@"kind": @"feature", @"feature": f}];
     } else if ([pid isEqual:@"ads.popups"]) {
         self.title = @"弹窗与悬浮挂件";
-        for (NSNumber *f in @[@(HGMarketing), @(HGRedPacket), @(HGCouponPendant), @(HGMiniGamePendant), @(HGWelfareGuide), @(HGSurvey)])
+        for (NSNumber *f in @[@(HGMarketing), @(HGRedPacket), @(HGCouponPendant), @(HGCouponBubble), @(HGMiniGamePendant), @(HGWelfareGuide), @(HGSurvey)])
             [rows addObject:@{@"kind": @"feature", @"feature": f}];
     } else if ([pid isEqual:@"ads.misc"]) {
         self.title = @"书城、侧栏与截图";

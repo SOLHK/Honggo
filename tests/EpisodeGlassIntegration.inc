@@ -882,6 +882,56 @@ static void RunEpisodeGlassChecks(UIView *root) {
         }
         Check(oscApplied && fastPathPreservedAttr && multiRotCapsuleValid,
             @"outer-feed AutoLayout episode capsule fast-matches unchanged passes, bounds conflicting host resets, and survives 6+ consecutive iPad rotations centered without oscillation");
+
+        // 7.4.9.32 decorated trailing pill badge ("观看完整漫剧 · 全144集" + reddish "爆剧" pill):
+        // The pill wrapper must move intact with its label instead of detaching the label left
+        // and stranding an empty pill on the right, and must hide the wrapper on narrow overflow.
+        HGAppearanceApply(@{@"enabled":@YES,@"player.episodeGlass":@YES,@"fonts.enabled":@NO},nil);
+        UIView *badgeWrap=[[UIView alloc] initWithFrame:CGRectMake(22,640,396,44)];
+        [root addSubview:badgeWrap];
+        SSShortVideoBottomDistributionView *badgeEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:badgeWrap.bounds];
+        SSShortVideoDistributionContentView *badgeContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:badgeEntry.bounds];
+        UIImageView *badgeIcon=[[UIImageView alloc] initWithFrame:CGRectMake(14,13,18,18)];
+        badgeIcon.image=[UIImage systemImageNamed:@"play.rectangle.fill"];
+        UILabel *badgeMain=[[UILabel alloc] initWithFrame:CGRectMake(38,11,180,22)];
+        badgeMain.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+        badgeMain.text=@"观看完整漫剧 · 全144集";
+        UIView *hotPill=[[UIView alloc] initWithFrame:CGRectMake(328,13,34,18)];
+        hotPill.backgroundColor=UIColor.systemRedColor;
+        hotPill.layer.cornerRadius=4.0;
+        UILabel *hotText=[[UILabel alloc] initWithFrame:CGRectMake(4,1,26,16)];
+        hotText.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+        hotText.textColor=UIColor.whiteColor;
+        hotText.text=@"爆剧";
+        [hotPill addSubview:hotText];
+        [badgeContent addSubview:badgeIcon];
+        [badgeContent addSubview:badgeMain];
+        [badgeContent addSubview:hotPill];
+        badgeContent.imageView=badgeIcon;
+        badgeEntry.defaultContentView=badgeContent;
+        [badgeEntry addSubview:badgeContent];
+        [badgeWrap addSubview:badgeEntry];
+        Layout(badgeContent);Layout(badgeEntry);
+        CGRect mainInEntry=[badgeMain convertRect:badgeMain.bounds toView:badgeEntry];
+        CGRect pillInEntry=[hotPill convertRect:hotPill.bounds toView:badgeEntry];
+        CGRect hotInPill=[hotText convertRect:hotText.bounds toView:hotPill];
+        BOOL pillAligned=!hotPill.hidden && !hotText.hidden &&
+            CGRectContainsRect(CGRectInset(hotPill.bounds,-1.0,-1.0),hotInPill) &&
+            CGRectGetMinX(pillInEntry)>=CGRectGetMaxX(mainInEntry)-1.0 &&
+            CGRectGetMinX(pillInEntry)<CGRectGetMaxX(mainInEntry)+24.0;
+        // Narrow capsule overflow must hide BOTH the label AND its reddish pill wrapper (no empty pill left behind).
+        badgeWrap.frame=CGRectMake(22,640,210,44);
+        badgeEntry.frame=badgeWrap.bounds;
+        badgeContent.frame=badgeEntry.bounds;
+        Layout(badgeContent);Layout(badgeEntry);
+        BOOL pillHiddenOnOverflow=hotPill.hidden && hotText.hidden;
+        // Disabling episodeGlass restores native pill position and visibility.
+        HGAppearanceSet(@"player.episodeGlass",@NO,nil);
+        Layout(badgeEntry);
+        BOOL pillRestored=!hotPill.hidden && !hotText.hidden && fabs(CGRectGetMinX(hotPill.frame)-328.0)<0.5;
+        [badgeWrap removeFromSuperview];
+        Check(pillAligned && pillHiddenOnOverflow && pillRestored,
+            @"decorated episode pill badges (爆剧) move intact with their label, hide their wrapper cleanly on overflow, and restore when disabled");
     }@finally {
         [entry removeFromSuperview];[wrapper removeFromSuperview];
         HGAppearanceSet(@"player.episodeGlass",@YES,nil);

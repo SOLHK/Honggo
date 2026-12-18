@@ -1755,6 +1755,267 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
     }
 }
 
+static char HGACommentChromeStateKey, HGACommentPlaceholderStateKey;
+
+@interface HGACommentChromeState : NSObject
+@property(nonatomic,strong) NSMapTable<UIView *, NSNumber *> *hiddenViews;
+@property(nonatomic,weak) UIScrollView *insetScroll;
+@property(nonatomic) BOOL ownsTopInset;
+@property(nonatomic) CGFloat sourceTopInset;
+@property(nonatomic) CGFloat appliedTopInset;
+@end
+@implementation HGACommentChromeState @end
+
+static BOOL HGAButtonIsCommentCollapseButton(UIButton *button, UIView *root) {
+    if (![button isKindOfClass:UIButton.class] || HGAOwnView(button)) return NO;
+    CGRect inRoot = [button convertRect:button.bounds toView:root];
+    if (CGRectGetMinX(inRoot) > 36.0 || CGRectGetMinY(inRoot) > 30.0 ||
+        CGRectGetWidth(inRoot) < 12.0 || CGRectGetWidth(inRoot) > 48.0 ||
+        CGRectGetHeight(inRoot) < 12.0 || CGRectGetHeight(inRoot) > 48.0) return NO;
+    for (id target in button.allTargets) {
+        NSArray<NSString *> *actions = [button actionsForTarget:target forControlEvent:UIControlEventTouchUpInside];
+        for (NSString *action in actions) {
+            NSString *lower = action.lowercaseString;
+            if ([lower containsString:@"backbtn"] || [lower containsString:@"close"] ||
+                [lower containsString:@"dismiss"] || [lower containsString:@"onleftclick"]) return YES;
+        }
+    }
+    NSString *title = button.currentTitle ?: button.currentAttributedTitle.string;
+    if (!title.length && button.superview == root &&
+        CGRectGetMinX(inRoot) <= 28.0 && CGRectGetMinY(inRoot) <= 24.0 &&
+        CGRectGetWidth(inRoot) <= 36.0 && CGRectGetHeight(inRoot) <= 36.0) {
+        for (UIView *sub in button.subviews) {
+            if ([sub isKindOfClass:UIImageView.class]) return YES;
+        }
+    }
+    return NO;
+}
+
+static BOOL HGAViewIsCommentHotSearchBar(UIView *view, UIScrollView *collection) {
+    if (!view || HGAOwnView(view)) return NO;
+    if ([view isKindOfClass:objc_lookUpClass("FQCShortVideoCommentSearchEntranceView")]) return YES;
+    if (collection && view.superview == collection &&
+        ![view isKindOfClass:UICollectionViewCell.class] &&
+        ![view isKindOfClass:UICollectionReusableView.class]) {
+        NSString *clsName = NSStringFromClass(view.class);
+        if ([clsName containsString:@"ScrollIndicator"] || [clsName containsString:@"Refresh"]) return NO;
+        BOOL isCommentLabel = [view isKindOfClass:objc_lookUpClass("FQCShortVideoCommentContentLabel")] ||
+            [view isKindOfClass:UILabel.class];
+        if (isCommentLabel && CGRectGetMinY(view.frame) < -4.0 && CGRectGetHeight(view.frame) >= 12.0 &&
+            CGRectGetHeight(view.frame) <= 44.0) return YES;
+        NSString *text = [view isKindOfClass:UILabel.class] ?
+            (((UILabel *)view).text ?: ((UILabel *)view).attributedText.string) : nil;
+        if (!text.length) {
+            id raw = HGReadObjectGetter(view, "text") ?: HGReadObjectGetter(view, "attributedText");
+            if ([raw isKindOfClass:NSString.class]) text = raw;
+            else if ([raw isKindOfClass:NSAttributedString.class]) text = [(NSAttributedString *)raw string];
+        }
+        if ([text containsString:@"大家都在搜"]) return YES;
+    }
+    return NO;
+}
+
+static void HGARestoreCommentChromeHidden(NSMapTable<UIView *, NSNumber *> *hiddenMap, NSSet<UIView *> *keepHidden) {
+    for (UIView *view in hiddenMap.keyEnumerator.allObjects) {
+        if ([keepHidden containsObject:view]) continue;
+        NSNumber *saved = [hiddenMap objectForKey:view];
+        if (saved) view.hidden = saved.boolValue;
+        [hiddenMap removeObjectForKey:view];
+    }
+}
+
+static void HGACommentHideTrackedView(NSMapTable<UIView *, NSNumber *> *hiddenMap, UIView *view) {
+    if (!view) return;
+    if (![hiddenMap objectForKey:view]) [hiddenMap setObject:@(view.hidden) forKey:view];
+    if (!view.hidden) view.hidden = YES;
+}
+
+static void HGAUpdateCommentPlaceholderVisibility(UIView *toolbar) {
+    if (!toolbar) return;
+    BOOL hidePlaceholder = toolbar.window && HGAppearanceEnabled() &&
+        HGAppearanceFlag(@"panels.commentHideInputPlaceholder");
+    NSMapTable<UIView *, NSNumber *> *saved = objc_getAssociatedObject(toolbar, &HGACommentPlaceholderStateKey);
+    NSMutableSet<UIView *> *targets = [NSMutableSet set];
+    if (hidePlaceholder) {
+        Class contentLabelCls = objc_lookUpClass("FQCShortVideoCommentContentLabel");
+        const char *getters[] = {"placeholderLabel", "placeHolderLabel", "tipLabel", "tipsLabel"};
+        for (NSUInteger i = 0; i < sizeof(getters) / sizeof(getters[0]); i++) {
+            UIView *cand = HGAViewGetter(toolbar, getters[i], toolbar);
+            if ([cand isKindOfClass:UILabel.class] &&
+                (!contentLabelCls || ![cand isKindOfClass:contentLabelCls])) {
+                [targets addObject:cand];
+            }
+        }
+        // Only hide plain placeholder UILabels inside the input area, never the
+        // input box itself, glass capsule, buttons, or FQCShortVideoCommentContentLabel draft.
+        for (UIView *node in HGADescendants(toolbar, 48)) {
+            if (node == toolbar || HGAOwnView(node)) continue;
+            if (![node isKindOfClass:UILabel.class]) continue;
+            if (contentLabelCls && [node isKindOfClass:contentLabelCls]) continue;
+            if ([NSStringFromClass(node.class) containsString:@"Button"]) continue;
+            BOOL insideButton = NO;
+            for (UIView *p = node.superview; p && p != toolbar; p = p.superview) {
+                if ([p isKindOfClass:UIButton.class]) { insideButton = YES; break; }
+            }
+            if (insideButton) continue;
+            CGRect inBar = [node convertRect:node.bounds toView:toolbar];
+            if (CGRectGetWidth(inBar) < 40.0 || CGRectGetHeight(inBar) < 10.0 || CGRectGetHeight(inBar) > 40.0) continue;
+            [targets addObject:node];
+        }
+    }
+    if (saved) HGARestoreCommentChromeHidden(saved, targets);
+    if (!targets.count) {
+        if (saved && !saved.count)
+            objc_setAssociatedObject(toolbar, &HGACommentPlaceholderStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    if (!saved) {
+        saved = [NSMapTable weakToStrongObjectsMapTable];
+        objc_setAssociatedObject(toolbar, &HGACommentPlaceholderStateKey, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (UIView *label in targets) HGACommentHideTrackedView(saved, label);
+}
+
+static void HGAUpdateCommentChromeElements(UIView *root) {
+    if (!root) return;
+    BOOL active = root.window != nil && HGAppearanceEnabled();
+    BOOL hideClose = active && HGAppearanceFlag(@"panels.commentHideCloseButton");
+    BOOL hideHotSearch = active && HGAppearanceFlag(@"panels.commentHideHotSearch");
+    HGACommentChromeState *state = objc_getAssociatedObject(root, &HGACommentChromeStateKey);
+    NSMutableSet<UIView *> *keepHidden = [NSMutableSet set];
+    UIScrollView *hotSearchCollection = nil;
+    CGFloat hotSearchCollapseTop = 0.0;
+
+    Class navBarCls = objc_lookUpClass("FQReadingNavigationBar");
+    Class listCls = objc_lookUpClass("FQCShortVideoCommentListCollectionView");
+    Class searchEntranceCls = objc_lookUpClass("FQCShortVideoCommentSearchEntranceView");
+    Class toolbarCls = objc_lookUpClass("FQCShortVideoBottomToolBar");
+
+    for (UIView *sub in root.subviews) {
+        if (HGAOwnView(sub)) continue;
+        if (toolbarCls && [sub isKindOfClass:toolbarCls]) {
+            HGAUpdateCommentPlaceholderVisibility(sub);
+        }
+        if (hideClose) {
+            if ([sub isKindOfClass:UIButton.class] && HGAButtonIsCommentCollapseButton((UIButton *)sub, root)) {
+                [keepHidden addObject:sub];
+            } else if (navBarCls && [sub isKindOfClass:navBarCls]) {
+                for (UIView *navChild in HGADescendants(sub, 20)) {
+                    if ([navChild isKindOfClass:UIButton.class] &&
+                        HGAButtonIsCommentCollapseButton((UIButton *)navChild, root)) {
+                        [keepHidden addObject:navChild];
+                    }
+                }
+            }
+        }
+        if (hideHotSearch) {
+            if (searchEntranceCls && [sub isKindOfClass:searchEntranceCls]) {
+                [keepHidden addObject:sub];
+            } else if (listCls && [sub isKindOfClass:listCls] && [sub isKindOfClass:UIScrollView.class]) {
+                UIScrollView *scroll = (UIScrollView *)sub;
+                for (UIView *child in scroll.subviews) {
+                    if (HGAViewIsCommentHotSearchBar(child, scroll)) {
+                        [keepHidden addObject:child];
+                        if (CGRectGetMinY(child.frame) < -4.0) {
+                            hotSearchCollection = scroll;
+                            hotSearchCollapseTop = MAX(hotSearchCollapseTop, fabs(CGRectGetMinY(child.frame)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Also reconcile nested toolbars when comment panel nests a child list controller.
+    if (toolbarCls) {
+        for (UIView *node in HGADescendants(root, 48)) {
+            if ([node isKindOfClass:toolbarCls]) HGAUpdateCommentPlaceholderVisibility(node);
+            if (hideHotSearch && searchEntranceCls && [node isKindOfClass:searchEntranceCls]) [keepHidden addObject:node];
+            if (hideHotSearch && listCls && [node isKindOfClass:listCls] && [node isKindOfClass:UIScrollView.class]) {
+                UIScrollView *scroll = (UIScrollView *)node;
+                for (UIView *child in scroll.subviews) {
+                    if (HGAViewIsCommentHotSearchBar(child, scroll)) {
+                        [keepHidden addObject:child];
+                        if (CGRectGetMinY(child.frame) < -4.0) {
+                            hotSearchCollection = scroll;
+                            hotSearchCollapseTop = MAX(hotSearchCollapseTop, fabs(CGRectGetMinY(child.frame)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (state.hiddenViews) HGARestoreCommentChromeHidden(state.hiddenViews, keepHidden);
+
+    if (hotSearchCollection && hotSearchCollapseTop > 0.0) {
+        if (!state) {
+            state = [HGACommentChromeState new];
+            state.hiddenViews = [NSMapTable weakToStrongObjectsMapTable];
+            objc_setAssociatedObject(root, &HGACommentChromeStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (state.ownsTopInset && state.insetScroll && state.insetScroll != hotSearchCollection) {
+            UIEdgeInsets prev = state.insetScroll.contentInset;
+            if (fabs(prev.top - state.appliedTopInset) < 0.5) {
+                prev.top = state.sourceTopInset;
+                state.insetScroll.contentInset = prev;
+            }
+            state.ownsTopInset = NO;
+        }
+        UIEdgeInsets inset = hotSearchCollection.contentInset;
+        CGFloat baseTop = (state.ownsTopInset && state.insetScroll == hotSearchCollection &&
+            fabs(inset.top - state.appliedTopInset) < 0.5) ? state.sourceTopInset : inset.top;
+        if (baseTop >= hotSearchCollapseTop - 4.0) {
+            CGFloat targetTop = (baseTop <= hotSearchCollapseTop + 16.0) ? 0.0 : MAX(0.0, baseTop - hotSearchCollapseTop);
+            state.insetScroll = hotSearchCollection;
+            state.sourceTopInset = baseTop;
+            state.appliedTopInset = targetTop;
+            state.ownsTopInset = YES;
+            if (fabs(inset.top - targetTop) > 0.5) {
+                BOOL atTop = hotSearchCollection.contentOffset.y <= -inset.top + 1.0;
+                inset.top = targetTop;
+                hotSearchCollection.contentInset = inset;
+                if (atTop) hotSearchCollection.contentOffset = CGPointMake(hotSearchCollection.contentOffset.x, -targetTop);
+            }
+        }
+    } else if (state.ownsTopInset) {
+        UIScrollView *scroll = state.insetScroll;
+        if (scroll) {
+            UIEdgeInsets inset = scroll.contentInset;
+            if (fabs(inset.top - state.appliedTopInset) < 0.5) {
+                BOOL atTop = scroll.contentOffset.y <= -inset.top + 1.0;
+                inset.top = state.sourceTopInset;
+                scroll.contentInset = inset;
+                if (atTop) scroll.contentOffset = CGPointMake(scroll.contentOffset.x, -state.sourceTopInset);
+            }
+        }
+        state.ownsTopInset = NO;
+        state.insetScroll = nil;
+    }
+
+    if (!keepHidden.count) {
+        if (state && !state.hiddenViews.count && !state.ownsTopInset)
+            objc_setAssociatedObject(root, &HGACommentChromeStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    if (!state) {
+        state = [HGACommentChromeState new];
+        state.hiddenViews = [NSMapTable weakToStrongObjectsMapTable];
+        objc_setAssociatedObject(root, &HGACommentChromeStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (UIView *target in keepHidden) HGACommentHideTrackedView(state.hiddenViews, target);
+}
+
+static UIView *HGACommentRootForSurface(UIView *surfaceView) {
+    for (UIView *node = surfaceView; node; node = node.superview) {
+        UIResponder *resp = node.nextResponder;
+        if ([resp isKindOfClass:UIViewController.class] &&
+            [HGAPanelKind((UIViewController *)resp) isEqual:@"comment"]) {
+            return ((UIViewController *)resp).viewIfLoaded ?: node;
+        }
+    }
+    return surfaceView.superview;
+}
+
 static void HGAUpdateCommentSurface(UIView *surfaceView) {
     if([surfaceView isKindOfClass:objc_lookUpClass("FQCShortVideoNewEditorView")]) {
         HGAUpdateCommentDetachedEditor(surfaceView);
@@ -1762,7 +2023,13 @@ static void HGAUpdateCommentSurface(UIView *surfaceView) {
     }
     BOOL isBottomBar=[surfaceView isKindOfClass:objc_lookUpClass("FQCShortVideoBottomToolBar")];
     if(surfaceView.window && HGAPanelWantsGlass(@"comment"))HGAEnsureCommentSheetAttached(surfaceView);
-    if(isBottomBar)HGAUpdateCommentBottomBar(surfaceView);
+    if(isBottomBar) {
+        HGAUpdateCommentBottomBar(surfaceView);
+        HGAUpdateCommentPlaceholderVisibility(surfaceView);
+    } else if(surfaceView.window) {
+        UIView *commentRoot=HGACommentRootForSurface(surfaceView);
+        if(commentRoot)HGAUpdateCommentChromeElements(commentRoot);
+    }
     if(!surfaceView.window || !HGAPanelWantsGlass(@"comment"))return;
     for(UIView *ancestor=surfaceView.superview;ancestor;ancestor=ancestor.superview) {
         HGAActionSheetState *state=objc_getAssociatedObject(ancestor,&HGAActionSheetKey);
@@ -2096,6 +2363,7 @@ static void HGAApplyActionSheet(UIView *root,NSString *kind) {
     BOOL enabled=HGAPanelWantsGlass(kind) && root.window;
     UIView *surface=enabled?HGAActionSheetSurface(root):nil;
     BOOL comment=[kind isEqual:@"comment"];
+    if(comment)HGAUpdateCommentChromeElements(root);
     BOOL episodes=[kind isEqual:@"episodes"];
     BOOL longPress=[kind isEqual:@"longpress"];
     BOOL speed=[kind isEqual:@"speed"];

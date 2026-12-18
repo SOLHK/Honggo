@@ -296,6 +296,12 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
             @{@"keywords":@"评论 弹出 输入框 分离 悬浮 键盘 液态玻璃 模糊玻璃"})];
         choice(@"panels.commentInputMaterial",@"panels",@"评论输入框玻璃样式",@[@"liquid",@"blur"],
             @[@"悬浮液态玻璃",@"悬浮模糊玻璃"]);
+        [a addObject:HGADef(@"panels.commentHideCloseButton",@"panels",@"显示评论区左上角收起按钮",@"bool",@NO,
+            @{@"inverted":@YES,@"keywords":@"评论区 评论 左上角 返回 关闭 收起 箭头 按钮"})];
+        [a addObject:HGADef(@"panels.commentHideHotSearch",@"panels",@"显示评论区「大家都在搜」",@"bool",@NO,
+            @{@"inverted":@YES,@"keywords":@"评论区 评论 大家都在搜 热门 搜索 词条"})];
+        [a addObject:HGADef(@"panels.commentHideInputPlaceholder",@"panels",@"显示评论框提示文字",@"bool",@NO,
+            @{@"inverted":@YES,@"keywords":@"评论区 评论 发评框 输入框 提示文字 占位 文字 有趣评论千千万"})];
         choice(@"panels.material",@"panels",@"面板材质",@[@"regular",@"clear",@"blur"],@[@"普通液态玻璃",@"清透液态玻璃",@"经典磨砂（iOS 18）"]);
         number(@"panels.opacity",@"panels",@"面板底色不透明度",0.28,0.08,0.85);
         flag(@"fonts.enabled",@"fonts",@"启用原生文字字体与缩放");

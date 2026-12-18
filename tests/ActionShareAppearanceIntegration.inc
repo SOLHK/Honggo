@@ -2040,6 +2040,66 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         Check(padLPHarmonized && padLPScaled && phoneLPUnchanged && padLPRestored,
             [NSString stringWithFormat:@"iPad long-press popup harmonizes titles/options/info/share typography to unified iOS proportions alongside dark-glass ink and custom scale while preserving iPhone native sizes and lossless restore (harm=%d scale=%d phone=%d rest=%d)",
              padLPHarmonized,padLPScaled,phoneLPUnchanged,padLPRestored]);
+
+        // Comment sheet element visibility toggles (collapse button, hot search + top inset,
+        // placeholder-only hide keeping input box & typed drafts; works with panels.comment OFF too).
+        HGAppearanceApply(@{@"enabled":@YES,@"panels.comment":@NO,
+            @"panels.commentHideCloseButton":@NO,@"panels.commentHideHotSearch":@NO,@"panels.commentHideInputPlaceholder":@NO},nil);
+        FQCShortVideoCommentListViewController *commentVC=[FQCShortVideoCommentListViewController new];
+        [host addChildViewController:commentVC];
+        commentVC.view.frame=CGRectMake(0,root.bounds.size.height-520,root.bounds.size.width,520);
+        [root addSubview:commentVC.view];
+        [commentVC didMoveToParentViewController:host];
+        UIButton *collapseBtn=[UIButton buttonWithType:UIButtonTypeCustom];
+        collapseBtn.frame=CGRectMake(16,12,24,24);
+        [collapseBtn addTarget:commentVC action:sel_registerName("backBtnClick:") forControlEvents:UIControlEventTouchUpInside];
+        [commentVC.view addSubview:collapseBtn];
+        UICollectionViewFlowLayout *cLayout=[UICollectionViewFlowLayout new];
+        FQCShortVideoCommentListCollectionView *cList=[[FQCShortVideoCommentListCollectionView alloc]
+            initWithFrame:CGRectMake(0,50,root.bounds.size.width,380) collectionViewLayout:cLayout];
+        cList.contentInset=UIEdgeInsetsMake(34,0,0,0);
+        cList.contentOffset=CGPointMake(0,-34);
+        FQCShortVideoCommentContentLabel *hotSearch=[[FQCShortVideoCommentContentLabel alloc]
+            initWithFrame:CGRectMake(16,-28,root.bounds.size.width-32,20)];
+        hotSearch.text=@"大家都在搜：凡人修仙";
+        [cList addSubview:hotSearch];
+        [commentVC.view addSubview:cList];
+        FQCShortVideoBottomToolBar *cBar=[[FQCShortVideoBottomToolBar alloc]
+            initWithFrame:CGRectMake(0,430,root.bounds.size.width,90)];
+        UIView *cInputBox=[[UIView alloc] initWithFrame:CGRectMake(16,10,root.bounds.size.width-112,36)];
+        UILabel *cPlaceholder=[[UILabel alloc] initWithFrame:CGRectMake(12,8,260,20)];
+        cPlaceholder.text=@"有趣评论千千万，不如你也来一条?";
+        FQCShortVideoCommentContentLabel *cDraft=[[FQCShortVideoCommentContentLabel alloc]
+            initWithFrame:CGRectMake(12,8,260,20)];
+        cDraft.text=@"已输入的草稿内容";
+        [cInputBox addSubview:cPlaceholder];
+        [cInputBox addSubview:cDraft];
+        [cBar addSubview:cInputBox];
+        UIButton *cEmoji=[UIButton buttonWithType:UIButtonTypeCustom];
+        cEmoji.frame=CGRectMake(root.bounds.size.width-44,14,28,28);
+        [cBar addSubview:cEmoji];
+        [commentVC.view addSubview:cBar];
+        HGAppearanceProcessController(commentVC);
+        BOOL defaultAllShown=!collapseBtn.hidden && !hotSearch.hidden && fabs(cList.contentInset.top-34.0)<0.5 &&
+            !cPlaceholder.hidden && !cInputBox.hidden && !cDraft.hidden && !cEmoji.hidden;
+        HGAppearanceApply(@{@"panels.commentHideCloseButton":@YES,@"panels.commentHideHotSearch":@YES,
+            @"panels.commentHideInputPlaceholder":@YES},nil);
+        HGAppearanceProcessController(commentVC);
+        BOOL hiddenWithoutGlass=collapseBtn.hidden && hotSearch.hidden && fabs(cList.contentInset.top)<0.5 &&
+            fabs(cList.contentOffset.y)<0.5 && cPlaceholder.hidden &&
+            !cInputBox.hidden && !cDraft.hidden && !cEmoji.hidden;
+        HGAppearanceSet(@"panels.comment",@YES,nil);
+        HGAppearanceProcessController(commentVC);
+        BOOL hiddenWithGlass=collapseBtn.hidden && hotSearch.hidden && cPlaceholder.hidden &&
+            !cInputBox.hidden && !cDraft.hidden && !cEmoji.hidden;
+        HGAppearanceApply(@{@"panels.commentHideCloseButton":@NO,@"panels.commentHideHotSearch":@NO,
+            @"panels.commentHideInputPlaceholder":@NO},nil);
+        HGAppearanceProcessController(commentVC);
+        BOOL restoredAll=!collapseBtn.hidden && !hotSearch.hidden && fabs(cList.contentInset.top-34.0)<0.5 &&
+            !cPlaceholder.hidden && !cInputBox.hidden && !cDraft.hidden && !cEmoji.hidden;
+        [commentVC willMoveToParentViewController:nil];[commentVC.view removeFromSuperview];[commentVC removeFromParentViewController];
+        Check(defaultAllShown && hiddenWithoutGlass && hiddenWithGlass && restoredAll,
+            @"comment sheet toggles independently hide collapse button, hot search (+ inset), and placeholder text only without hiding the input box or draft");
     }@finally {
         [panel.view removeFromSuperview];[panel removeFromParentViewController];
         [transition removeFromSuperview];

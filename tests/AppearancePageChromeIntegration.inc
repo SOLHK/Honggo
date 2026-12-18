@@ -57,6 +57,8 @@ static BOOL HGTestPageGlassSurface(UIView *surface,UIView *touchHost) {
 @property(nonatomic) NSInteger selectedIndex;
 @end
 @implementation FQRJXCategoryTitleView @end
+@interface SSTagListViewEx : UIView @end
+@implementation SSTagListViewEx @end
 @interface SSHGBookStoreCategoryTitleCell : FQRJXCategoryTitleCell
 - (void)reloadData:(NSString *)title;
 @end
@@ -2527,21 +2529,76 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [editProfile addSubview:editFill];
     [profileRenderer addSubview:editProfile];
     HGAppearanceProcessController(profileMine);
-    UIView *editBacking=Find(editProfile,@"honggo.appearance.mine.editProfile");
+    UIView *editBacking=Find(profileHeader,@"honggo.appearance.mine.editProfile");
     UIView *editGlass=editBacking ? Find(editBacking,material) : nil;
-    Check(editBacking && HGTestPageGlassSurface(editGlass,nil) && editFill.hidden && !editText.hidden && !editProfile.clipsToBounds &&
-        CGRectEqualToRect(editBacking.frame,CGRectMake(-1,-1,74,30)) &&
+    Check(editBacking && editBacking.superview==profileHeader &&
+        [profileHeader.subviews indexOfObjectIdenticalTo:editBacking]==0 &&
+        HGTestPageGlassSurface(editGlass,nil) && editFill.hidden && !editText.hidden && editProfile.clipsToBounds &&
+        CGRectEqualToRect(editBacking.frame,CGRectMake(351,192,74,30)) &&
         CGRectEqualToRect(editGlass.frame,editBacking.bounds) &&
         [profileHeader hitTest:editProfile.center withEvent:nil]!=editGlass,
-        @"the device's Compose Edit label keeps its original hit owner above a balanced 74x30 native iOS 26 Liquid Glass capsule");
+        @"the device's Compose Edit label keeps its original hit owner and clipping above an unclipped 74x30 native iOS 26 Liquid Glass capsule in profileHeader");
     HGAppearanceSet(@"player.mineGlass",@NO,nil);
     HGAppearanceProcessController(profileMine);
-    Check(!editFill.hidden && editProfile.clipsToBounds && !Find(editProfile,material) && !editGlass.superview,
-        @"disabling Mine glass restores the native Compose Edit button fill and clipping");
+    Check(!editFill.hidden && editProfile.clipsToBounds && !Find(profileHeader,@"honggo.appearance.mine.editProfile") && !editGlass.superview,
+        @"disabling Mine glass restores the native Compose Edit button fill and removes the profileHeader backing");
     HGAppearanceSet(@"player.mineGlass",@YES,nil);
     [profileMine willMoveToParentViewController:nil];[profileMine.view removeFromSuperview];[profileMine removeFromParentViewController];
 
-    // 7.4.5.33 Theater pull-down header backdrop: keeps y=0..100 opaque when FQFeedListView slides up to y=70
+    // 7.4.9.32 Mine sub-category pills (收藏 / 点赞 / 预约) inside FQRJXCategoryListContainerView:
+    // Every sub-tab category pill becomes native Liquid Glass while top Mine tabs stay native.
+    SSMyUser637TabsView *subTabsMine=[[SSMyUser637TabsView alloc] initWithFrame:CGRectMake(0,110,440,560)];
+    [root addSubview:subTabsMine];
+    FQRJXCategoryTitleView *subTopTabs=[[FQRJXCategoryTitleView alloc] initWithFrame:CGRectMake(16,12,375,30)];
+    [subTabsMine addSubview:subTopTabs];
+    FQRJXCategoryTitleCell *topTabCell=PageChromeTitle(subTopTabs,@"收藏",0);
+    FQRJXCategoryListContainerView *subPager=[[FQRJXCategoryListContainerView alloc] initWithFrame:CGRectMake(0,50,440,510)];
+    [subTabsMine addSubview:subPager];
+    // 收藏 tab: horizontal UIScrollView wrapper with overflowing pills
+    UIView *favPage=[[UIView alloc] initWithFrame:subPager.bounds];
+    favPage.clipsToBounds=YES;
+    [subPager addSubview:favPage];
+    UIScrollView *favScroll=[[UIScrollView alloc] initWithFrame:CGRectMake(0,6,386,32)];
+    favScroll.clipsToBounds=YES;
+    favScroll.contentSize=CGSizeMake(560,32);
+    [favPage addSubview:favScroll];
+    FQRJXCategoryTitleView *favCategories=[[FQRJXCategoryTitleView alloc] initWithFrame:favScroll.bounds];
+    favCategories.clipsToBounds=YES;
+    [favScroll addSubview:favCategories];
+    FQRJXCategoryTitleCell *favDrama=[[FQRJXCategoryTitleCell alloc] initWithFrame:CGRectMake(0,0,52,32)];
+    favDrama.titleLabel=[[UILabel alloc] initWithFrame:favDrama.contentView.bounds];
+    favDrama.titleLabel.text=@"短剧";
+    favDrama.contentView.backgroundColor=[UIColor colorWithWhite:0.92 alpha:1];
+    [favDrama.contentView addSubview:favDrama.titleLabel];
+    [favCategories addSubview:favDrama];
+    FQRJXCategoryTitleCell *favComic=PageChromeTitle(favCategories,@"漫剧",60);
+    // 点赞 tab: direct FQRJXCategoryTitleView child of full-height UIView (no compact UIScrollView wrapper)
+    UIView *likePage=[[UIView alloc] initWithFrame:subPager.bounds];
+    likePage.clipsToBounds=YES;
+    [subPager addSubview:likePage];
+    FQRJXCategoryTitleView *likeCategories=[[FQRJXCategoryTitleView alloc] initWithFrame:CGRectMake(0,5,440,32)];
+    likeCategories.clipsToBounds=YES;
+    [likePage addSubview:likeCategories];
+    FQRJXCategoryTitleCell *likeLive=PageChromeTitle(likeCategories,@"真人剧",0);
+    Layout(subTabsMine);Layout(favCategories);Layout(favDrama);Layout(favComic);Layout(likeCategories);Layout(likeLive);Layout(topTabCell);
+    BOOL subTabGlassOK=!Find(topTabCell,material) &&
+        HGTestPageGlassSurface(Find(favDrama,material),favDrama) &&
+        HGTestPageGlassSurface(Find(favComic,material),favComic) &&
+        HGTestPageGlassSurface(Find(likeLive,material),likeLive) &&
+        CGColorGetAlpha(favDrama.contentView.backgroundColor.CGColor)<0.01 &&
+        !favScroll.clipsToBounds && favScroll.layer.mask!=nil &&
+        likePage.clipsToBounds && !likeCategories.clipsToBounds;
+    HGAppearanceSet(@"player.mineGlass",@NO,nil);
+    Layout(favCategories);Layout(favDrama);Layout(likeCategories);Layout(likeLive);
+    BOOL subTabRestored=!Find(favDrama,material) && !Find(likeLive,material) &&
+        favScroll.clipsToBounds && favScroll.layer.mask==nil &&
+        likeCategories.clipsToBounds && CGColorGetAlpha(favDrama.contentView.backgroundColor.CGColor)>0.9;
+    Check(subTabGlassOK && subTabRestored,
+        @"Mine Favorites/Likes/Reservations sub-category pills receive native Liquid Glass with clean scroll masking while top tabs stay native and restore cleanly");
+    HGAppearanceSet(@"player.mineGlass",@YES,nil);
+    [subTabsMine removeFromSuperview];
+
+    // 7.4.5.33 Theater pull-down header backdrop & 7.4.9.32 dark-mode unification + sticky tag bar occlusion:
     FQTheaterViewController *pullTheater=[HGAObservedTheaterFixture new];
     [host addChildViewController:pullTheater];
     pullTheater.view.frame=CGRectMake(0,0,440,956);[root addSubview:pullTheater.view];
@@ -2552,8 +2609,15 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     theaterBg.backgroundColor=UIColor.whiteColor;
     [theaterContainer addSubview:theaterBg];
     FQRJXCategoryListContainerView *theaterPager=[[FQRJXCategoryListContainerView alloc] initWithFrame:theaterContainer.bounds];
+    UIView *theaterTabPage=[[UIView alloc] initWithFrame:theaterPager.bounds];
     FQFeedListView *overscrolledFeed=[[FQFeedListView alloc] initWithFrame:CGRectMake(0,70,440,886)];
-    [theaterPager addSubview:overscrolledFeed];
+    [theaterTabPage addSubview:overscrolledFeed];
+    UIScrollView *tagBarHost=[[UIScrollView alloc] initWithFrame:CGRectMake(0,100,440,46)];
+    tagBarHost.backgroundColor=UIColor.clearColor;
+    SSTagListViewEx *theaterTagList=[[SSTagListViewEx alloc] initWithFrame:tagBarHost.bounds];
+    [tagBarHost addSubview:theaterTagList];
+    [theaterTabPage addSubview:tagBarHost];
+    [theaterPager addSubview:theaterTabPage];
     [theaterContainer addSubview:theaterPager];
     UIView *theaterHeaderRow=[[UIView alloc] initWithFrame:CGRectMake(0,62,440,38)];
     theaterHeaderRow.clipsToBounds=YES;
@@ -2568,12 +2632,26 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Check(headerBackdrop && !headerBackdrop.userInteractionEnabled &&
         CGRectEqualToRect(headerBackdrop.frame,CGRectMake(0,0,440,100)) &&
         CGColorGetAlpha(headerBackdrop.backgroundColor.CGColor)>=0.99 &&
-        backdropZ>pagerZ && backdropZ<rowZ,
-        @"Theater pull-down places an opaque adaptive header backdrop above the overscrolled feed (y=70) and below the glass search bar (y=62..100)");
+        backdropZ>pagerZ && backdropZ<rowZ &&
+        [tagBarHost.backgroundColor isEqual:headerBackdrop.backgroundColor],
+        @"Theater pull-down places an opaque adaptive header backdrop above the overscrolled feed and matches the sticky tag bar fill to prevent card bleed-through");
+    // Dark mode unification: header backdrop and sticky tag bar both match pure #000000 feed background (no #121214 seam).
+    pullTheater.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    pullTheater.view.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    theaterBg.backgroundColor=nil;
+    overscrolledFeed.backgroundColor=UIColor.blackColor;
+    HGAppearanceProcessController(pullTheater);
+    CGFloat dr=1,dg=1,db=1,da=0;
+    BOOL gotDarkRGB=[headerBackdrop.backgroundColor getRed:&dr green:&dg blue:&db alpha:&da];
+    if(!gotDarkRGB){CGFloat w=1;[headerBackdrop.backgroundColor getWhite:&w alpha:&da];dr=dg=db=w;}
+    Check(da>=0.99 && dr<0.01 && dg<0.01 && db<0.01 &&
+        [tagBarHost.backgroundColor isEqual:headerBackdrop.backgroundColor],
+        @"Theater dark mode unifies header backdrop and sticky tag bar to pure #000000 matching the feed with zero color seam");
     HGAppearanceSet(@"player.finderGlass",@NO,nil);
     HGAppearanceProcessController(pullTheater);
-    Check(!Find(theaterContainer,@"honggo.appearance.finder.headerBackdrop"),
-        @"disabling Theater glass removes the pull-down header backdrop cleanly");
+    Check(!Find(theaterContainer,@"honggo.appearance.finder.headerBackdrop") &&
+        [tagBarHost.backgroundColor isEqual:UIColor.clearColor],
+        @"disabling Theater glass removes the pull-down header backdrop and restores the sticky tag bar background cleanly");
     HGAppearanceSet(@"player.finderGlass",@YES,nil);
     [pullTheater willMoveToParentViewController:nil];[pullTheater.view removeFromSuperview];[pullTheater removeFromParentViewController];
 

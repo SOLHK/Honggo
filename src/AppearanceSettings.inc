@@ -529,6 +529,8 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     } else if([self.group isEqual:@"comments"]) {
         section(@"评论面板与交互");
         HGAAddDefs(rows,@[@"panels.comment",@"panels.commentMaterial",@"player.commentMovesVideo",@"player.landscapeSplitMovesVideo",@"gestures.doubleTapComments"]);
+        section(@"评论区元素显示");
+        HGAAddDefs(rows,@[@"panels.commentHideCloseButton",@"panels.commentHideHotSearch",@"panels.commentHideInputPlaceholder"]);
         section(@"评论输入框");
         HGAAddDefs(rows,@[@"panels.commentFloatingBar",@"panels.commentDetachedInput",@"panels.commentInputMaterial"]);
     } else if([self.group isEqual:@"panelMaterial"]) {
@@ -643,6 +645,12 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
             cell.detailTextLabel.text=@"新视频在预加载或起播时选择最高可用画质，保留已缓存或手动选择的画质。";
         if([key isEqual:@"player.commentMovesVideo"])
             cell.detailTextLabel.text=@"关闭后，打开评论区时视频留在原位。";
+        if([key isEqual:@"panels.commentHideCloseButton"])
+            cell.detailTextLabel.text=@"关闭后隐藏评论区左上角的向下收起按钮，仍可下滑手势关闭评论区。";
+        if([key isEqual:@"panels.commentHideHotSearch"])
+            cell.detailTextLabel.text=@"关闭后隐藏评论列表顶部的「大家都在搜」热搜词条并收起留白。";
+        if([key isEqual:@"panels.commentHideInputPlaceholder"])
+            cell.detailTextLabel.text=@"关闭后仅隐藏发评框内的默认提示文字，保留发评输入框与已输入的草稿。";
         if([key isEqual:@"player.landscapeSplitMovesVideo"])
             cell.detailTextLabel.text=@"关闭后，iPad 横屏打开评论区、选集或剧名详情时视频保持全屏不左移，面板覆盖在右侧。";
         if([key isEqual:@"mine.show.theme"])

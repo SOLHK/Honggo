@@ -37,10 +37,11 @@ static const HGFeatureDefinition HGFeatureDefinitions[HGFeatureCount] = {
     [HGCouponPendant] = {@"couponPendant", @"拦截领券悬浮挂件", @"优惠券 浮窗 pendant coupon", YES},
     [HGMiniGamePendant] = {@"miniGamePendant", @"拦截小游戏悬浮挂件", @"游戏 浮窗 pendant game", YES},
     [HGWelfareGuide] = {@"welfareGuide", @"拦截福利标签引导气泡", @"提示 福利 气泡 guide", YES},
-    [HGSurvey] = {@"survey", @"拦截短剧满意度问卷", @"调查 评分 问卷 survey", YES},
+    [HGSurvey] = {@"survey", @"拦截短剧满意度与调研问卷", @"调查 调研 调研问卷 评分 问卷 反馈 survey questionnaire", YES},
     [HGGlassControls] = {@"glassControls", @"原生液态玻璃按钮", @"按钮 控件 模糊 glass controls", NO},
     [HGSidebarGameCenter] = {@"sidebarGameCenter", @"拦截侧栏游戏中心", @"首页 左侧栏 小游戏 卡片 sidebar game center", YES},
     [HGScreenshotShopping] = {@"screenshotShopping", @"拦截截图识图找同款", @"截屏 推荐 卡片 悬浮 截图购物 screenshot shopping", YES},
+    [HGCouponBubble] = {@"couponBubble", @"拦截消费券提示气泡", @"消费券 优惠券 代金券 待领取 气泡 弹窗 商城 coupon bubble", YES},
 };
 
 static NSObject *HGPreferenceLock(void) {

@@ -202,10 +202,34 @@ static void RunAutoEnterSeriesChecks(void) {
     HGAppearanceSet(key,saved ? @YES : @NO,nil);
 }
 
+@interface HGAVideoInfoFixture : NSObject
+@property(nonatomic,copy) NSString *mainURLStr;
+@property(nonatomic,copy) NSString *backupURL1;
+@end
+@implementation HGAVideoInfoFixture @end
+
 @interface TTVideoEngineModel : NSObject
 @property(nonatomic,copy) NSArray *supportedResolutionTypes;
+@property(nonatomic,copy) NSString *videoID;
+@property(nonatomic,copy) NSDictionary<NSNumber *, HGAVideoInfoFixture *> *videoInfoMap;
+- (id)videoInfoForType:(NSUInteger)resolution;
 @end
-@implementation TTVideoEngineModel @end
+@implementation TTVideoEngineModel
+- (id)videoInfoForType:(NSUInteger)resolution {
+    if (!self.videoInfoMap) {
+        HGAVideoInfoFixture *fallback=[HGAVideoInfoFixture new];
+        fallback.mainURLStr=@"https://cdn.example.invalid/default.mp4";
+        return fallback;
+    }
+    return self.videoInfoMap[@(resolution)];
+}
+@end
+
+@interface HGAEngineBackoffFixture : NSObject
+@property(nonatomic,strong) TTVideoEngineModel *videoModel;
+@property(nonatomic) NSUInteger currentResolution;
+@end
+@implementation HGAEngineBackoffFixture @end
 
 @interface FQVPlayerEngineDataResolutionItem : NSObject
 @property(nonatomic,strong) TTVideoEngineModel *videoModel;
@@ -336,6 +360,44 @@ static void RunPlaybackQualityChecks(void) {
     HGAppearanceSet(@"player.highestQuality",@NO,nil);
     Check([pending finalResolutionTypeWithSupportResolutions:model.supportedResolutionTypes videoModel:model]==1,
         @"turning off highest quality before a pending preload chooses its stream restores the native decision");
+
+    // Unplayable URL validation & playback failure backoff:
+    HGAppearanceSet(@"player.highestQuality",@YES,nil);
+    TTVideoEngineModel *urlModel=[TTVideoEngineModel new];
+    urlModel.videoID=@"vid-url-check-1";
+    urlModel.supportedResolutionTypes=@[@1,@2,@3];
+    HGAVideoInfoFixture *broken1080=[HGAVideoInfoFixture new];
+    broken1080.mainURLStr=@"";
+    HGAVideoInfoFixture *valid720=[HGAVideoInfoFixture new];
+    valid720.mainURLStr=@"https://cdn.example.invalid/720p.mp4";
+    HGAVideoInfoFixture *valid480=[HGAVideoInfoFixture new];
+    valid480.backupURL1=@"https://cdn.example.invalid/480p.mp4";
+    urlModel.videoInfoMap=@{@3:broken1080,@2:valid720,@1:valid480};
+    FQVPlayerEngineDataResolutionItem *urlItem=[builder resolutionItemWithModel:urlModel];
+    NSUInteger urlChoice=[urlItem finalResolutionTypeWithSupportResolutions:urlModel.supportedResolutionTypes videoModel:urlModel];
+    Check(urlChoice==2,
+        @"highestQuality skips resolutions whose TTVideoEngine videoInfoForType lacks any playable URL");
+
+    TTVideoEngineModel *backoffModel=[TTVideoEngineModel new];
+    backoffModel.videoID=@"vid-backoff-1";
+    backoffModel.supportedResolutionTypes=@[@1,@2,@3];
+    FQVPlayerEngineDataResolutionItem *attempt1=[builder resolutionItemWithModel:backoffModel];
+    NSUInteger firstPick=[attempt1 finalResolutionTypeWithSupportResolutions:backoffModel.supportedResolutionTypes videoModel:backoffModel];
+    HGAEngineBackoffFixture *engine=[HGAEngineBackoffFixture new];
+    engine.videoModel=backoffModel;
+    engine.currentResolution=3;
+    HGARecordPlaybackResolutionFailure(nil,engine,[NSError errorWithDomain:@"TTVideoEngine" code:-1009 userInfo:nil]);
+    FQVPlayerEngineDataResolutionItem *attempt2=[builder resolutionItemWithModel:backoffModel];
+    attempt2.forceResolutionTypeNumber=@(firstPick);
+    NSUInteger retryPick=[attempt2 finalResolutionTypeWithSupportResolutions:backoffModel.supportedResolutionTypes videoModel:backoffModel];
+    engine.currentResolution=2;
+    HGARecordPlaybackResolutionFailure(nil,engine,[NSError errorWithDomain:@"TTVideoEngine" code:-1001 userInfo:nil]);
+    FQVPlayerEngineDataResolutionItem *attempt3=[builder resolutionItemWithModel:backoffModel];
+    attempt3.forceResolutionTypeNumber=@(retryPick);
+    NSUInteger thirdPick=[attempt3 finalResolutionTypeWithSupportResolutions:backoffModel.supportedResolutionTypes videoModel:backoffModel];
+    Check(firstPick==3 && retryPick==2 && thirdPick==1,
+        @"playback errors back off previously forced resolutions step-by-step on retry even when host carries forceResolutionTypeNumber");
+
     HGAppearanceSet(@"player.highestQuality",@(saved),nil);
 }
 

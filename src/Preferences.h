@@ -22,6 +22,7 @@ typedef NS_ENUM(NSUInteger, HGFeature) {
     HGGlassControls,
     HGSidebarGameCenter,
     HGScreenshotShopping,
+    HGCouponBubble,
     HGFeatureCount,
 };
 
