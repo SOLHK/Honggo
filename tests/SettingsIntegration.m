@@ -473,7 +473,8 @@ static NSArray<UIView *> *HGFindMenus(UIView *view) {
         if(@available(iOS 26.1,*)) {
             NSArray *detents=notesNav.sheetPresentationController.detents;
             BOOL frosted=detents.count==2;
-            for(UISheetPresentationControllerDetent *detent in detents) frosted &= [detent.backgroundEffect isKindOfClass:UIBlurEffect.class];
+            for(UISheetPresentationControllerDetent *detent in detents)
+                frosted &= [HGReadObjectGetter(detent, "backgroundEffect") isKindOfClass:UIBlurEffect.class];
             [self check:frosted name:@"both sizes of the release notes card use a frosted sheet material"];
         }
         UITableView *table=notes.tableView;

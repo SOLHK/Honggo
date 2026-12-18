@@ -1276,7 +1276,12 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
                         return empty;
                     }] : [self.systemTabController tabForIdentifier:key];
                 if(!replace)tab.image=image;
-                if(@available(iOS 26.1,*))tab.selectedImage=selectedImage;
+                if(@available(iOS 26.1,*)) {
+                    SEL setSel=sel_registerName("setSelectedImage:");
+                    Method m=class_getInstanceMethod(tab.class,setSel);
+                    if(m && !strcmp(method_getTypeEncoding(m),"v24@0:8@16"))
+                        ((void(*)(id,SEL,id))objc_msgSend)(tab,setSel,selectedImage);
+                }
                 tab.accessibilityLabel=label;
                 tab.enabled=enabled[slot].boolValue;
                 tab.userInfo=@(index);

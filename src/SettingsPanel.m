@@ -5,6 +5,24 @@
 #import "ReleaseNotes.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <dispatch/dispatch.h>
+#import <objc/message.h>
+
+static void HGApplySheetDetentFrost(UISheetPresentationController *sheet, UITableView *tableView, UIBlurEffect *frost) {
+    if (@available(iOS 26.1, *)) {
+        SEL setBg = sel_registerName("setBackgroundEffect:");
+        BOOL applied = sheet.detents.count > 0;
+        for (UISheetPresentationControllerDetent *detent in sheet.detents) {
+            Method m = class_getInstanceMethod(detent.class, setBg);
+            if (m && !strcmp(method_getTypeEncoding(m), "v24@0:8@16")) {
+                ((void (*)(id, SEL, id))objc_msgSend)(detent, setBg, frost);
+            } else {
+                applied = NO;
+            }
+        }
+        if (applied) return;
+    }
+    tableView.backgroundView = [[UIVisualEffectView alloc] initWithEffect:frost];
+}
 
 // This panel uses only Honggo's own feature catalog and public UIKit. Filtered
 // row indices are never used as preference identifiers or destructive actions.
@@ -759,11 +777,7 @@ static NSAttributedString *HGFormattedReleaseNotesBody(NSString *raw) {
     sheet.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge;
     sheet.prefersGrabberVisible = YES;
     UIBlurEffect *frost = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
-    if (@available(iOS 26.1, *)) {
-        for (UISheetPresentationControllerDetent *detent in sheet.detents) detent.backgroundEffect = frost;
-    } else {
-        all.tableView.backgroundView = [[UIVisualEffectView alloc] initWithEffect:frost];
-    }
+    HGApplySheetDetentFrost(sheet, all.tableView, frost);
     [presenter presentViewController:level3 animated:YES completion:nil];
 }
 - (void)closeNotes {
@@ -808,12 +822,7 @@ static UIBarButtonItem *HGSettingsCapsuleItem(UIButton *button,CGSize size) {
     sheet.detents=@[UISheetPresentationControllerDetent.mediumDetent,UISheetPresentationControllerDetent.largeDetent];
     sheet.prefersGrabberVisible=YES;
     UIBlurEffect *frost=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
-    if(@available(iOS 26.1,*)) {
-        for(UISheetPresentationControllerDetent *detent in sheet.detents)
-            detent.backgroundEffect=frost;
-    } else {
-        notes.tableView.backgroundView=[[UIVisualEffectView alloc] initWithEffect:frost];
-    }
+    HGApplySheetDetentFrost(sheet, notes.tableView, frost);
     if(@available(iOS 18.0,*)) {
         __weak UIButton *source=button;
         card.preferredTransition=[UIViewControllerTransition zoomWithOptions:nil
