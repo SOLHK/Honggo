@@ -939,47 +939,44 @@ void HGStoreMaskScene(NSDictionary *scene) {
         if (!HGDiagnosticsEnabled()) return;
         if (HGMaskPending >= 4) { HGMaskRejected++; return; }
         HGMaskPending++;
-    }
-    dispatch_async(HGLogQueue, ^{
-        if (!HGDiagnosticsEnabled()) {
+        // Queue accepted captures before a concurrent switch-off can enqueue its close.
+        dispatch_async(HGLogQueue, ^{
+            NSDictionary *stored = HGSanitized(scene, nil, 0);
+            NSData *encoded = HGJSON(stored);
+            if (encoded.length > 192 * 1024 && [stored[@"nodes"] isKindOfClass:NSArray.class]) {
+                NSMutableDictionary *trimmed = stored.mutableCopy;
+                NSMutableArray *nodes = [stored[@"nodes"] mutableCopy];
+                trimmed[@"nodes"] = nodes;
+                trimmed[@"truncated"] = @YES;
+                trimmed[@"byteLimited"] = @YES;
+                while (nodes.count && encoded.length > 192 * 1024) {
+                    NSUInteger count = MIN(nodes.count, 8);
+                    [nodes removeObjectsInRange:NSMakeRange(nodes.count - count, count)];
+                    encoded = HGJSON(trimmed);
+                }
+                stored = trimmed;
+            }
+            if (encoded.length && encoded.length <= 192 * 1024) {
+                [HGMaskScenes addObject:@{@"scene": stored, @"bytes": @(encoded.length), @"time": entry[@"time"]}];
+                HGMaskBytes += encoded.length;
+                while (HGMaskScenes.count > 10 || HGMaskBytes > 768 * 1024) {
+                    HGMaskBytes -= [HGMaskScenes.firstObject[@"bytes"] unsignedIntegerValue];
+                    [HGMaskScenes removeObjectAtIndex:0];
+                    HGMaskPruned++;
+                }
+                NSMutableDictionary *row = entry.mutableCopy;
+                // Keep full structural detail for an explicit screenshot and in
+                // the bounded recent-scene cache. Routine lifecycle events need
+                // only their geometry markers and timing in the rolling journal.
+                row[@"fields"] = @{@"scene": [stored[@"reason"] isEqual:@"user.screenshot"] ? stored : HGSceneSummary(stored)};
+                HGDrain();
+                HGWriteRows(@[row], NO);
+            } else {
+                @synchronized (HGLogLock) { HGMaskRejected++; }
+            }
             @synchronized (HGLogLock) { HGMaskPending--; }
-            return;
-        }
-        NSDictionary *stored = HGSanitized(scene, nil, 0);
-        NSData *encoded = HGJSON(stored);
-        if (encoded.length > 192 * 1024 && [stored[@"nodes"] isKindOfClass:NSArray.class]) {
-            NSMutableDictionary *trimmed = stored.mutableCopy;
-            NSMutableArray *nodes = [stored[@"nodes"] mutableCopy];
-            trimmed[@"nodes"] = nodes;
-            trimmed[@"truncated"] = @YES;
-            trimmed[@"byteLimited"] = @YES;
-            while (nodes.count && encoded.length > 192 * 1024) {
-                NSUInteger count = MIN(nodes.count, 8);
-                [nodes removeObjectsInRange:NSMakeRange(nodes.count - count, count)];
-                encoded = HGJSON(trimmed);
-            }
-            stored = trimmed;
-        }
-        if (encoded.length && encoded.length <= 192 * 1024) {
-            [HGMaskScenes addObject:@{@"scene": stored, @"bytes": @(encoded.length), @"time": entry[@"time"]}];
-            HGMaskBytes += encoded.length;
-            while (HGMaskScenes.count > 10 || HGMaskBytes > 768 * 1024) {
-                HGMaskBytes -= [HGMaskScenes.firstObject[@"bytes"] unsignedIntegerValue];
-                [HGMaskScenes removeObjectAtIndex:0];
-                HGMaskPruned++;
-            }
-            NSMutableDictionary *row = entry.mutableCopy;
-            // Keep full structural detail for an explicit screenshot and in
-            // the bounded recent-scene cache. Routine lifecycle events need
-            // only their geometry markers and timing in the rolling journal.
-            row[@"fields"] = @{@"scene": [stored[@"reason"] isEqual:@"user.screenshot"] ? stored : HGSceneSummary(stored)};
-            HGDrain();
-            HGWriteRows(@[row], NO);
-        } else {
-            @synchronized (HGLogLock) { HGMaskRejected++; }
-        }
-        @synchronized (HGLogLock) { HGMaskPending--; }
-    });
+        });
+    }
 }
 
 

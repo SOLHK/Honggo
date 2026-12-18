@@ -787,7 +787,6 @@ static void HGRunRecordingSwitchChecks(UIViewController *host) {
     BOOL live=HGEnhancedDiagnostics() && [NSUserDefaults.standardUserDefaults boolForKey:@"Honggo.diagnostics.recording"];
     HGLog(@"test.duringRecording",nil);
     HGLogCritical(@"test.criticalDuring",nil);
-    HGStoreMaskScene(@{@"reason":@"user.screenshot",@"nodes":@[]});
     sessions=nil;
     HGListDiagnosticSessions(^(NSArray *items,NSError *err){sessions=items;});
     until=CACurrentMediaTime()+3;
@@ -795,6 +794,7 @@ static void HGRunRecordingSwitchChecks(UIViewController *host) {
     Layout(page.view);
     toggle=(id)[page.tableView cellForRowAtIndexPath:first].accessoryView;
     live &= toggle.on && sessions.count==1;
+    HGStoreMaskScene(@{@"reason":@"user.screenshot",@"nodes":@[]});
     toggle.on=NO;[toggle sendActionsForControlEvents:UIControlEventValueChanged];
     HGLog(@"test.afterDisable",nil);
     HGLogCritical(@"test.afterCritical",nil);
@@ -808,7 +808,7 @@ static void HGRunRecordingSwitchChecks(UIViewController *host) {
     until=CACurrentMediaTime()+3;
     while(!ready && CACurrentMediaTime()<until)CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
     NSArray *events=[report[@"events"] valueForKey:@"event"];
-    Check(live && !HGDiagnosticsEnabled() && !HGEnhancedDiagnostics() &&
+    Check(live && ready && !HGDiagnosticsEnabled() && !HGEnhancedDiagnostics() &&
         ![NSUserDefaults.standardUserDefaults boolForKey:@"Honggo.diagnostics.recording"] &&
         [events containsObject:@"test.duringRecording"] && [events containsObject:@"test.criticalDuring"] &&
         ![events containsObject:@"test.beforeEnable"] && ![events containsObject:@"test.beforeCritical"] &&

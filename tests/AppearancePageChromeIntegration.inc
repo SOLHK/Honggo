@@ -431,6 +431,17 @@ static char HGAFixtureHeaderAnimationKey;
 }
 @end
 
+// setIsTransitioning:NO posts the final geometry pass on the main queue.
+// A timed run-loop turn can expire before that block runs on a busy simulator.
+static void HGATestDrainRotationSettlement(void) {
+    __block BOOL drained=NO;
+    dispatch_async(dispatch_get_main_queue(),^{ drained=YES; });
+    CFTimeInterval limit=CACurrentMediaTime()+1.0;
+    while(!drained && CACurrentMediaTime()<limit)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
+    Check(drained,@"the native rotation completion returned before measuring the feed");
+}
+
 static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewController *host,
                                   CGFloat reservedHeight,BOOL viewportAlreadyResized,BOOL attributesAlreadyResized) {
     CGRect landscape=CGRectMake(0,0,1180,820),portrait=CGRectMake(0,0,820,1180);
@@ -485,11 +496,7 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
     rotation.isTransitioning=NO;
     [page viewDidLayoutSubviews];
     BOOL waitedForCollectionLayout=fabs(feed.contentOffset.y-pageIndex*oldHeight)<0.5;
-    __block BOOL drainedSettlement=NO;
-    dispatch_async(dispatch_get_main_queue(),^{ drainedSettlement=YES; });
-    NSDate *drainLimit=[NSDate dateWithTimeIntervalSinceNow:0.5];
-    while(!drainedSettlement && drainLimit.timeIntervalSinceNow>0)
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
+    HGATestDrainRotationSettlement();
     [window layoutSubviews];
     BOOL keptNativeWindowWhileSceneCatchesUp=CGRectEqualToRect(window.frame,portrait) &&
         CGSizeEqualToSize(window.bounds.size,portrait.size);
@@ -4123,7 +4130,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         rot5PageSlot.frame=CGRectMake(820*3,0,820,760);
         rot5List.view.frame=CGRectMake(0,0,820,760);
         rot5RotComp.isTransitioning=NO;
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,false);
+        HGATestDrainRotationSettlement();
         [rot5List viewDidLayoutSubviews];
         Layout(rot5Col);
         rot5UIComp.nativeVideoSize=CGSizeMake(820,1120);
@@ -4161,12 +4168,12 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         curCell.frame=CGRectMake(0,curCell.frame.origin.y,1180,1120);
         curCanvas.frame=CGRectMake(0,0,1180,1120);
         rot5RotComp.isTransitioning=NO;
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,false);
+        HGATestDrainRotationSettlement();
         [rot5List viewDidLayoutSubviews];
         Layout(rot5Col);
         rot5UIComp.nativeVideoSize=CGSizeMake(1180,760);
         CGSize portVideoSize=rot5UIComp.videoSize;
-        allFivePortraitClean &= fabs(rot5PageSlot.frame.origin.x-820.0*3)<0.5 &&
+        BOOL portraitClean=fabs(rot5PageSlot.frame.origin.x-820.0*3)<0.5 &&
             fabs(CGRectGetWidth(rot5List.view.bounds)-820.0)<0.5 &&
             fabs(CGRectGetHeight(rot5List.view.bounds)-1120.0)<0.5 &&
             fabs(CGRectGetWidth(rot5Col.frame)-820.0)<0.5 &&
@@ -4179,6 +4186,11 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
             fabs(CGRectGetHeight(curPlayer.frame)-1120.0)<0.5 &&
             fabs(portVideoSize.width-820.0)<0.5 &&
             fabs(portVideoSize.height-1120.0)<0.5;
+        if(!portraitClean)NSLog(@"Portrait %lu slot %@ root %@ list %@ cell %@ canvas %@ player %@ video %@",
+            (unsigned long)idx,NSStringFromCGRect(rot5PageSlot.frame),NSStringFromCGRect(rot5List.view.frame),
+            NSStringFromCGRect(rot5Col.frame),NSStringFromCGRect(curCell.frame),NSStringFromCGRect(curCanvas.frame),
+            NSStringFromCGRect(curPlayer.frame),NSStringFromCGSize(portVideoSize));
+        allFivePortraitClean &= portraitClean;
         shortOverlaysIntact &= fabs(CGRectGetHeight(rot5ShortOverlays[idx].frame)-64.0)<0.5;
     }
 
