@@ -1280,7 +1280,7 @@ void HGInstallAds(void) {
             if (directGameDisplay) HGOriginalDirectGameDidDisplay = (void (*)(id, SEL))original;
             if (class_getMethodImplementation(target, selector) == gate->replacement) installed++;
         } else {
-            NSLog(@"[Honggo] 跳过不匹配的入口 %s %s", gate->className, gate->selector);
+            HGConsoleLog(@"[Honggo] 跳过不匹配的入口 %s %s", gate->className, gate->selector);
         }
     }
 
@@ -1288,5 +1288,5 @@ void HGInstallAds(void) {
         @"state": selected == 0 ? @"disabled" : installed == selected ? @"installed" : installed ? @"partial" : @"unavailable",
         @"selected": @(selected), @"installed": @(installed),
         @"reason": @"enabled advertisement rules install independently of appearance modules"});
-    NSLog(@"[Honggo] 广告与营销入口 %lu/%lu", (unsigned long)installed, (unsigned long)selected);
+    HGConsoleLog(@"[Honggo] 广告与营销入口 %lu/%lu", (unsigned long)installed, (unsigned long)selected);
 }

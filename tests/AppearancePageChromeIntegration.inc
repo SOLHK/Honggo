@@ -734,7 +734,15 @@ static id HGACopyMineSidebarFixture(id self,SEL cmd,signed char visible,signed c
 @implementation SSMineWorksKMPPublishEntranceController
 - (void)updateVisibility { self.publishButton.hidden=!self.loggedIn; }
 @end
+@interface SSMineWorksKMPSubViewController : UIViewController
+- (void)handleFirstFrameRendered;
+@end
+@implementation SSMineWorksKMPSubViewController
+- (void)handleFirstFrameRendered {}
+@end
+
 @interface SSMine737KMPViewController : UIViewController
+@property(nonatomic) CGFloat minePageKMPContentHeight;
 @property(nonatomic,weak) UIScrollView *scrollView;
 @property(nonatomic,weak) UIView *bottomView;
 @property(nonatomic,strong) HGAMineTitleHandleFixture *minePageKMPHandle;
@@ -2542,8 +2550,69 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceProcessController(profileMine);
     Check(!editFill.hidden && editProfile.clipsToBounds && !Find(profileHeader,@"honggo.appearance.mine.editProfile") && !editGlass.superview,
         @"disabling Mine glass restores the native Compose Edit button fill and removes the profileHeader backing");
+    // Captured 7.4.9.32 profile row. There is no title or shortcut model.
+    Class nodeClass=HGAPageFixtureViewClass("DanceUI._RenderNodeLayerView");
+    profileHeader.frame=CGRectMake(0,0,440,310);profileRenderer.frame=profileHeader.bounds;
+    profileMine.minePageKMPContentHeight=310;
+    UIView *strip=[[nodeClass alloc] initWithFrame:CGRectMake(0,240,440,54)];
+    UIView *viewport=[[glyphClass alloc] initWithFrame:strip.bounds];
+    UIView *promoRow=[[nodeClass alloc] initWithFrame:viewport.bounds];
+    UIView *card=[[nodeClass alloc] initWithFrame:CGRectMake(16,0,140,54)];
+    [card addSubview:[[nodeClass alloc] initWithFrame:card.bounds]];
+    [promoRow addSubview:card];[viewport addSubview:promoRow];[strip addSubview:viewport];[profileRenderer addSubview:strip];
+    HGSetEnabled(HGMarketing,YES);
+    HGAppearanceProcessController(profileMine);
+    BOOL onlyPicture=card.hidden && !editProfile.hidden && !editFill.hidden && profileMine.minePageKMPContentHeight==240;
+    UIView *ordinaryItem=[[nodeClass alloc] initWithFrame:CGRectMake(164,0,72,54)];
+    [promoRow addSubview:ordinaryItem];
+    HGAppearanceProcessController(profileMine);
+    BOOL mixed=card.hidden && !ordinaryItem.hidden && profileMine.minePageKMPContentHeight==310;
+    HGSetEnabled(HGMarketing,NO);HGSetEnabled(HGFeed,NO);HGSetEnabled(HGEcommerce,NO);
+    HGAppearanceProcessController(profileMine);
+    Check(onlyPicture && mixed && !card.hidden && profileMine.minePageKMPContentHeight==310,
+        @"Mine Compose picture promotion collapses only an exclusive row, independently of glass, and restores on disable");
+    HGSetEnabled(HGMarketing,savedMkt);HGSetEnabled(HGFeed,savedFeed);HGSetEnabled(HGEcommerce,savedEcom);
     HGAppearanceSet(@"player.mineGlass",@YES,nil);
     [profileMine willMoveToParentViewController:nil];[profileMine.view removeFromSuperview];[profileMine removeFromParentViewController];
+
+    SSMineWorksKMPSubViewController *worksPage=[SSMineWorksKMPSubViewController new];
+    [host addChildViewController:worksPage];
+    worksPage.view.frame=CGRectMake(0,0,440,731);[root addSubview:worksPage.view];
+    [worksPage didMoveToParentViewController:host];
+    UIView *worksRenderer=[[rendererClass alloc] initWithFrame:worksPage.view.bounds];
+    [worksPage.view addSubview:worksRenderer];
+    NSMutableArray<UIView *> *workFills=[NSMutableArray array];
+    NSArray *names=@[@"全部",@"剧作",@"合集",@"写剧评",@"去发布",@"创建合集"];
+    BOOL worksOK=YES;
+    UIView *lastAction=nil;
+    for(NSUInteger i=0;i<names.count;i++) {
+        CGRect frame=i<3 ? CGRectMake(16+i*58,4.33,52,29) :
+            i==3 ? CGRectMake(187,280,66,33) : CGRectMake(180,371,80,40);
+        UIView *item=[[glyphClass alloc] initWithFrame:frame];
+        UIView *fill=[[graphicsClass alloc] initWithFrame:item.bounds];
+        UIView *glyph=[[drawingClass alloc] initWithFrame:CGRectInset(item.bounds,10,6)];
+        glyph.userInteractionEnabled=NO;fill.userInteractionEnabled=NO;
+        [item addSubview:glyph];[item addSubview:fill];
+        [worksRenderer addSubview:item];[workFills addObject:fill];
+        if(i<3)continue;
+        [lastAction removeFromSuperview];lastAction=item;
+        [worksPage handleFirstFrameRendered];
+        HGAppearanceProcessController(worksPage);
+        worksOK &= Count(worksRenderer,@"honggo.appearance.mine.works")==4 && fill.hidden &&
+            !glyph.hidden && HGTestPageGlassSurface(Find(item,material),nil) &&
+            [worksRenderer hitTest:item.center withEvent:nil]==item;
+        for(NSUInteger chip=0;chip<3;chip++) {
+            UIView *target=workFills[chip].superview;
+            worksOK &= workFills[chip].hidden && HGTestPageGlassSurface(Find(target,material),nil) &&
+                [worksRenderer hitTest:target.center withEvent:nil]==target;
+        }
+    }
+    HGAppearanceSet(@"player.mineGlass",@NO,nil);HGAppearanceProcessController(worksPage);
+    for(UIView *fill in workFills)worksOK &= !fill.hidden;
+    Check(worksOK && !Find(worksRenderer,@"honggo.appearance.mine.works"),
+        @"Mine Works preserves hit owners and text for three filters and each empty-state action, including reuse and restoration");
+    [worksPage willMoveToParentViewController:nil];[worksPage.view removeFromSuperview];[worksPage removeFromParentViewController];
+    HGAppearanceSet(@"player.mineGlass",@YES,nil);
 
     // 7.4.9.32 Mine sub-category pills (收藏 / 点赞 / 预约) inside FQRJXCategoryListContainerView:
     // Every sub-tab category pill becomes native Liquid Glass while top Mine tabs stay native.

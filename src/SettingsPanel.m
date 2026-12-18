@@ -82,6 +82,10 @@ static NSArray<NSDictionary *> *HGDiagnosticActions(void) {
 @property(nonatomic, copy) NSString *statusMessage;
 @end
 
+typedef NS_ENUM(NSInteger, HGDiagnosticRow) {
+    HGRecordLogs, HGExportRecent, HGExportPrevious, HGPauseLaunch, HGDiagnosticRowCount
+};
+
 @implementation HGDiagnosticSessionsController
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -153,10 +157,14 @@ static NSArray<NSDictionary *> *HGDiagnosticActions(void) {
         });
     }
 }
+- (void)recordingChanged:(UISwitch *)sender {
+    HGSetDiagnosticsEnabled(sender.isOn);
+    [self reloadLogs];
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.session ? 2 : 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 2) return 1;
-    return section == 0 ? (self.session ? 1 : 3) : (NSInteger)(self.session ? self.events.count : self.sessions.count);
+    return section == 0 ? (self.session ? 1 : HGDiagnosticRowCount) : (NSInteger)(self.session ? self.events.count : self.sessions.count);
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (section == 2) return nil;
@@ -185,7 +193,18 @@ static NSArray<NSDictionary *> *HGDiagnosticActions(void) {
         cell.textLabel.textColor=UIColor.systemRedColor;
         cell.textLabel.enabled=!self.exporting;
         cell.accessibilityIdentifier=@"honggo.diagnostics.clear";
-    } else if (path.section == 0 && !self.session && path.row == 2) {
+    } else if (path.section == 0 && !self.session && path.row == HGRecordLogs) {
+        cell.textLabel.text = @"记录诊断日志";
+        cell.detailTextLabel.text = @"关闭后停止记录，已有日志仍可导出或清除。";
+        UISwitch *toggle = [UISwitch new];
+        toggle.on = HGDiagnosticsEnabled();
+        toggle.accessibilityIdentifier = @"honggo.diagnostics.recording";
+        toggle.accessibilityLabel = cell.textLabel.text;
+        toggle.accessibilityHint = cell.detailTextLabel.text;
+        [toggle addTarget:self action:@selector(recordingChanged:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if (path.section == 0 && !self.session && path.row == HGPauseLaunch) {
         BOOL paused=[NSUserDefaults.standardUserDefaults boolForKey:HGPauseNextLaunchKey];
         cell.textLabel.text=@"下次启动暂停 Honggo";
         cell.detailTextLabel.text=@"完全退出红果后重新打开，可在同一个安装包里对照点赞。再退出并打开一次，插件会自动恢复。";
@@ -194,9 +213,10 @@ static NSArray<NSDictionary *> *HGDiagnosticActions(void) {
         cell.accessibilityTraits|=UIAccessibilityTraitButton;
         cell.accessibilityValue=paused ? @"已开启" : @"已关闭";
     } else if (path.section == 0) {
-        BOOL available = self.session || path.row == 0 || self.hasUnexpected;
-        cell.textLabel.text = self.session ? @"导出此会话" : path.row == 0 ? @"导出最近 1 小时日志" : @"导出上一次异常结束的会话";
-        if (!available) cell.detailTextLabel.text = @"暂无结束原因未知的历史会话";
+        BOOL recent = self.session || path.row == HGExportRecent;
+        BOOL available = self.session || (recent ? self.sessions.count > 0 : self.hasUnexpected);
+        cell.textLabel.text = self.session ? @"导出此会话" : recent ? @"导出最近 1 小时日志" : @"导出上一次异常结束的会话";
+        if (!available) cell.detailTextLabel.text = recent ? @"暂无可导出的日志" : @"暂无结束原因未知的历史会话";
         if (path.row == self.exportRow) {
             if (self.exporting) {
                 UIActivityIndicatorView *progress = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
@@ -211,7 +231,7 @@ static NSArray<NSDictionary *> *HGDiagnosticActions(void) {
         }
         cell.textLabel.enabled = available;
         cell.selectionStyle = available && !self.exporting ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
-        cell.accessibilityIdentifier = path.row == 0 ? @"honggo.diagnostics.prepare" : @"honggo.diagnostics.previous";
+        cell.accessibilityIdentifier = recent ? @"honggo.diagnostics.prepare" : @"honggo.diagnostics.previous";
     } else if (!self.session) {
         NSDictionary *item = self.sessions[path.row];
         NSString *state = item[@"state"];
@@ -235,7 +255,8 @@ static NSArray<NSDictionary *> *HGDiagnosticActions(void) {
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
-    if (path.section == 0 && !self.session && path.row == 2) {
+    if (path.section == 0 && !self.session && path.row == HGRecordLogs) return;
+    if (path.section == 0 && !self.session && path.row == HGPauseLaunch) {
         NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
         if ([defaults boolForKey:HGPauseNextLaunchKey]) [defaults removeObjectForKey:HGPauseNextLaunchKey];
         else [defaults setBool:YES forKey:HGPauseNextLaunchKey];
@@ -267,7 +288,8 @@ static NSArray<NSDictionary *> *HGDiagnosticActions(void) {
         }
         return;
     }
-    if (self.exporting || (!self.session && path.row == 1 && !self.hasUnexpected)) return;
+    if (self.exporting || (!self.session && (!self.sessions.count ||
+            (path.row == HGExportPrevious && !self.hasUnexpected)))) return;
     if (self.readyExport && self.exportRow == path.row) { [self presentReadyExport]; return; }
     self.readyExport = nil;
     self.exportError = nil;
@@ -275,9 +297,9 @@ static NSArray<NSDictionary *> *HGDiagnosticActions(void) {
     self.exporting = YES;
     [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
     HGDiagnosticScope scope = self.session ? HGDiagnosticScopeSession :
-        path.row == 0 ? HGDiagnosticScopeAll : HGDiagnosticScopePreviousUnexpected;
+        path.row == HGExportRecent ? HGDiagnosticScopeAll : HGDiagnosticScopePreviousUnexpected;
     dispatch_async(dispatch_get_main_queue(), ^{
-        BOOL capture = self.viewIfLoaded.window &&
+        BOOL capture = HGDiagnosticsEnabled() && self.viewIfLoaded.window &&
             (scope == HGDiagnosticScopeAll || [self.session[@"state"] isEqual:@"current"]);
         HGExportDiagnosticSessions(scope, self.session[@"session"], capture ? HGInterfaceSnapshot() : nil, ^(NSURL *url, NSError *error) {
             self.exporting = NO;
@@ -977,7 +999,7 @@ static UIBarButtonItem *HGSettingsCapsuleItem(UIButton *button,CGSize size) {
     if (![self tableView:tableView numberOfRowsInSection:section]) return nil;
     if (!self.isFiltering || section == 4) return nil;
     if (section == 3) return @"查看插件更新与测试版公告。只有点击打开或复制时才执行操作，不会自动加入频道。";
-    if (section == 1) return @"复现问题后可截屏记录控件结构，再到诊断日志导出对应会话。";
+    if (section == 1) return @"先在诊断日志中开启记录，复现问题后可截屏记录控件结构，再导出对应会话。";
     if (section == 2) return @"配置文件保存 Honggo 的全部功能开关、外观布局与屏蔽词设置。恢复后界面外观立即生效。";
     return @"功能开关更改后请完全退出红果短剧，再重新打开。";
 }

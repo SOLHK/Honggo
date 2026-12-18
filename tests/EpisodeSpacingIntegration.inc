@@ -320,11 +320,18 @@ static void RunOutterEpisodeSpacingChecks(UIView *root) {
         [feed addSubview:canvas];
         Layout(control);
         BOOL adjustedHere = wrapper.frame.origin.y < 822;
-        canvas.frame=CGRectOffset(nativeCanvas,0,-24);Layout(control);
-        Check(CGRectEqualToRect(progress.frame,nativeProgress) && fabs(wrapper.frame.origin.y-811)<0.01,
-            @"a partially visible vertical page keeps local spacing without borrowing dock clearance");
-        canvas.frame=nativeCanvas;Layout(control);
         CGPoint settledEntry=wrapper.center,settledProgress=progress.center,settledRight=right.center;
+        CGPoint settledLeft=left.center,settledAbove=above.center,settledNotice=notice.center;
+        BOOL stablePaging=settledProgress.y<CGRectGetMidY(nativeProgress);
+        CGFloat incomingEdge=MIN(CGRectGetHeight(feed.bounds),CGRectGetHeight(nativeCanvas))-1;
+        for(NSNumber *delta in @[@(-865),@(-430),@(-24),@0,@(incomingEdge),@430,@24,@0]) {
+            canvas.frame=CGRectOffset(nativeCanvas,0,delta.doubleValue);Layout(control);
+            stablePaging &= CGPointEqualToPoint(wrapper.center,settledEntry) &&
+                CGPointEqualToPoint(progress.center,settledProgress) && CGPointEqualToPoint(right.center,settledRight) &&
+                CGPointEqualToPoint(left.center,settledLeft) && CGPointEqualToPoint(above.center,settledAbove) &&
+                CGPointEqualToPoint(notice.center,settledNotice) && CGRectEqualToRect(info.frame,nativeInfo);
+        }
+        Check(stablePaging,@"both vertical paging directions keep the same HUD clearance from the first visible point to rest");
         UIView *liveDock=Find(bar,@"honggo.appearance.dock");
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
         liveDock.alpha=0;

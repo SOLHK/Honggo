@@ -999,7 +999,7 @@ static BOOL HGAMineShortcutIsPromotion(id item) {
     static dispatch_once_t promoOnce;
     dispatch_once(&promoOnce,^{
         promoMarkers=@[@"周末追剧社",@"追剧社",@"更多好剧",@"万预约",@"预约好剧",@"周末好剧",
-            @"续作回归",@"好剧抢先",@"狂欢季",@"热播好剧",@"大促"];
+            @"续作回归",@"好剧抢先",@"狂欢季",@"热播好剧",@"破亿热度上新",@"大促"];
     });
     for(NSString *txt in texts) {
         for(NSString *marker in promoMarkers) {
@@ -1130,7 +1130,21 @@ static void HGAMineDrawerHandleAttached(id depend,SEL cmd,id handle) {
     HGAApplyMineDrawerPreferences(depend);
 }
 
+// The KMP profile's image banner is outside getFunctionSnapshot. Trim only
+// the measured, otherwise empty final row. Keep Compose's source height intact.
+static char HGAMinePromoTopKey;
+static IMP HGAOriginalMineContentHeight;
+static CGFloat HGAMineContentHeight(id owner,SEL cmd) {
+    CGFloat native=((CGFloat (*)(id,SEL))HGAOriginalMineContentHeight)(owner,cmd);
+    NSNumber *top=objc_getAssociatedObject(owner,&HGAMinePromoTopKey);
+    return top && fabs(native-top.doubleValue-70)<=1 ? top.doubleValue : native;
+}
+
 static void HGAInstallMineShortcutHooks(void) {
+    Class mine=objc_lookUpClass("SSMine737KMPViewController");
+    SEL height=sel_registerName("minePageKMPContentHeight");
+    if(!HGAOriginalMineContentHeight && class_getInstanceMethod(mine,height))
+        HGAOriginalMineContentHeight=HGInstallVerifiedHook(mine,height,"d16@0:8",(IMP)HGAMineContentHeight,@"appearance");
     Class depend=objc_lookUpClass("SSMinePageKMPDepend");
     if(!HGAMineDrawerSetVisible)
         HGAMineDrawerSetVisible=(HGAMineDrawerVisibility)HGInstallVerifiedHook(depend,
@@ -1417,14 +1431,25 @@ static void HGAInstallMineOffscreenQuiescence(void) {
 @property(nonatomic) BOOL queued;
 @end
 @implementation HGAMineTitleWatch @end
-static char HGAMineTitleWatchKey,HGAMineProfileWatchKey;
-static IMP HGAMineTitleDidAdd,HGAMineTitleWillRemove;
+static char HGAMineTitleWatchKey,HGAMineProfileWatchKey,HGAMineWorksWatchKey;
+static IMP HGAMineTitleDidAdd,HGAMineTitleWillRemove,HGAMineRenderImmediately;
+static void HGAMineDidRender(UIView *renderer,SEL cmd) {
+    ((void (*)(id,SEL))HGAMineRenderImmediately)(renderer,cmd);
+    if(!NSThread.isMainThread || HGAApplying)return;
+    HGAMineTitleWatch *watch=objc_getAssociatedObject(renderer,&HGAMineWorksWatchKey) ?:
+        objc_getAssociatedObject(renderer,&HGAMineProfileWatchKey);
+    if(watch && !watch.queued && renderer.window)HGAppearanceProcessController(watch.page);
+}
 static void HGAMineTitleGlyphsChanged(UIView *renderer,SEL cmd,UIView *item) {
     IMP original=cmd==@selector(didAddSubview:) ? HGAMineTitleDidAdd : HGAMineTitleWillRemove;
     ((void (*)(id,SEL,id))original)(renderer,cmd,item);
     HGAMineTitleWatch *watch=objc_getAssociatedObject(renderer,&HGAMineTitleWatchKey) ?:
-        objc_getAssociatedObject(renderer,&HGAMineProfileWatchKey);
-    if(!watch || watch.queued || ![NSStringFromClass(item.class) isEqual:@"DanceUI._InheritedView"])return;
+        objc_getAssociatedObject(renderer,&HGAMineProfileWatchKey) ?:
+        objc_getAssociatedObject(renderer,&HGAMineWorksWatchKey);
+    if(!watch || watch.queued || HGAOwnView(item))return;
+    NSString *name=NSStringFromClass(item.class);
+    if(![name isEqual:@"DanceUI._InheritedView"] && ![name isEqual:@"DanceUI._RenderNodeLayerView"] &&
+       ![name isEqual:@"DanceUI._UIGraphicsView"])return;
     watch.queued=YES;
     dispatch_async(dispatch_get_main_queue(),^{
         watch.queued=NO;
@@ -1444,6 +1469,9 @@ static void HGAWatchMineComposeRenderer(UIViewController *page,UIView *renderer,
     if(!HGAMineTitleDidAdd)HGAMineTitleDidAdd=HGInstallVerifiedHook(cls,@selector(didAddSubview:),"v24@0:8@16",(IMP)HGAMineTitleGlyphsChanged,@"appearance");
     if(!HGAMineTitleWillRemove)HGAMineTitleWillRemove=HGInstallVerifiedHook(cls,@selector(willRemoveSubview:),"v24@0:8@16",(IMP)HGAMineTitleGlyphsChanged,@"appearance");
     if(!HGAMineTitleDidAdd || !HGAMineTitleWillRemove)return;
+    SEL render=sel_registerName("renderImmediately");
+    if(!HGAMineRenderImmediately && class_getInstanceMethod(cls,render))
+        HGAMineRenderImmediately=HGInstallVerifiedHook(cls,render,"v16@0:8",(IMP)HGAMineDidRender,@"appearance");
     if(!watch)watch=[HGAMineTitleWatch new];
     watch.page=page;watch.renderer=renderer;
     objc_setAssociatedObject(page,watchKey,watch,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1539,6 +1567,104 @@ static void HGAUpdateMineMenu(UIViewController *controller,UIView *titleBar,NSMu
     [button layoutIfNeeded];
 }
 
+// The Works page is Compose. Its chip labels and actions are drawn separately
+// from their fills. Keep the drawing and the input tree owned by the host.
+static char HGAMineWorksGlassKey;
+static void HGAApplyMineWorksGlass(UIViewController *page) {
+    UIView *root=page.viewIfLoaded;
+    BOOL enabled=root.window && HGAppearanceFlag(@"player.mineGlass") && HGAppearanceEnabled();
+    UIView *renderer=nil;
+    if(enabled)for(UIView *node in HGADescendants(root,32)) {
+        if([node isKindOfClass:HGAMineComposeRendererClass()] && HGAVisible(node)){renderer=node;break;}
+    }
+    HGAWatchMineComposeRenderer(page,renderer,&HGAMineWorksWatchKey);
+    NSMapTable<UIView *,UIView *> *backings=objc_getAssociatedObject(page,&HGAMineWorksGlassKey);
+    if(!renderer && !backings)return;
+    NSMutableArray<UIView *> *chips=[NSMutableArray array];
+    NSMutableArray<UIView *> *actions=[NSMutableArray array];
+    CGFloat width=CGRectGetWidth(renderer.bounds);
+    for(UIView *fill in HGADescendants(renderer,128)) {
+        if(![NSStringFromClass(fill.class) isEqual:@"DanceUI._UIGraphicsView"] ||
+           !HGAVisible(fill.superview) || (fill.hidden && !HGAState(fill,NO).visibility))continue;
+        CGRect r=[fill convertRect:fill.bounds toView:renderer];
+        CGFloat w=r.size.width,h=r.size.height;
+        BOOL chip=CGRectGetMinY(r)>=-1 && CGRectGetMaxY(r)<=46 && fabs(w-52)<=2 && fabs(h-29)<=2;
+        BOOL action=CGRectGetMinY(r)>60 && fabs(CGRectGetMidX(r)-width/2)<=2 &&
+            ((fabs(w-66)<=2 && fabs(h-33)<=2) || (fabs(w-80)<=2 && fabs(h-40)<=2));
+        if(!chip && !action)continue;
+        // Exclude picture tiles or empty decorations of the same size.
+        for(UIView *text in fill.superview.subviews) {
+            if(![NSStringFromClass(text.class) hasSuffix:@"CGDrawingView"] && ![text isKindOfClass:UILabel.class])continue;
+            CGRect label=[text convertRect:text.bounds toView:renderer];
+            if(!HGAVisible(text) || fabs(CGRectGetMidX(label)-CGRectGetMidX(r))>3 ||
+               fabs(CGRectGetMidY(label)-CGRectGetMidY(r))>3 || label.size.width>w || label.size.height>h)continue;
+            [(chip ? chips : actions) addObject:fill];
+            break;
+        }
+    }
+    if(chips.count==3)[actions addObjectsFromArray:chips];
+    for(UIView *fill in backings.keyEnumerator.allObjects) {
+        if([actions containsObject:fill])continue;
+        UIView *backing=[backings objectForKey:fill];
+        HGASetHidden(fill,NO);
+        HGARemoveGlass(backing);
+        [backing removeFromSuperview];
+        [backings removeObjectForKey:fill];
+    }
+    for(UIView *fill in actions) {
+        UIView *backing=[backings objectForKey:fill];
+        if(!backing) {
+            if(!backings) {
+                backings=[NSMapTable strongToStrongObjectsMapTable];
+                objc_setAssociatedObject(page,&HGAMineWorksGlassKey,backings,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            backing=[UIView new];
+            backing.accessibilityIdentifier=@"honggo.appearance.mine.works";
+            backing.userInteractionEnabled=NO;
+            backing.accessibilityElementsHidden=YES;
+            [backings setObject:backing forKey:fill];
+        }
+        if(!CGRectEqualToRect(backing.frame,fill.frame))backing.frame=fill.frame;
+        if(backing.superview!=fill.superview)[fill.superview insertSubview:backing atIndex:0];
+        HGAApplyIsolatedPageButtonGlass(backing,backing.bounds);
+        HGASetHidden(fill,YES);
+    }
+}
+
+static void HGASyncMinePromotion(UIViewController *page,UIView *renderer,BOOL block) {
+    UIView *banner=nil;
+    NSNumber *top=nil;
+    // 7.4.9.32: full-width strip -> clipping view -> row -> 140x54
+    // picture card. Icons, profile statistics and edit buttons have other owners.
+    Class node=NSClassFromString(@"DanceUI._RenderNodeLayerView");
+    Class clip=NSClassFromString(@"DanceUI._InheritedView");
+    if(block && node && clip)for(UIView *strip in renderer.subviews) {
+        CGRect r=strip.frame;
+        if(![strip isKindOfClass:node] || fabs(r.size.width-renderer.bounds.size.width)>1 ||
+           fabs(r.size.height-54)>1 || CGRectGetMinY(r)<150 || strip.subviews.count!=1)continue;
+        UIView *viewport=strip.subviews.firstObject;
+        UIView *row=viewport.subviews.firstObject;
+        if(![viewport isKindOfClass:clip] || viewport.subviews.count!=1 || ![row isKindOfClass:node])continue;
+        for(UIView *card in row.subviews) {
+            if(![card isKindOfClass:node] || fabs(card.bounds.size.width-140)>1 ||
+               fabs(card.bounds.size.height-54)>1 || fabs(card.frame.origin.y)>1)continue;
+            UIView *picture=card.subviews.firstObject;
+            if(card.subviews.count!=1 || ![picture isKindOfClass:node] ||
+               !CGRectEqualToRect(picture.frame,card.bounds))continue;
+            banner=card;
+            if(row.subviews.count==1 && fabs(card.frame.origin.x-16)<=1)top=@(CGRectGetMinY(r));
+            break;
+        }
+        if(banner)break;
+    }
+    HGAHidePageChromeTarget(page.viewIfLoaded,@"minePromoPicture",banner);
+    NSNumber *previous=objc_getAssociatedObject(page,&HGAMinePromoTopKey);
+    if(previous!=top && ![previous isEqual:top]) {
+        objc_setAssociatedObject(page,&HGAMinePromoTopKey,top,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [page.viewIfLoaded setNeedsLayout];
+    }
+}
+
 static void HGAApplyMineKMPChrome(UIViewController *controller) {
     HGAInstallMineOffscreenQuiescence();
     HGAUpdateMineComposeQuiescence(controller);
@@ -1581,12 +1707,14 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
     }
     BOOL glass=enabled && HGAppearanceFlag(@"player.mineGlass");
     id kmpHandle=HGReadObjectGetter(controller,"minePageKMPHandle");
-    UIView *profileContent=glass ? HGAViewGetter(kmpHandle,"contentView",root) : nil;
+    BOOL blockPromo=root.window && HGAMineBlocksPromotionCards();
+    UIView *profileContent=(glass || blockPromo) ? HGAViewGetter(kmpHandle,"contentView",root) : nil;
     UIView *profileRenderer=nil,*editTarget=nil,*editGraphicsBg=nil,*editDrawingText=nil;
     for(UIView *node in HGADescendants(profileContent,32)) {
         if(![NSStringFromClass(node.class) isEqual:@"DanceUICompose.ComposeRenderingUIViewImpl"] ||
             !HGAVisible(node))continue;
         profileRenderer=node;
+        if(!glass)break;
         CGFloat edge=CGRectGetMaxX(node.bounds);
         for(UIView *item in node.subviews) {
             CGRect rect=item.frame;
@@ -1607,7 +1735,8 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
         }
         if(editTarget)break;
     }
-    HGAWatchMineComposeRenderer(controller,glass ? profileRenderer : nil,&HGAMineProfileWatchKey);
+    HGAWatchMineComposeRenderer(controller,profileRenderer,&HGAMineProfileWatchKey);
+    HGASyncMinePromotion(controller,profileRenderer,blockPromo);
     HGAHidePageChromeTarget(root,@"mineProfileEditBg",glass ? editGraphicsBg : nil);
     HGASetPageChromeUnclipped(root,nil);
     UIView *editBacking=objc_getAssociatedObject(root,&HGAMineEditProfileGlassKey);
@@ -2020,7 +2149,7 @@ static void HGAApplyNativePageChrome(UIView *view,NSString *name,BOOL enabled) {
         NSString *key=HGAMineShortcutKey(title);
         BOOL promo=!key && HGAMineBlocksPromotionCards() &&
             ([title containsString:@"周末追剧社"] || [title containsString:@"追剧社"] ||
-             [title containsString:@"更多好剧"] || [title containsString:@"万预约"] ||
+             [title containsString:@"更多好剧"] || [title containsString:@"万预约"] || [title containsString:@"破亿热度上新"] ||
              [subtitle containsString:@"周末追剧社"] || [subtitle containsString:@"更多好剧"] ||
              [subtitle containsString:@"万预约"]);
         BOOL hide=HGAppearanceFlag(@"mine.hide.shortcut.row") || promo ||

@@ -760,6 +760,63 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
 @property(nonatomic,strong) UIWindow *window;
 @property(nonatomic,strong) SSTabBarController *host;
 @end
+static void HGRunRecordingSwitchChecks(UIViewController *host) {
+    HGDiagnosticsStart(nil,@{});
+    BOOL defaultOff=!HGDiagnosticsEnabled() && !HGEnhancedDiagnostics();
+    HGLog(@"test.beforeEnable",nil);
+    HGLogCritical(@"test.beforeCritical",nil);
+    HGStoreMaskScene(@{@"reason":@"user.screenshot",@"nodes":@[]});
+    UITableViewController *page=[(UITableViewController *)[NSClassFromString(@"HGDiagnosticSessionsController") alloc]
+        initWithStyle:UITableViewStyleInsetGrouped];
+    [host addChildViewController:page];page.view.frame=host.view.bounds;
+    [host.view addSubview:page.view];[page didMoveToParentViewController:host];
+    Layout(page.view);
+    NSIndexPath *first=[NSIndexPath indexPathForRow:0 inSection:0];
+    UISwitch *toggle=(id)[page.tableView cellForRowAtIndexPath:first].accessoryView;
+    Check(defaultOff && [toggle isKindOfClass:UISwitch.class] && !toggle.on && toggle.window &&
+        [toggle.accessibilityIdentifier isEqual:@"honggo.diagnostics.recording"] &&
+        CGRectContainsRect(page.tableView.bounds,[toggle convertRect:toggle.bounds toView:page.tableView]),
+        @"diagnostic recording defaults off and is reachable above export on the first screen");
+    __block NSArray *sessions=nil;
+    HGListDiagnosticSessions(^(NSArray *items,NSError *err){sessions=items;});
+    CFTimeInterval until=CACurrentMediaTime()+3;
+    while(!sessions && CACurrentMediaTime()<until)CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
+    Check(sessions && !sessions.count,@"disabled startup, critical events and screenshots create no diagnostic session");
+    toggle=(id)[page.tableView cellForRowAtIndexPath:first].accessoryView;
+    toggle.on=YES;[toggle sendActionsForControlEvents:UIControlEventValueChanged];
+    BOOL live=HGEnhancedDiagnostics() && [NSUserDefaults.standardUserDefaults boolForKey:@"Honggo.diagnostics.recording"];
+    HGLog(@"test.duringRecording",nil);
+    HGLogCritical(@"test.criticalDuring",nil);
+    HGStoreMaskScene(@{@"reason":@"user.screenshot",@"nodes":@[]});
+    sessions=nil;
+    HGListDiagnosticSessions(^(NSArray *items,NSError *err){sessions=items;});
+    until=CACurrentMediaTime()+3;
+    while(!sessions && CACurrentMediaTime()<until)CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
+    Layout(page.view);
+    toggle=(id)[page.tableView cellForRowAtIndexPath:first].accessoryView;
+    live &= toggle.on && sessions.count==1;
+    toggle.on=NO;[toggle sendActionsForControlEvents:UIControlEventValueChanged];
+    HGLog(@"test.afterDisable",nil);
+    HGLogCritical(@"test.afterCritical",nil);
+    HGStoreMaskScene(@{@"reason":@"user.screenshot",@"nodes":@[]});
+    __block BOOL ready=NO;
+    __block NSDictionary *report=nil;
+    HGExportDiagnostics(@{@"enabled":@YES},^(NSURL *url,NSError *err) {
+        if(url)report=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:url] options:0 error:nil];
+        ready=YES;
+    });
+    until=CACurrentMediaTime()+3;
+    while(!ready && CACurrentMediaTime()<until)CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
+    NSArray *events=[report[@"events"] valueForKey:@"event"];
+    Check(live && !HGDiagnosticsEnabled() && !HGEnhancedDiagnostics() &&
+        ![NSUserDefaults.standardUserDefaults boolForKey:@"Honggo.diagnostics.recording"] &&
+        [events containsObject:@"test.duringRecording"] && [events containsObject:@"test.criticalDuring"] &&
+        ![events containsObject:@"test.beforeEnable"] && ![events containsObject:@"test.beforeCritical"] &&
+        ![events containsObject:@"test.afterDisable"] && ![events containsObject:@"test.afterCritical"] &&
+        [report[@"maskScenes"] count]==1 && ![report[@"snapshot"] count],
+        @"only enabled events and scenes survive off/on/off, and existing logs export without a fresh snapshot");
+    [page willMoveToParentViewController:nil];[page.view removeFromSuperview];[page removeFromParentViewController];
+}
 @implementation HGAAppearanceTests
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     checks=[NSMutableArray array];HGAppearanceReset();
@@ -1235,6 +1292,7 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
     HGRunRightButtonSizeChecks(self.window,settings);
     [UIView setAnimationsEnabled:wasAnimating];
     HGAppearanceReset();
+    HGRunRecordingSwitchChecks(self.host);
 }
 - (void)finish {
     NSUInteger failed=0;for(NSDictionary *c in checks)failed+=![c[@"passed"] boolValue];

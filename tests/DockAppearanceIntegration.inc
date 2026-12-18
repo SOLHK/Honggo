@@ -2112,6 +2112,34 @@ static void HGRunDockSelectionColorChecks(SSTabBarController *host) {
     Check(detachedOnPush && frameZeroVisible && widthSteadyOnPop && keptWarmSystemBar,
         @"episode push/pop preserves warmed system UITabBar with zero invisible warmup frames and zero capsule width jump");
 
+    // Settings can return with the host bar still in the Mine drawer.
+    // Replay the measured native cap even on simulators with a different cap.
+    HGAppearanceApply(@{@"dock.material":@"clear",@"dock.selectionStyle":@"plain",
+        @"dock.height":@56,@"dock.radius":@28,@"dock.width":@(HGADockDefaultWidth),
+        @"dock.extra":@NO,@"dock.hide.store":@YES,@"dock.content":@"both"},nil);
+    host.selectedIndex=3;
+    HGAppearanceLayoutDock(bar,host);
+    CGSize request=poppedCapsule.bounds.size;
+    CGFloat nativeWidth=request.width*(256.3/297.0);
+    [poppedDock setValue:@[@"home",@"theater",@"mine"] forKey:@"fittedTabs"];
+    [poppedDock setValue:@"both" forKey:@"fittedContent"];
+    [poppedDock setValue:[NSValue valueWithCGSize:request] forKey:@"fittedRequest"];
+    [poppedDock setValue:@(nativeWidth) forKey:@"fittedWidth"];
+    bar.frame=CGRectOffset(roomy,-252,0);
+    HGAppearanceSet(@"dock.selectionStyle",@"glass",nil);
+    [poppedDock renderGeometry];
+    UIView *lastSlot=Find(poppedCapsule,@"honggo.appearance.tab.mine");
+    BOOL fittedBeforeHome=fabs(poppedCapsule.bounds.size.width-nativeWidth)<0.5 &&
+        fabs(CGRectGetMaxX(lastSlot.frame)-nativeWidth)<0.5;
+    host.selectedIndex=0;
+    [poppedDock renderGeometry];
+    Check(fittedBeforeHome && fabs(poppedCapsule.bounds.size.width-nativeWidth)<0.5,
+        @"settings return and first Home selection keep the same measured three-tab width and trailing hit area");
+    bar.frame=roomy;
+    HGAppearanceApply(@{@"dock.material":@"regular",@"dock.height":@62,@"dock.radius":@30,
+        @"dock.hide.store":@NO},nil);
+    HGAppearanceLayoutDock(bar,host);
+
     // 9. 3-tab iPad SSTabBar (首页, 剧场, 我的 — no 商城 mounted while dock.hide.store == NO):
     SSTabBarController *padHost = [SSTabBarController new];
     [host addChildViewController:padHost];

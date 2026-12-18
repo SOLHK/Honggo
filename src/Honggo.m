@@ -109,17 +109,17 @@ __attribute__((constructor)) static void HGStart(void) {
         // classes. No polling loop or unbounded late loading hook is installed.
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!HGInstallRuntimeModules()) {
-                NSLog(@"[Honggo] 版本 %@，设置菜单入口：%@；底栏入口：%@。已安装部分继续生效。",
+                HGConsoleLog(@"[Honggo] 版本 %@，设置菜单入口：%@；底栏入口：%@。已安装部分继续生效。",
                     HG_PLUGIN_VERSION,
                     HGSettingsInstalled ? @"已安装" : @"未就绪",
                     HGTabBarInstalled ? @"已安装" : @"未就绪");
             } else {
-                NSLog(@"[Honggo] 版本 %@ 已载入，请在 我的 → 设置 → Honggo 管理开关", HG_PLUGIN_VERSION);
+                HGConsoleLog(@"[Honggo] 版本 %@ 已载入，请在 我的 → 设置 → Honggo 管理开关", HG_PLUGIN_VERSION);
             }
             HGLoadStage(@"installationRetried");
         });
         if (complete) {
-            NSLog(@"[Honggo] 版本 %@ 已载入，请在 我的 → 设置 → Honggo 管理开关", HG_PLUGIN_VERSION);
+            HGConsoleLog(@"[Honggo] 版本 %@ 已载入，请在 我的 → 设置 → Honggo 管理开关", HG_PLUGIN_VERSION);
         }
         HGLoadStage(@"installationReturned");
     }

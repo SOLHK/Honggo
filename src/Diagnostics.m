@@ -29,6 +29,8 @@ static NSDictionary *HGCurrentMetadata;
 static NSMutableArray<NSDictionary *> *HGIncoming, *HGRecent, *HGFallback;
 static NSUInteger HGDropped;
 static BOOL HGDrainScheduled, HGUrgentScheduled;
+static NSString *const HGRecordingKey = @"Honggo.diagnostics.recording";
+static atomic_bool HGRecording, HGForeground;
 static atomic_bool HGEnhanced = true;
 static BOOL HGFlushScheduled, HGDirty, HGExporting;
 static NSUInteger HGGeneration, HGArchiveBytes, HGSegmentSize, HGSegmentNumber;
@@ -578,6 +580,13 @@ static void HGWriteRows(NSArray<NSDictionary *> *rows, BOOL critical) {
     if (HGFallback.count > 64) [HGFallback removeObjectsInRange:NSMakeRange(0, HGFallback.count - 64)];
 }
 
+static void HGMarkSessionEnded(void) {
+    if (HGLogFD < 0 || HGDirty || [HGFallback.lastObject[@"event"] isEqual:@"session.ended"]) return;
+    NSURL *url = [HGCurrentDirectory URLByAppendingPathComponent:@"ended"];
+    int fd = open(url.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd >= 0) { HGSync(fd, YES); close(fd); }
+}
+
 static void HGDrain(void) {
     NSArray *batch;
     @synchronized (HGLogLock) {
@@ -593,11 +602,7 @@ static void HGDrain(void) {
         ended |= [item[@"row"][@"event"] isEqual:@"session.ended"];
     }
     HGWriteRows(rows, critical);
-    if (ended && HGLogFD >= 0 && !HGDirty && ![HGFallback.lastObject[@"event"] isEqual:@"session.ended"]) {
-        NSURL *url = [HGCurrentDirectory URLByAppendingPathComponent:@"ended"];
-        int fd = open(url.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-        if (fd >= 0) { HGSync(fd, YES); close(fd); }
-    }
+    if (ended) HGMarkSessionEnded();
 }
 
 static NSDictionary *HGRow(NSString *event, NSDictionary *fields) {
@@ -606,9 +611,10 @@ static NSDictionary *HGRow(NSString *event, NSDictionary *fields) {
 }
 
 static void HGEnqueue(NSString *event, NSDictionary *fields, BOOL critical, BOOL urgent) {
-    if (!HGLogQueue) return;
-    NSDictionary *entry = @{@"row": HGRow(event, fields.copy), @"critical": @(critical)};
+    if (!HGDiagnosticsEnabled() || !HGLogQueue) return;
     @synchronized (HGLogLock) {
+        if (!HGDiagnosticsEnabled()) return;
+        NSDictionary *entry = @{@"row": HGRow(event, fields.copy), @"critical": @(critical)};
         if (HGIncoming.count >= (critical ? 1024 : 896)) {
             // An urgent event can replace a queued record even under saturation.
             if (urgent) [HGIncoming removeObjectAtIndex:0];
@@ -645,8 +651,12 @@ void HGLoadStage(NSString *stage) {
     HGLogCritical(@"startup.stage", @{@"stage": stage});
 }
 
+BOOL HGDiagnosticsEnabled(void) {
+    return atomic_load(&HGRecording);
+}
+
 BOOL HGEnhancedDiagnostics(void) {
-    return atomic_load_explicit(&HGEnhanced, memory_order_relaxed);
+    return HGDiagnosticsEnabled() && atomic_load_explicit(&HGEnhanced, memory_order_relaxed);
 }
 
 void HGSetEnhancedDiagnostics(BOOL enabled) {
@@ -724,9 +734,9 @@ static void HGWatchTick(void) {
     });
 }
 
-void HGDiagnosticsSetForeground(BOOL foreground) {
-    if (!HGWatchQueue) return;
+static void HGUpdateWatchdog(void) {
     dispatch_async(HGWatchQueue, ^{
+        BOOL foreground = HGDiagnosticsEnabled() && atomic_load(&HGForeground);
         if (HGWatching == foreground) return;
         HGWatching = foreground;
         HGWatchProbe++;
@@ -736,6 +746,12 @@ void HGDiagnosticsSetForeground(BOOL foreground) {
         dispatch_source_set_timer(HGWatchTimer, foreground ? DISPATCH_TIME_NOW : DISPATCH_TIME_FOREVER,
             500 * NSEC_PER_MSEC, 100 * NSEC_PER_MSEC);
     });
+}
+
+void HGDiagnosticsSetForeground(BOOL foreground) {
+    if (!HGWatchQueue) return;
+    atomic_store(&HGForeground, foreground);
+    HGUpdateWatchdog();
     if (!foreground) HGLogCritical(@"session.background", nil);
 }
 
@@ -768,9 +784,59 @@ static void HGPruneExports(void) {
     }
 }
 
+// Only the serial journal queue opens or closes the file. A pause finishes
+// the existing segment without recording an event for the disabled interval.
+static void HGBeginRecording(void) {
+    NSError *error = nil;
+    if (HGCreateDirectory(HGLogDirectory, &error)) {
+        [HGLogDirectory setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+        HGMigrateLegacy();
+        HGPruneCapacity(0);
+    } else HGRememberError(error);
+    if (HGCurrentMetadata) {
+        [NSFileManager.defaultManager removeItemAtURL:[HGCurrentDirectory URLByAppendingPathComponent:@"ended"] error:nil];
+        return;
+    }
+    NSDictionary *previous = HGSessions().lastObject;
+    NSMutableDictionary *fields = HGSessionInfo.mutableCopy;
+    [fields removeObjectForKey:@"session"];
+    fields[@"startedAt"] = @(NSDate.date.timeIntervalSince1970);
+    if (previous) {
+        fields[@"previousSession"] = previous[@"session"];
+        fields[@"previousSessionStatus"] = [previous[@"state"] isEqual:@"ended"] ? @"ended" : HGUnexpected;
+    }
+    NSMutableDictionary *metadata = fields.mutableCopy;
+    metadata[@"session"] = HGSessionInfo[@"session"];
+    metadata[@"sanitizedJournal"] = @YES;
+    HGCurrentMetadata = metadata.copy;
+    HGWriteRows(@[HGRow(@"session.started", fields)], YES);
+}
+
+void HGSetDiagnosticsEnabled(BOOL enabled) {
+    HGDiagnosticsStart(nil, @{});
+    @synchronized (HGLogLock) {
+        if (HGDiagnosticsEnabled() == enabled) return;
+        [NSUserDefaults.standardUserDefaults setBool:enabled forKey:HGRecordingKey];
+        atomic_store(&HGRecording, enabled);
+        dispatch_async(HGLogQueue, ^{
+            if (enabled) {
+                HGBeginRecording();
+            } else {
+                HGDrain();
+                HGFlush(YES);
+                HGMarkSessionEnded();
+                HGCloseSegment();
+            }
+        });
+    }
+    HGUpdateWatchdog();
+}
+
 void HGDiagnosticsStart(NSURL *directory, NSDictionary *environment) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        BOOL recording = [NSUserDefaults.standardUserDefaults boolForKey:HGRecordingKey];
+        atomic_store(&HGRecording, recording);
         HGLogLock = [NSObject new];
         HGIncoming = [NSMutableArray array];
         HGRecent = [NSMutableArray array];
@@ -828,31 +894,14 @@ void HGDiagnosticsStart(NSURL *directory, NSDictionary *environment) {
             HGExportDirectory = directory ? [directory URLByAppendingPathComponent:@"Exports" isDirectory:YES] :
                 [cache URLByAppendingPathComponent:@"HonggoDiagnosticExports" isDirectory:YES];
             HGCurrentDirectory = [HGLogDirectory URLByAppendingPathComponent:info[@"session"] isDirectory:YES];
-            NSError *error = nil;
-            if (HGCreateDirectory(HGLogDirectory, &error)) {
-                [HGLogDirectory setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
-                for (NSURL *url in HGFiles(HGLogDirectory))
-                    if ([[NSUUID alloc] initWithUUIDString:url.lastPathComponent]) {
-                        if ([manager fileExistsAtPath:[url URLByAppendingPathComponent:@"session.json"].path])
-                            HGArchiveBytes += HGSessionBytes(url);
-                        else HGRemove(url, 0);
-                    }
-                HGPruneAge(NSDate.date.timeIntervalSince1970 - HGRetention);
-                HGMigrateLegacy();
-                HGPruneCapacity(0);
-            } else HGRememberError(error);
-            NSDictionary *previous = HGSessions().lastObject;
-            NSMutableDictionary *fields = [info mutableCopy];
-            [fields removeObjectForKey:@"session"];
-            if (previous) {
-                fields[@"previousSession"] = previous[@"session"];
-                fields[@"previousSessionStatus"] = [previous[@"state"] isEqual:@"ended"] ? @"ended" : HGUnexpected;
-            }
-            NSMutableDictionary *metadata = fields.mutableCopy;
-            metadata[@"session"] = info[@"session"];
-            metadata[@"sanitizedJournal"] = @YES;
-            HGCurrentMetadata = metadata.copy;
-            HGWriteRows(@[HGRow(@"session.started", fields)], YES);
+            for (NSURL *url in HGFiles(HGLogDirectory))
+                if ([[NSUUID alloc] initWithUUIDString:url.lastPathComponent]) {
+                    if ([manager fileExistsAtPath:[url URLByAppendingPathComponent:@"session.json"].path])
+                        HGArchiveBytes += HGSessionBytes(url);
+                    else HGRemove(url, 0);
+                }
+            HGPruneAge(NSDate.date.timeIntervalSince1970 - HGRetention);
+            if (recording) HGBeginRecording();
             HGPruneExports();
             HGMaintenanceTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, HGLogQueue);
             dispatch_source_set_event_handler(HGMaintenanceTimer, ^{
@@ -884,13 +933,18 @@ static NSDictionary *HGSceneSummary(NSDictionary *scene) {
 }
 
 void HGStoreMaskScene(NSDictionary *scene) {
-    if (!HGLogQueue) return;
+    if (!HGDiagnosticsEnabled() || !HGLogQueue) return;
     NSDictionary *entry = HGRow(@"scene.capture", @{@"scene": scene});
     @synchronized (HGLogLock) {
+        if (!HGDiagnosticsEnabled()) return;
         if (HGMaskPending >= 4) { HGMaskRejected++; return; }
         HGMaskPending++;
     }
     dispatch_async(HGLogQueue, ^{
+        if (!HGDiagnosticsEnabled()) {
+            @synchronized (HGLogLock) { HGMaskPending--; }
+            return;
+        }
         NSDictionary *stored = HGSanitized(scene, nil, 0);
         NSData *encoded = HGJSON(stored);
         if (encoded.length > 192 * 1024 && [stored[@"nodes"] isKindOfClass:NSArray.class]) {
@@ -974,6 +1028,7 @@ static NSArray<NSDictionary *> *HGVisibleSessions(void) {
     NSArray *sessions = HGSessions();
     for (NSDictionary *session in sessions)
         if ([session[@"session"] isEqual:HGSessionInfo[@"session"]]) return sessions;
+    if (!HGCurrentMetadata || (!HGDiagnosticsEnabled() && !HGFallback.count)) return sessions;
     NSMutableDictionary *current = HGCurrentMetadata.mutableCopy;
     current[@"state"] = @"current";
     return [sessions arrayByAddingObject:current];
@@ -1115,7 +1170,7 @@ void HGExportDiagnosticSessions(HGDiagnosticScope scope, NSString *identifier, N
         NSMutableDictionary *report = [@{@"schema": @2, @"plugin": @"Honggo", @"version": HG_PLUGIN_VERSION,
             @"sessions": selected.copy, @"retentionSeconds": @(HGRetention), @"maxBytes": @(HGMaxBytes),
             @"droppedRecords": @(dropped), @"unpersistedRecords": @(fallback.count),
-            @"snapshot": includesCurrent ? HGSanitized(snapshot, nil, 0) ?: @{} : @{},
+            @"snapshot": includesCurrent && HGDiagnosticsEnabled() ? HGSanitized(snapshot, nil, 0) ?: @{} : @{},
             @"maskScenes": includesCurrent ? [HGMaskScenes valueForKey:@"scene"] : @[],
             @"maskScenesPruned": @(includesCurrent ? HGMaskPruned : 0), @"maskScenesRejected": @(includesCurrent ? rejected : 0),
             @"privacy": @"Plugin-generated technical metadata only. No account, page text, URLs, request data, cookies or tokens collected."}
@@ -1168,7 +1223,7 @@ void HGClearDiagnostics(void (^completion)(NSError *)) {
         HGCloseSegment();
         [HGSegmentOldest removeAllObjects];
         [HGRecent removeAllObjects];
-        HGCurrentMetadata = HGSessionInfo;
+        if (!HGDiagnosticsEnabled()) HGCurrentMetadata = nil;
         [HGFallback removeAllObjects];
         [HGMaskScenes removeAllObjects];
         HGMaskBytes = HGMaskPruned = 0;

@@ -122,7 +122,7 @@ static void CheckEvents(NSURL *root) {
     ], [root URLByAppendingPathComponent:@"events.json"]);
     [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"Honggo.enhancedDiagnostics"];
     HGDiagnosticsStart(root, @{@"hostBuild": @"7.4.3.33"});
-    Check(HGEnhancedDiagnostics(), @"enhanced diagnostics starts enabled even after an earlier version stored off");
+    Check(HGEnhancedDiagnostics(), @"explicit recording preference is independent of the old enhanced mode");
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"Honggo.enhancedDiagnostics"];
     HGLoadStage(@"entry");
     HGLog(@"nil.fields", nil);
@@ -280,6 +280,7 @@ static void CheckRestart(void) {
 int main(int argc, const char **argv) {
     @autoreleasepool {
         if (argc != 3) return 2;
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"Honggo.diagnostics.recording"];
         NSString *mode = @(argv[1]);
         NSURL *root = [NSURL fileURLWithPath:@(argv[2]) isDirectory:YES];
         if ([mode isEqual:@"--capacity"]) CheckCapacity(root);

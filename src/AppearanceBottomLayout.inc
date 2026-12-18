@@ -322,7 +322,7 @@ static void HGAResumeCategoryFeeds(UIView *pager) {
 
 // A horizontal channel pager can carry the entire video feed, so its canvas
 // and its vertical collection move together. Compare both coordinate spaces.
-static BOOL HGABottomCanvasIsCurrent(UIView *control, UIScrollView **nativeFeed, BOOL *visibleInFeed,
+static BOOL HGABottomCanvasIsCurrent(UIView *control, UIScrollView **nativeFeed, CGFloat *pageOffset,
     BOOL *movingSideways) {
     UIView *canvas = HGAPlayerCanvas(control);
     UIWindow *window = control.window;
@@ -353,19 +353,25 @@ static BOOL HGABottomCanvasIsCurrent(UIView *control, UIScrollView **nativeFeed,
     BOOL settledVertically = !verticalScroll && fabs(CGRectGetMinY(rect) - CGRectGetMinY(viewport)) <= 1;
     if (movingSideways) *movingSideways = (!aligned || horizontalScroll) && settledVertically &&
         !CGRectIsEmpty(CGRectIntersection(rect, window.bounds));
-    if (visibleInFeed) *visibleInFeed = feed && aligned && !outerScroll &&
-        !CGRectIsEmpty(CGRectIntersection(rect, viewport));
+    if (pageOffset && feed && aligned && !outerScroll && !CGRectIsEmpty(CGRectIntersection(rect, viewport)))
+        *pageOffset = CGRectGetMinY(rect) - CGRectGetMinY(viewport);
     return aligned && settledVertically && !outerScroll;
 }
 
-static void HGAResumeSettledHUDs(UIScrollView *feed) {
-    NSHashTable *pending = objc_getAssociatedObject(feed, &HGDeferredHUDsKey);
-    for (UIView *control in pending.allObjects) {
-        UIScrollView *currentFeed = nil;
-        BOOL current = HGABottomCanvasIsCurrent(control, &currentFeed, NULL, NULL);
-        if (currentFeed != feed || current) [pending removeObject:control];
-        if (currentFeed == feed && current) [control setNeedsLayout];
+// A preloaded cell may not lay out again until the end of deceleration.
+static void HGAResumeEnteringHUDs(UIScrollView *feed) {
+    NSHashTable *pending=objc_getAssociatedObject(feed,&HGDeferredHUDsKey);
+    if(!pending.count || HGAApplying || HGFeedSidebarOwnsLayout(feed.window))return;
+    for(UIView *control in pending.allObjects) {
+        UIScrollView *owner=nil;
+        CGFloat offset=NAN;
+        HGABottomCanvasIsCurrent(control,&owner,&offset,NULL);
+        if(owner!=feed || isfinite(offset))[pending removeObject:control];
+        if(owner==feed && isfinite(offset))[control setNeedsLayout];
     }
+}
+static void HGAResumeSettledHUDs(UIScrollView *feed) {
+    HGAResumeEnteringHUDs(feed);
     Class cellClass = objc_lookUpClass("FQVShortVideoPlayerCellView");
     Class hudClass = objc_lookUpClass("FQVShortVideoVPlayerControlView");
     if (cellClass && hudClass && !HGAApplying) {
@@ -489,13 +495,13 @@ static void HGAUpdateBottomLayoutForView(UIView *view) {
         HGABottomHasCustomGeometry()) {HGARestoreBottomState(state);return;}
     if(!HGAVisible(control)) {if(!resuming)HGARestoreBottomState(state);return;}
     UIScrollView *feed = nil;
-    BOOL visibleInFeed = NO;
+    CGFloat pageOffset = NAN;
     BOOL movingSideways = NO;
-    BOOL currentCanvas = HGABottomCanvasIsCurrent(control, &feed, &visibleInFeed, &movingSideways);
-    if (feed && !currentCanvas) {
+    BOOL currentCanvas = HGABottomCanvasIsCurrent(control, &feed, &pageOffset, &movingSideways);
+    if (feed && !currentCanvas && !isfinite(pageOffset)) {
         [HGADeferredViews(feed, &HGDeferredHUDsKey) addObject:control];
         HGARegisterCategoryFeed(feed);
-        if (!visibleInFeed && !movingSideways) {
+        if (!movingSideways) {
             if(!resuming)HGARestoreBottomState(state);
             return;
         }
@@ -575,11 +581,12 @@ static void HGAUpdateBottomLayoutForView(UIView *view) {
         needed=10;
     } else {if(!resuming)HGARestoreBottomState(state);return;}
     if(!isfinite(needed) || needed>20) {HGARestoreBottomState(state);return;}
-    // Horizontal channel movement translates only along X; the stationary Dock
-    // keeps the exact same vertical clearance for both outgoing and incoming pages.
+    // Measure the stationary Dock at each page's landing position. The raw
+    // converted Y includes the inverse of the moving canvas offset.
     CGFloat overlap=NAN;
-    CGRect dock=(currentCanvas || movingSideways) ? HGADockRectInView(control) : CGRectNull;
-    if(measured && (currentCanvas || movingSideways) && !CGRectIsNull(dock) && !CGRectIsEmpty(dock) &&
+    CGRect dock=(currentCanvas || movingSideways || isfinite(pageOffset)) ? HGADockRectInView(control) : CGRectNull;
+    if(isfinite(pageOffset) && !CGRectIsNull(dock))dock.origin.y+=pageOffset;
+    if(measured && !CGRectIsNull(dock) && !CGRectIsEmpty(dock) &&
         CGRectGetMinY(dock)>height*0.65 && CGRectGetMinY(dock)<height+100 &&
         (movingSideways || (CGRectGetMaxX(dock)>width*0.25 && CGRectGetMinX(dock)<width*0.75))) {
         // Small dock-height/lift changes share one offset across the HUD. A

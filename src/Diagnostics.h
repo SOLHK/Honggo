@@ -28,6 +28,9 @@ void HGDiagnosticsEnd(void);
 void HGLog(NSString *event, NSDictionary *fields);
 void HGLogCritical(NSString *event, NSDictionary *fields);
 void HGLoadStage(NSString *stage);
+BOOL HGDiagnosticsEnabled(void);
+void HGSetDiagnosticsEnabled(BOOL enabled);
+#define HGConsoleLog(...) do { if (HGDiagnosticsEnabled()) NSLog(__VA_ARGS__); } while (0)
 BOOL HGEnhancedDiagnostics(void);
 void HGSetEnhancedDiagnostics(BOOL enabled);
 void HGStoreMaskScene(NSDictionary *scene);

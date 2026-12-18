@@ -34,6 +34,7 @@ static void HGARelinquishBottomLayout(UIView *view);
 static BOOL HGAIsBottomControl(UIView *view);
 
 static void HGAResumeSettledHUDs(UIScrollView *feed);
+static void HGAResumeEnteringHUDs(UIScrollView *feed);
 static void HGAReconcileCategoryEpisodes(UIView *pager);
 static void HGACategoryPagerDidScroll(UIView *pager, UIScrollView *scroll);
 static void HGACapturePendingNavEpisodeTitle(UIView *sourceView, id model, id params);
@@ -517,6 +518,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             ((void(*)(id,SEL,id))original)(object,selector,feed);
             CFTimeInterval nativeFinished = started ? CACurrentMediaTime() : 0;
             HGAEnsureFeedObserved(feed,YES);
+            HGAResumeEnteringHUDs(feed);
             HGRefreshVideoBackdropForFeed(feed);
             HGAFeedFramesEndScrollWork(feed,started,nativeFinished);
         });
@@ -2141,7 +2143,7 @@ void HGInstallAppearance(void) {
             HGAHook(scrollComponent,@selector(scrollViewDidEndDragging:willDecelerate:),"v28@0:8@16B24",NO);
         }
         NSArray *controllers=[HGAPanelControllers().allKeys arrayByAddingObjectsFromArray:HGAFinderControllers()];
-        controllers=[controllers arrayByAddingObject:@"SSMine737KMPViewController"];
+        controllers=[controllers arrayByAddingObjectsFromArray:@[@"SSMine737KMPViewController",@"SSMineWorksKMPSubViewController"]];
         for (NSString *name in controllers) {
             Class cls=NSClassFromString(name);
             if (![cls isSubclassOfClass:UIViewController.class]) continue;
@@ -2170,6 +2172,13 @@ void HGInstallAppearance(void) {
                     @[@"relayoutHeaderWithSearchBar",@"bookStoreSearchBarComponentNeedsRelayout"];
                 for(NSString *update in updates) {
                     SEL selector=NSSelectorFromString(update);
+                    if(class_getInstanceMethod(cls,selector))HGAHook(cls,selector,"v16@0:8",YES);
+                }
+            }
+            if([name isEqual:@"SSMineWorksKMPSubViewController"]) {
+                HGAHook(cls,@selector(viewDidAppear:),"v20@0:8B16",YES);
+                for(NSString *callback in @[@"listWillAppear",@"handleFirstFrameRendered"]) {
+                    SEL selector=NSSelectorFromString(callback);
                     if(class_getInstanceMethod(cls,selector))HGAHook(cls,selector,"v16@0:8",YES);
                 }
             }
@@ -2319,6 +2328,13 @@ void HGInstallAppearance(void) {
                 HGAppearanceRefresh();
                 [HGADockScrollObserver.shared scanWindowsForMountedScrollViews];
             });
+            [NSNotificationCenter.defaultCenter addObserverForName:@"Honggo.FeaturePreferencesDidChange"
+                object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                    HGFeature feature=[note.object unsignedIntegerValue];
+                    if(note.object && (feature==HGMarketing || feature==HGFeed || feature==HGEcommerce))
+                        for(UIViewController *page in HGAControllers.allObjects)
+                            if(HGAIsMineKMPController(page))HGAppearanceProcessController(page);
+                }];
             NSArray *notifications=@[HGAppearanceDidChangeNotification,
                 UIAccessibilityReduceTransparencyStatusDidChangeNotification,
                 UIAccessibilityReduceMotionStatusDidChangeNotification,

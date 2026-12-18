@@ -321,7 +321,7 @@ static void HGHostSettingsPrivacyFooter(id controller, SEL cmd) {
         [self updateHeaderInTable:table];
     } else if (logMissing && !self.loggedMissingTable) {
         self.loggedMissingTable = YES;
-        NSLog(@"[Honggo] 设置页未找到自有可见 UITableView，保留导航栏 Honggo 和底栏双指长按入口");
+        HGConsoleLog(@"[Honggo] 设置页未找到自有可见 UITableView，保留导航栏 Honggo 和底栏双指长按入口");
     }
     self.refreshing = NO;
 }
@@ -366,7 +366,7 @@ BOOL HGInstallSettings(void) {
         }
         Class settings = objc_lookUpClass("SSSettingViewController");
         if (!settings || ![settings isSubclassOfClass:UIViewController.class]) {
-            NSLog(@"[Honggo] 设置控制器尚未就绪，未安装菜单入口");
+            HGConsoleLog(@"[Honggo] 设置控制器尚未就绪，未安装菜单入口");
             return NO;
         }
         SEL selectors[] = {@selector(viewWillAppear:), @selector(viewDidLayoutSubviews), @selector(viewDidAppear:)};
@@ -376,7 +376,7 @@ BOOL HGInstallSettings(void) {
         for (NSUInteger index = 0; index < 3; index++) {
             methods[index] = class_getInstanceMethod(settings, selectors[index]);
             if (!methods[index] || strcmp(method_getTypeEncoding(methods[index]), encodings[index]) != 0) {
-                NSLog(@"[Honggo] 设置入口方法签名不匹配：%s", sel_getName(selectors[index]));
+                HGConsoleLog(@"[Honggo] 设置入口方法签名不匹配：%s", sel_getName(selectors[index]));
                 return NO;
             }
         }

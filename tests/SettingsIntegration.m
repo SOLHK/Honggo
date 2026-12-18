@@ -352,7 +352,7 @@ static NSArray<UIView *> *HGFindMenus(UIView *view) {
     Class subpageClass = NSClassFromString(@"HGSettingsSubpageController");
     NSIndexPath *logsPath=[NSIndexPath indexPathForRow:9 inSection:0];
     UITableViewCell *logsEntry=[settings tableView:settings.tableView cellForRowAtIndexPath:logsPath];
-    [self check:[logsEntry.textLabel.text isEqual:@"诊断日志"] && HGEnhancedDiagnostics()
+    [self check:[logsEntry.textLabel.text isEqual:@"诊断日志"] && !HGDiagnosticsEnabled()
         name:@"the settings homepage exposes diagnostics directly"];
 
     NSDictionary *appearanceEntry=[settings valueForKey:@"rootCategories"][6];
@@ -521,15 +521,22 @@ static NSArray<UIView *> *HGFindMenus(UIView *view) {
         return [page isKindOfClass:NSClassFromString(@"HGDiagnosticSessionsController")] &&
             page.viewIfLoaded.window.windowScene.activationState==UISceneActivationStateForegroundActive &&
             page.viewIfLoaded.window && !navigation.transitionCoordinator &&
-            !settings.presentedViewController && [[page valueForKey:@"sessions"] count]>0;
+            !settings.presentedViewController && [page valueForKey:@"sessions"] != nil;
     } deadline:[NSDate dateWithTimeIntervalSinceNow:5] completion:^(BOOL opened) {
         [self check:opened name:@"one tap from settings opens diagnostic export and sessions"];
         if (!opened) { completion(); return; }
         UITableViewController *logs=(id)navigation.topViewController;
         UITableViewCell *clear=[logs tableView:logs.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:2]];
-        [self check:[logs.tableView numberOfRowsInSection:0]==3 &&
+        NSIndexPath *first=[NSIndexPath indexPathForRow:0 inSection:0];
+        UISwitch *recording=(id)[logs.tableView cellForRowAtIndexPath:first].accessoryView;
+        [self check:[recording isKindOfClass:UISwitch.class] && !recording.on && recording.window &&
+            [recording.accessibilityIdentifier isEqual:@"honggo.diagnostics.recording"]
+            name:@"log recording starts off and is reachable above export"];
+        recording.on=YES;
+        [recording sendActionsForControlEvents:UIControlEventValueChanged];
+        [self check:HGEnhancedDiagnostics() && [logs.tableView numberOfRowsInSection:0]==4 &&
             [clear.accessibilityIdentifier isEqual:@"honggo.diagnostics.clear"] name:@"log management retains both exports and clearing"];
-        NSIndexPath *pause=[NSIndexPath indexPathForRow:2 inSection:0];
+        NSIndexPath *pause=[NSIndexPath indexPathForRow:3 inSection:0];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:HGPauseNextLaunchKey];
         [logs.tableView scrollToRowAtIndexPath:pause atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
         [logs.tableView layoutIfNeeded];
@@ -546,12 +553,16 @@ static NSArray<UIView *> *HGFindMenus(UIView *view) {
             name:@"the same-install comparison can be cancelled and skips exactly one cold launch"];
         [logs.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]
                              atScrollPosition:UITableViewScrollPositionTop animated:NO];
-        [self runExportOn:logs from:settings completion:completion];
+        [self poll:^BOOL { return [[logs valueForKey:@"sessions"] count]>0; }
+            deadline:[NSDate dateWithTimeIntervalSinceNow:5] completion:^(BOOL ready) {
+                [self check:ready name:@"enabling logs creates the first session"];
+                [self runExportOn:logs from:settings completion:completion];
+            }];
     }];
 }
 - (void)runExportOn:(UITableViewController *)diagnostics from:(UIViewController *)settings completion:(dispatch_block_t)completion {
     UINavigationController *navigation=diagnostics.navigationController;
-    NSIndexPath *path = [NSIndexPath indexPathForRow:0 inSection:0];
+    NSIndexPath *path = [NSIndexPath indexPathForRow:1 inSection:0];
     [diagnostics tableView:diagnostics.tableView didSelectRowAtIndexPath:path];
     UITableViewCell *preparing = [diagnostics tableView:diagnostics.tableView cellForRowAtIndexPath:path];
     [self check:[preparing.accessoryView isKindOfClass:UIActivityIndicatorView.class] &&

@@ -4316,6 +4316,9 @@ void HGAppearanceProcessController(UIViewController *controller) {
         }
         if(HGAIsFinderController(controller)){HGAApplyFinderChrome(controller);return;}
         if(HGAIsMineKMPController(controller)){HGAApplyMineKMPChrome(controller);return;}
+        if([controller isKindOfClass:objc_lookUpClass("SSMineWorksKMPSubViewController")]) {
+            HGAApplyMineWorksGlass(controller);return;
+        }
         if([controller isKindOfClass:objc_lookUpClass("FQVSplitSecondaryViewController")]) {
             NSMutableArray<UIViewController *> *queue=[controller.childViewControllers mutableCopy];
             NSUInteger visited=0;
