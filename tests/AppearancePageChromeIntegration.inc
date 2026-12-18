@@ -2636,8 +2636,11 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         [tagBarHost.backgroundColor isEqual:headerBackdrop.backgroundColor],
         @"Theater pull-down places an opaque adaptive header backdrop above the overscrolled feed and matches the sticky tag bar fill to prevent card bleed-through");
     // Dark mode unification: header backdrop and sticky tag bar both match pure #000000 feed background (no #121214 seam).
+    BOOL savedTheaterNight=HGANightThemeEnabledForTests;
+    HGANightThemeEnabledForTests=YES;
     pullTheater.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
     pullTheater.view.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    if(@available(iOS 17.0,*))[pullTheater.view updateTraitsIfNeeded];
     theaterBg.backgroundColor=nil;
     overscrolledFeed.backgroundColor=UIColor.blackColor;
     HGAppearanceProcessController(pullTheater);
@@ -2647,6 +2650,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Check(da>=0.99 && dr<0.01 && dg<0.01 && db<0.01 &&
         [tagBarHost.backgroundColor isEqual:headerBackdrop.backgroundColor],
         @"Theater dark mode unifies header backdrop and sticky tag bar to pure #000000 matching the feed with zero color seam");
+    HGANightThemeEnabledForTests=savedTheaterNight;
     HGAppearanceSet(@"player.finderGlass",@NO,nil);
     HGAppearanceProcessController(pullTheater);
     Check(!Find(theaterContainer,@"honggo.appearance.finder.headerBackdrop") &&

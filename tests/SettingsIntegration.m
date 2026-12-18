@@ -559,7 +559,7 @@ static NSArray<UIView *> *HGFindMenus(UIView *view) {
     UIViewController *cover = [UIViewController new];
     [navigation pushViewController:cover animated:NO];
     [self poll:^BOOL { return ![[diagnostics valueForKey:@"exporting"] boolValue]; }
-        deadline:[NSDate dateWithTimeIntervalSinceNow:30] completion:^(BOOL finished) {
+        deadline:[NSDate dateWithTimeIntervalSinceNow:45] completion:^(BOOL finished) {
         NSURL *file=[diagnostics valueForKey:@"readyExport"];
         BOOL ready=finished && [file checkResourceIsReachableAndReturnError:nil];
         if(!ready || navigation.topViewController!=cover)

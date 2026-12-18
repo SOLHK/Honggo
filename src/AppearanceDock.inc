@@ -2102,6 +2102,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         BOOL styleChanged=(surface.overrideUserInterfaceStyle!=surfaceStyle);
         if(styleChanged) {
             surface.overrideUserInterfaceStyle=surfaceStyle;
+            if(@available(iOS 17.0,*))[surface updateTraitsIfNeeded];
             styleChangedAny=YES;
         }
         surface.layer.cornerCurve=kCACornerCurveContinuous;

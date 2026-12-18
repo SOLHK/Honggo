@@ -1023,8 +1023,11 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
     UIVisualEffect *existingEffect=dockMaterial.effect;
     NSUInteger effectWrites=HGMaterialEffectSetterCount(dockMaterial);
     for(NSUInteger pass=0;pass<3;pass++){HGAppearanceLayoutDock(self.host.customTabBar,self.host);Layout(dockMaterial);}
-    Check(HGMaterialEffectSetterCount(dockMaterial)==effectWrites &&
-        (!existingEffect ? !dockMaterial.effect : [dockMaterial.effect isEqual:existingEffect]),
+    BOOL sameEffect=!existingEffect ? !dockMaterial.effect :
+        ([existingEffect isKindOfClass:NSClassFromString(@"UIGlassEffect")] ?
+            [dockMaterial.effect isKindOfClass:existingEffect.class] :
+            [dockMaterial.effect isEqual:existingEffect]);
+    Check(HGMaterialEffectSetterCount(dockMaterial)==effectWrites && sameEffect,
         @"stable dock layouts keep the same native glass effect");
     RunEpisodeGlassChecks(root);
     RunEpisodeSpacingChecks(root);

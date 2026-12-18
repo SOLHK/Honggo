@@ -58,17 +58,19 @@ BOOL HGInstallRuntimeModules(void) {
     if (!HGTabBarInstalled) {
         HGTabBarInstalled = HGInstallTabBar();
     }
-    // Advertisement gates have their own class/ABI checks and must not depend
-    // on an optional appearance module. Retrying is safe at the hook boundary.
-    HGInstallAds();
-    HGInstallPlaybackDiagnostics();
-    HGInstallAppearance();
+    // Record top-level module status before optional per-class hook inventories
+    // can fill the bounded capability table in partial/minimal host environments.
     HGRecordCapability(@"module.settings", @{@"module": @"settings",
         @"state": HGSettingsInstalled ? @"installed" : @"unavailable",
         @"reason": HGSettingsInstalled ? @"settings entry available" : @"settings entry preflight failed"});
     HGRecordCapability(@"module.tabbar", @{@"module": @"tabbar",
         @"state": HGTabBarInstalled ? @"installed" : @"unavailable",
         @"reason": HGTabBarInstalled ? @"tab-bar entry available" : @"tab-bar entry preflight failed"});
+    // Advertisement gates have their own class/ABI checks and must not depend
+    // on an optional appearance module. Retrying is safe at the hook boundary.
+    HGInstallAds();
+    HGInstallPlaybackDiagnostics();
+    HGInstallAppearance();
     return HGSettingsInstalled && HGTabBarInstalled;
 }
 
