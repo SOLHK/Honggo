@@ -1021,8 +1021,55 @@ static void HGARefreshLiveCommentEditors(void) {
     }
 }
 
+static void HGAEnsureCommentEditorSubviewHook(UIView *view) {
+    if(!view || HGAOwnView(view))return;
+    Class cls=view.class;
+    if(!cls || cls==UIView.class || cls==UITextView.class || cls==UIScrollView.class)return;
+    NSString *name=NSStringFromClass(cls);
+    if(!name.length || [name hasPrefix:@"NSKVONotifying_"] || [name hasPrefix:@"_UI"])return;
+    static NSMutableSet<NSString *> *hooked;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{ hooked=[NSMutableSet set]; });
+    if([hooked containsObject:name])return;
+    [hooked addObject:name];
+    void (^refreshIfLive)(UIView *)=^(UIView *subview) {
+        if(!NSThread.isMainThread || HGAUpdatingCommentEditors || HGAApplying || !HGALiveCommentEditors.count)return;
+        for(UIView *liveEditor in HGALiveCommentEditors.allObjects) {
+            if(liveEditor.window && !liveEditor.hidden && [subview isDescendantOfView:liveEditor]) {
+                HGARefreshLiveCommentEditors();
+                return;
+            }
+        }
+    };
+    Method layoutM=class_getInstanceMethod(cls,@selector(layoutSubviews));
+    const char *layoutEnc=layoutM ? method_getTypeEncoding(layoutM) : NULL;
+    if(layoutEnc && !strcmp(layoutEnc,"v16@0:8")) {
+        __block IMP origLayout=method_getImplementation(layoutM);
+        IMP layoutRepl=imp_implementationWithBlock(^(UIView *selfView) {
+            ((void (*)(id,SEL))origLayout)(selfView,@selector(layoutSubviews));
+            refreshIfLive(selfView);
+        });
+        IMP installed=HGInstallVerifiedHook(cls,@selector(layoutSubviews),"v16@0:8",layoutRepl,@"appearance");
+        if(installed)origLayout=installed;
+        else imp_removeBlock(layoutRepl);
+    }
+    if([cls isSubclassOfClass:UITextView.class]) {
+        Method contentM=class_getInstanceMethod(cls,@selector(setContentSize:));
+        const char *contentEnc=contentM ? method_getTypeEncoding(contentM) : NULL;
+        if(contentEnc && !strcmp(contentEnc,"v32@0:8{CGSize=dd}16")) {
+            __block IMP origContent=method_getImplementation(contentM);
+            IMP contentRepl=imp_implementationWithBlock(^(UIView *selfView,CGSize size) {
+                ((void (*)(id,SEL,CGSize))origContent)(selfView,@selector(setContentSize:),size);
+                refreshIfLive(selfView);
+            });
+            IMP installed=HGInstallVerifiedHook(cls,@selector(setContentSize:),"v32@0:8{CGSize=dd}16",contentRepl,@"appearance");
+            if(installed)origContent=installed;
+            else imp_removeBlock(contentRepl);
+        }
+    }
+}
+
 static void HGAEnsureCommentEditorKeyboardObserver(UIView *editor) {
-    if(!editor)return;
     static dispatch_once_t once;
     static BOOL refreshPending;
     dispatch_once(&once,^{
@@ -1039,10 +1086,20 @@ static void HGAEnsureCommentEditorKeyboardObserver(UIView *editor) {
             });
             CFRunLoopWakeUp(CFRunLoopGetMain());
         };
-        // Typing re-lays out the host composer (text height, btd_addCorner: mask on
-        // the sliding container, card frame) without a keyboard notification. Re-run
-        // now, next run-loop pass, and after the host's layout/CA commit so the
-        // card keeps its lift and the 8pt glass headroom is not clipped.
+        void (^schedulePostAnimationRefresh)(void)=^{
+            if(!HGALiveCommentEditors.count)return;
+            dispatch_async(dispatch_get_main_queue(),^{ HGARefreshLiveCommentEditors(); });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(150*NSEC_PER_MSEC)),dispatch_get_main_queue(),^{
+                HGARefreshLiveCommentEditors();
+            });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(320*NSEC_PER_MSEC)),dispatch_get_main_queue(),^{
+                HGARefreshLiveCommentEditors();
+            });
+        };
+        // Typing or switching input modes re-lays out the host composer (text height,
+        // btd_addCorner: mask on the sliding container, card frame) without a keyboard
+        // notification. Re-run now, next run-loop pass, and after standard UIKit
+        // animation durations so the card keeps its lift and unclipped corners.
         void (^onTextChange)(NSNotification *)=^(NSNotification *note) {
             if(!NSThread.isMainThread || !HGALiveCommentEditors.count)return;
             UIView *textView=[note.object isKindOfClass:UIView.class] ? note.object : nil;
@@ -1051,13 +1108,15 @@ static void HGAEnsureCommentEditorKeyboardObserver(UIView *editor) {
                 if(textView && [textView isDescendantOfView:liveEditor]){inEditor=YES;break;}
             if(!inEditor)return;
             scheduleRefresh();
-            dispatch_async(dispatch_get_main_queue(),^{ HGARefreshLiveCommentEditors(); });
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(150*NSEC_PER_MSEC)),dispatch_get_main_queue(),^{
-                HGARefreshLiveCommentEditors();
-            });
+            schedulePostAnimationRefresh();
         };
         [nc addObserverForName:UITextViewTextDidBeginEditingNotification object:nil queue:nil usingBlock:onTextChange];
         [nc addObserverForName:UITextViewTextDidChangeNotification object:nil queue:nil usingBlock:onTextChange];
+        [nc addObserverForName:UITextInputCurrentInputModeDidChangeNotification object:nil queue:nil usingBlock:^(__unused NSNotification *note) {
+            if(!NSThread.isMainThread || !HGALiveCommentEditors.count)return;
+            scheduleRefresh();
+            schedulePostAnimationRefresh();
+        }];
         void (^onKeyboardFrame)(NSNotification *)=^(NSNotification *note) {
             void (^apply)(void)=^{
                 NSValue *endVal=note.userInfo[UIKeyboardFrameEndUserInfoKey];
@@ -1073,7 +1132,7 @@ static void HGAEnsureCommentEditorKeyboardObserver(UIView *editor) {
                     }
                 }
                 scheduleRefresh();
-                dispatch_async(dispatch_get_main_queue(),^{ HGARefreshLiveCommentEditors(); });
+                schedulePostAnimationRefresh();
             };
             if(NSThread.isMainThread)apply();
             else dispatch_async(dispatch_get_main_queue(),apply);
@@ -1094,7 +1153,7 @@ static void HGAEnsureCommentEditorKeyboardObserver(UIView *editor) {
         [nc addObserverForName:UIKeyboardWillHideNotification object:nil queue:nil usingBlock:onKeyboardHide];
         [nc addObserverForName:UIKeyboardDidHideNotification object:nil queue:nil usingBlock:onKeyboardHide];
     });
-    [HGALiveCommentEditors addObject:editor];
+    if(editor)[HGALiveCommentEditors addObject:editor];
 }
 
 static CGFloat HGACurrentKeyboardTopInWindow(UIWindow *win) {
@@ -1119,12 +1178,15 @@ static CGFloat HGACurrentKeyboardTopInWindow(UIWindow *win) {
         if(!kw || kw==win || kw.hidden || kw.alpha<0.01)continue;
         NSString *wname=NSStringFromClass(kw.class);
         if(![wname containsString:@"TextEffects"] && ![wname containsString:@"RemoteKeyboard"])continue;
-        for(UIView *node in HGADescendants(kw,48)) {
+        for(UIView *node in HGADescendants(kw,96)) {
             if(node.hidden || node.alpha<0.01)continue;
             NSString *nname=NSStringFromClass(node.class);
             if(![nname containsString:@"KeyboardItemContainer"] &&
                ![nname containsString:@"InputSetHost"] &&
-               ![nname containsString:@"RemoteKeyboardPlaceholder"])continue;
+               ![nname containsString:@"RemoteKeyboardPlaceholder"] &&
+               ![nname containsString:@"KeyboardBackdrop"] &&
+               ![nname containsString:@"KeyboardContainer"] &&
+               ![nname containsString:@"UIKeyboardImpl"])continue;
             CGRect rInKw=[node convertRect:node.bounds toView:kw];
             CGRect rInWin=[win convertRect:rInKw fromWindow:kw];
             if(CGRectGetWidth(rInWin)>=winW*0.70 &&
@@ -1580,6 +1642,9 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
     state.activeInputCard=inputCard;
     state.scrimView=scrim;
     HGAEnsureCommentEditorKeyboardObserver(editor);
+    HGAEnsureCommentEditorSubviewHook(sliding);
+    HGAEnsureCommentEditorSubviewHook(inputCard);
+    HGAEnsureCommentEditorSubviewHook(anchorText);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     if(scrim)HGAComposerClearBackground(state,scrim,UIColor.clearColor);
@@ -1610,7 +1675,9 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
     BOOL dark=(appearance==UIUserInterfaceStyleDark);
     CGFloat cardW=CGRectGetWidth(inputCard.bounds),cardH=CGRectGetHeight(inputCard.bounds);
     CGFloat insetX=12.0,radius=24.0;
-    CGFloat topExtend=cardH>=96.0 ? 8.0 : 4.0;
+    // Keep primaryGlass strictly inside inputCard.bounds (no negative Y overhang)
+    // so host masks or clipsToBounds on inputCard can never slice its top corners.
+    CGRect glassRect=CGRectMake(insetX,0.0,MAX(0,cardW-insetX*2.0),cardH);
 
     if(anchorText)HGAComposerStyleTextView(state,anchorText,dark);
 
@@ -1631,12 +1698,24 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
             }
         }
         CGFloat safeTop=editor.window.safeAreaInsets.top+8.0;
-        CGFloat minLift=(safeTop+topExtend)-CGRectGetMinY(baseCardInWin);
+        CGFloat minLift=safeTop-CGRectGetMinY(baseCardInWin);
         if(liftY<minLift)liftY=MIN(0.0,minLift);
-        if(liftY<-64.0)liftY=-64.0;
+        if(liftY<-88.0)liftY=-88.0;
     }
     HGASetGeometry(inputCard,0,liftY,1.0);
     [state.shiftedViews addObject:inputCard];
+    // Unclip any non-scrolling ancestor container (such as a sticky-top comment
+    // container sitting directly below the shrunk video) that would clip the
+    // lifted glass card at its top or bottom boundary.
+    for(UIView *anc=editor.superview;anc && anc!=editor.window;anc=anc.superview) {
+        if([anc isKindOfClass:UIScrollView.class])continue;
+        CGRect glassInAnc=[inputCard convertRect:glassRect toView:anc];
+        if((anc.clipsToBounds || anc.layer.masksToBounds || anc.layer.mask) &&
+           (CGRectGetMinY(glassInAnc)<CGRectGetMinY(anc.bounds)+1.0 ||
+            CGRectGetMaxY(glassInAnc)>CGRectGetMaxY(anc.bounds)-1.0)) {
+            HGAComposerSetUnclipped(state,anc);
+        }
+    }
     if(anchorText && cardH>=96.0) {
         UIView *textTarget=anchorText;
         while(textTarget.superview && textTarget.superview!=inputCard)textTarget=textTarget.superview;
@@ -1736,7 +1815,6 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
         state.maskedStrip=nil;
     }
 
-    CGRect glassRect=CGRectMake(insetX,-topExtend,MAX(0,cardW-insetX*2.0),cardH+topExtend);
     state.primaryGlass=HGAConfigureComposerMaterial(state.primaryGlass,@"honggo.appearance.comment.editor",
         glassRect,radius,appearance,NO,nil);
     if(state.primaryGlass.superview!=inputCard)[inputCard insertSubview:state.primaryGlass atIndex:0];

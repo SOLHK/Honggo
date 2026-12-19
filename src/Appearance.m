@@ -1470,9 +1470,12 @@ void HGInstallAppearance(void) {
                         }
                     }
                 }
-                if(!wantsTypography && !sheetState)return;
+                UIView *noticeCanvas=(yy.window && HGAppearanceFlag(@"player.hideAIFictionNotice") &&
+                    (yy.hidden || HGANormalizeNoticeText(HGAReadNoticeText(yy))!=nil)) ? HGAPlayerCanvas(yy) : nil;
+                if(!wantsTypography && !sheetState && !noticeCanvas)return;
                 HGAApplying=YES;
                 @try {
+                    if(noticeCanvas)HGAUpdateFictionNotice(noticeCanvas);
                     if(sheetState && HGAVisible(yy))HGAApplySheetLabel(sheetState,(UILabel *)yy);
                     if(wantsTypography)HGAApplyTypography(yy);
                 } @finally { HGAApplying=NO; }
@@ -1686,11 +1689,18 @@ void HGInstallAppearance(void) {
                     SEL sel=NSSelectorFromString(selName);
                     if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v20@0:8B16",NO);
                 }
-                for(NSString *voidSel in @[@"show",@"showKeyboard",@"updateLayout",@"resetInputView"]) {
+                for(NSString *voidSel in @[@"show",@"showKeyboard",@"updateLayout",@"resetInputView",
+                                           @"updateSubViews",@"updateSubviews",@"updateUI",@"refreshUI",
+                                           @"refreshLayout",@"updateInputViewLayout",@"updateInputHeight",
+                                           @"adjustInputViewHeight"]) {
                     SEL sel=NSSelectorFromString(voidSel);
                     if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v16@0:8",NO);
                 }
-                for(NSString *noteSel in @[@"keyboardWillShow:",@"keyboardWillChangeFrame:",@"keyboardWillHide:",@"textViewDidChange:"]) {
+                for(NSString *noteSel in @[@"keyboardWillShow:",@"keyboardDidShow:",
+                                           @"keyboardWillChangeFrame:",@"keyboardDidChangeFrame:",
+                                           @"keyboardWillHide:",@"keyboardDidHide:",
+                                           @"textViewDidBeginEditing:",@"textViewDidChange:",
+                                           @"textViewDidEndEditing:",@"textViewDidChangeSelection:"]) {
                     SEL sel=NSSelectorFromString(noteSel);
                     if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v24@0:8@16",NO);
                 }
@@ -2324,6 +2334,7 @@ void HGInstallAppearance(void) {
             }
         });
         HGAInstallLandscapeLoadFailureDiagnostic();
+        HGAEnsureCommentEditorKeyboardObserver(nil);
         static dispatch_once_t once;
         dispatch_once(&once, ^{
             HGAInstallAppSwitchHUDs();

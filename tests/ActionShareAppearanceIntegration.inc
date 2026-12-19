@@ -605,13 +605,13 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     [root addSubview:popupEditor];Layout(popupEditor);
     UIVisualEffectView *detachedCardGlass=(id)Find(inputCard,@"honggo.appearance.comment.editor");
     Check(detachedCardGlass && fabs(CGRectGetMinX(detachedCardGlass.frame)-12)<0.01 &&
-        fabs(CGRectGetMinY(detachedCardGlass.frame)+8)<0.01 &&
-        fabs(CGRectGetWidth(detachedCardGlass.frame)-(width-24))<0.01 && fabs(CGRectGetHeight(detachedCardGlass.frame)-172)<0.01 &&
+        fabs(CGRectGetMinY(detachedCardGlass.frame))<0.01 &&
+        fabs(CGRectGetWidth(detachedCardGlass.frame)-(width-24))<0.01 && fabs(CGRectGetHeight(detachedCardGlass.frame)-164)<0.01 &&
         fabs(inputCard.transform.ty+16)<0.01 && fabs(textBox.transform.ty-4)<0.01 &&
         !popupEditor.clipsToBounds && !slidingBox.clipsToBounds && !inputCard.clipsToBounds &&
         [slidingBox.backgroundColor isEqual:UIColor.clearColor] && [inputCard.backgroundColor isEqual:UIColor.clearColor] &&
         [textBox.backgroundColor isEqual:UIColor.clearColor] && [editorScrim.backgroundColor isEqual:UIColor.clearColor],
-        @"popup comment editor detaches unclipped with 8pt top glass headroom and 16pt keyboard separation");
+        @"popup comment editor detaches unclipped inside inputCard bounds with 16pt keyboard separation");
     HGAppearanceSet(@"panels.commentInputMaterial",@"blur",nil);Layout(popupEditor);Layout(detachedCardGlass);
     Check([[detachedCardGlass valueForKey:@"style"] isEqual:expectedBarBlurStyle],
         @"detached popup comment editor switches between liquid glass and frosted glass");
@@ -640,8 +640,8 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     [root addSubview:directEditor];Layout(directEditor);
     UIVisualEffectView *directGlass=(id)Find(directCard,@"honggo.appearance.comment.editor");
     Check(directGlass && fabs(CGRectGetMinX(directGlass.frame)-12)<0.01 &&
-        fabs(CGRectGetMinY(directGlass.frame)+4)<0.01 &&
-        fabs(CGRectGetWidth(directGlass.frame)-(width-24))<0.01 && fabs(CGRectGetHeight(directGlass.frame)-64)<0.01 &&
+        fabs(CGRectGetMinY(directGlass.frame))<0.01 &&
+        fabs(CGRectGetWidth(directGlass.frame)-(width-24))<0.01 && fabs(CGRectGetHeight(directGlass.frame)-60)<0.01 &&
         fabs(directCard.transform.ty+16)<0.01 && [directCard.backgroundColor isEqual:UIColor.clearColor] &&
         [textWrap.backgroundColor isEqual:UIColor.clearColor] && [directText.backgroundColor isEqual:UIColor.clearColor],
         @"7.4.7 detached comment editor anchored on UITextView floats 16pt above keyboard even when inputCard is 60pt");
@@ -771,14 +771,15 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
         [sibText.textColor isEqual:UIColor.whiteColor] &&
         [sibText.placeholderColor isEqual:[UIColor colorWithWhite:1.0 alpha:0.60]] &&
         phBright && [sibIcon.tintColor isEqual:UIColor.whiteColor] &&
-        fabs(CGRectGetMinY(sibEditorGlass.frame)+8.0)<0.01 &&
+        fabs(CGRectGetMinY(sibEditorGlass.frame))<0.01 &&
+        fabs(CGRectGetHeight(sibEditorGlass.frame)-164.0)<0.01 &&
         fabs(CGRectGetMaxY(sibCardWin)-(kbTop-16.0))<0.5 &&
         CGRectGetMinX(sibInnerRight.frame)>=25.5 &&
         CGRectGetMaxX(sibSendBtn.frame)<=width-27.5 &&
         CGRectGetMinX(sibEmojiStrip.frame)>=12.0 &&
         CGRectGetMaxX(sibEmojiStrip.frame)<=width-12.0;
     UIView *hitTopText=[sibEditor hitTest:CGPointMake(width*0.5,kbTop-156.0) withEvent:nil];
-    UIView *hitHeadroom=[sibEditor hitTest:CGPointMake(width*0.5,kbTop-184.0) withEvent:nil];
+    UIView *hitHeadroom=[sibEditor hitTest:CGPointMake(width*0.5,kbTop-176.0) withEvent:nil];
     UIView *hitOutside=[sibEditor hitTest:CGPointMake(width*0.5,120.0) withEvent:nil];
     UIView *hitKbGap=[sibEditor hitTest:CGPointMake(width*0.5,kbTop-8.0) withEvent:nil];
     BOOL sibHitTestClean=(hitTopText==sibText || [hitTopText isDescendantOfView:sibText]) &&
@@ -797,19 +798,27 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
         CGRectGetMaxX(sibSendBtn.frame)<=width-27.5 &&
         CGRectGetMinX(sibEmojiStrip.frame)>=12.0 &&
         CGRectGetMaxX(sibEmojiStrip.frame)<=width-12.0;
-    // 1.9.3 regression: typing makes the host re-layout the composer (card transform
-    // reset, btd_addCorner: mask re-applied on slidingBox) without any keyboard
-    // notification, which clipped the 8pt glass headroom and dropped the 16pt lift.
+    // 1.9.3/1.9.4 regression: typing makes the host re-layout the composer (card
+    // transform reset, btd_addCorner: mask re-applied on slidingBox) via either
+    // UITextViewTextDidChangeNotification or FQCWTextView subview layout without
+    // any keyboard notification.
     sibSliding.layer.mask=hostTopCornerMask;
     sibCard.transform=CGAffineTransformIdentity;
     sibText.text=@"123";
     [NSNotificationCenter.defaultCenter postNotificationName:UITextViewTextDidChangeNotification object:sibText];
     CGRect sibCardWinTyped=[sibCard convertRect:sibCard.bounds toView:root.window];
     BOOL sibTypingClean=sibSliding.layer.mask==nil && !sibSliding.layer.masksToBounds &&
-        fabs(CGRectGetMinY(sibEditorGlass.frame)+8.0)<0.01 &&
+        fabs(CGRectGetMinY(sibEditorGlass.frame))<0.01 &&
         fabs(CGRectGetMaxY(sibCardWinTyped)-(kbTop-16.0))<0.5;
-    if(!sibTypingClean)NSLog(@"COMMENT_TYPING mask=%@ card=%@ kbTop=%.1f",sibSliding.layer.mask,
-        NSStringFromCGRect(sibCardWinTyped),kbTop);
+    // Also verify FQCWTextView subview layout alone restores unclipped lift.
+    sibSliding.layer.mask=hostTopCornerMask;
+    sibCard.transform=CGAffineTransformIdentity;
+    [sibText setNeedsLayout];[sibText layoutIfNeeded];
+    CGRect sibCardWinRelayout=[sibCard convertRect:sibCard.bounds toView:root.window];
+    sibTypingClean &= sibSliding.layer.mask==nil && !sibSliding.layer.masksToBounds &&
+        fabs(CGRectGetMaxY(sibCardWinRelayout)-(kbTop-16.0))<0.5;
+    if(!sibTypingClean)NSLog(@"COMMENT_TYPING mask=%@ card=%@ relayout=%@ kbTop=%.1f",sibSliding.layer.mask,
+        NSStringFromCGRect(sibCardWinTyped),NSStringFromCGRect(sibCardWinRelayout),kbTop);
     sibAfterKeyboardClean &= sibTypingClean;
     HGAppearanceSet(@"panels.commentDetachedInput",@NO,nil);Layout(sibEditor);
     CGFloat phRestoredWhite=0,phRestoredAlpha=0;
@@ -827,6 +836,31 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     [sibTransition removeFromSuperview];
     Check(sibInitialClean && sibHitTestClean && sibAfterKeyboardClean && sibRestored,
         @"sibling detached comment editor strips host CAShapeLayer masks, maintains 16pt keyboard clearance, routes lifted hit-tests to UITextView, inherits Dark sheet ink/icons, and restores cleanly");
+
+    // 1.9.4 regression: detached editor mounted inside a clipped sticky-top comment
+    // container (>420pt tall) below the shrunk video unclips that ancestor when the
+    // lifted glass card crosses its top edge and restores clipsToBounds when disabled.
+    UIView *stickyHost=[[UIView alloc] initWithFrame:CGRectMake(0,kbTop-148.0,width,rootH-(kbTop-148.0))];
+    stickyHost.clipsToBounds=YES;
+    FQCShortVideoNewEditorView *stickyEditor=[[FQCShortVideoNewEditorView alloc] initWithFrame:stickyHost.bounds];
+    UIView *stickyCard=[[UIView alloc] initWithFrame:CGRectMake(0,0,width,164)];
+    stickyCard.clipsToBounds=YES;
+    FQCWTextView *stickyText=[[FQCWTextView alloc] initWithFrame:CGRectMake(16,12,width-32,56)];
+    [stickyCard addSubview:stickyText];[stickyEditor addSubview:stickyCard];
+    [stickyHost addSubview:stickyEditor];[root addSubview:stickyHost];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillShowNotification object:nil
+        userInfo:@{UIKeyboardFrameEndUserInfoKey:[NSValue valueWithCGRect:kbScreen]}];
+    Layout(stickyEditor);
+    BOOL stickyUnclipped=!stickyHost.clipsToBounds && !stickyHost.layer.masksToBounds &&
+        !stickyCard.clipsToBounds && Find(stickyCard,@"honggo.appearance.comment.editor")!=nil;
+    HGAppearanceSet(@"panels.commentDetachedInput",@NO,nil);Layout(stickyEditor);
+    BOOL stickyRestored=stickyHost.clipsToBounds && stickyCard.clipsToBounds &&
+        Find(stickyCard,@"honggo.appearance.comment.editor")==nil;
+    HGAppearanceSet(@"panels.commentDetachedInput",@YES,nil);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardDidHideNotification object:nil];
+    [stickyHost removeFromSuperview];
+    Check(stickyUnclipped && stickyRestored,
+        @"detached comment editor unclips tall sticky-top ancestor containers when lifted above their top edge and restores clipping cleanly");
 
     // iPad landscape split-view comment panel ([790, 0, 390, 820] inside 1180x820 window,
     // hosted by FQVSplitViewBackgroundViewController -> FQVSplitSecondaryViewController without FQVTransitionView):

@@ -1989,41 +1989,201 @@ static NSArray<NSString *> *HGACommentRows(void) {
         @"FQCShortVideoCommentReplyCell",@"FQCShortVideoCommentSectionFooterView",
         @"FQCShortVideoCommentSeriesIntroCell"];
 }
+static void HGAUpdateFictionNotice(UIView *canvas);
 #include "AppearanceShare.inc"
 #include "AppearancePlayerControls.inc"
 #include "AppearancePageChrome.inc"
 #include "AppearanceChromeGeometry.inc"
 #include "AppearanceLandscapeChrome.inc"
 
-// Limit the preference to the separate left-edge disclosure inside a playback
-// canvas. Episode titles, subtitles and the top filing number can also say AI.
+static NSString *HGAReadNoticeText(UIView *node) {
+    if([node isKindOfClass:UILabel.class]) {
+        UILabel *label=(UILabel *)node;
+        return label.attributedText.string ?: label.text;
+    }
+    if([node isKindOfClass:UIButton.class]) {
+        UIButton *button=(UIButton *)node;
+        return button.currentAttributedTitle.string ?: button.currentTitle;
+    }
+    if(HGAIsYYLabel(node)) {
+        NSAttributedString *rich=HGAGetRichText(node);
+        if(rich.length)return rich.string;
+        id raw=HGReadObjectGetter(node,"text");
+        if([raw isKindOfClass:NSString.class])return raw;
+        return nil;
+    }
+    NSString *clsName=NSStringFromClass(node.class);
+    if([clsName containsString:@"Label"]) {
+        id layout=HGReadObjectGetter(node,"textLayout");
+        id lt=layout ? HGReadObjectGetter(layout,"text") : nil;
+        if([lt isKindOfClass:NSAttributedString.class] && [(NSAttributedString *)lt length]>0)
+            return ((NSAttributedString *)lt).string;
+        id attr=HGReadObjectGetter(node,"attributedText");
+        if([attr isKindOfClass:NSAttributedString.class] && [(NSAttributedString *)attr length]>0)
+            return ((NSAttributedString *)attr).string;
+        id raw=HGReadObjectGetter(node,"text");
+        if([raw isKindOfClass:NSString.class] && [(NSString *)raw length]>0)return raw;
+    }
+    return nil;
+}
+
+static NSString *HGANormalizeNoticeText(NSString *raw) {
+    if(!raw.length || raw.length>96)return nil;
+    if(![raw containsString:@"虚"] && ![raw containsString:@"演"] &&
+       ![raw containsString:@"声明"] && ![raw containsString:@"AI"] &&
+       ![raw containsString:@"ai"] && ![raw containsString:@"Ai"] &&
+       ![raw containsString:@"aI"])return nil;
+    return [[raw.lowercaseString componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+        componentsJoinedByString:@""];
+}
+
+static BOOL HGAIsVerticalFictionNoticeText(NSString *norm) {
+    if(norm.length<4 || norm.length>60)return NO;
+    if([norm containsString:@"备字"] || [norm containsString:@"备案"])return NO;
+    BOOL fiction=[norm containsString:@"虚构"] || [norm containsString:@"剧情演绎"] ||
+        [norm containsString:@"ai生成"] || [norm containsString:@"由ai"];
+    return fiction && ([norm containsString:@"剧情"] || [norm containsString:@"ai"] ||
+        [norm containsString:@"声明"] || [norm containsString:@"演绎"]);
+}
+
+static BOOL HGAIsHorizontalAINoticeText(NSString *norm) {
+    if(norm.length<4 || norm.length>60)return NO;
+    if([norm containsString:@"备字"] || [norm containsString:@"备案"])return NO;
+    if([norm containsString:@"作者声明"]) {
+        return [norm containsString:@"ai"] || [norm containsString:@"虚构"] ||
+            [norm containsString:@"演绎"] || [norm containsString:@"生成"] ||
+            [norm containsString:@"娱乐"];
+    }
+    if([norm containsString:@"第"] && [norm containsString:@"集"])return NO;
+    if([norm containsString:@"内容由ai生成"] || [norm containsString:@"由ai生成"] ||
+       [norm containsString:@"ai生成内容"] || [norm containsString:@"包含ai生成"] ||
+       [norm containsString:@"疑似ai生成"] || [norm containsString:@"ai辅助生成"] ||
+       [norm containsString:@"本剧由ai"] || [norm containsString:@"画面由ai"] ||
+       [norm containsString:@"剧情由ai"])return YES;
+    if(([norm containsString:@"虚构演绎"] || [norm containsString:@"纯属虚构"] ||
+        [norm containsString:@"剧情虚构"]) &&
+       ([norm containsString:@"剧情"] || [norm containsString:@"ai"] ||
+        [norm containsString:@"声明"] || [norm containsString:@"娱乐"] ||
+        [norm containsString:@"内容"] || [norm containsString:@"生成"]))return YES;
+    return NO;
+}
+
+static BOOL HGAIsLeftInfoContainerDescendant(UIView *node,UIView *canvas) {
+    Class leftCls=objc_lookUpClass("FQVShortVideoBaseLeftContainerView");
+    Class infoCls=objc_lookUpClass("FQVShortVideoBaseInfoView");
+    Class singleCls=objc_lookUpClass("SSShortVideoSingleSeriesInfoLeftContainerView");
+    Class outterCls=objc_lookUpClass("SSShortVideoOutterSeriesLeftContainerView");
+    for(UIView *cur=node;cur;cur=cur.superview) {
+        if((leftCls && [cur isKindOfClass:leftCls]) ||
+           (infoCls && [cur isKindOfClass:infoCls]) ||
+           (singleCls && [cur isKindOfClass:singleCls]) ||
+           (outterCls && [cur isKindOfClass:outterCls]))return YES;
+        if(cur==canvas)break;
+    }
+    return NO;
+}
+
+static UIView *HGAFindHorizontalNoticeTarget(UIView *textNode,UIView *canvas) {
+    Class leftCls=objc_lookUpClass("FQVShortVideoBaseLeftContainerView");
+    Class infoCls=objc_lookUpClass("FQVShortVideoBaseInfoView");
+    Class ctrlCls=objc_lookUpClass("FQVShortVideoVPlayerControlView");
+    Class cellCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
+    UIView *target=textNode;
+    NSUInteger depth=0;
+    for(UIView *cand=textNode.superview;cand && cand!=canvas && depth<3;cand=cand.superview,depth++) {
+        if(CGRectGetHeight(cand.bounds)>44.0 || CGRectGetHeight(cand.bounds)<=0.5)break;
+        if([cand isKindOfClass:UIScrollView.class] ||
+           [cand isKindOfClass:UICollectionViewCell.class] ||
+           [cand isKindOfClass:UITableViewCell.class] ||
+           (leftCls && [cand isKindOfClass:leftCls]) ||
+           (infoCls && [cand isKindOfClass:infoCls]) ||
+           (ctrlCls && [cand isKindOfClass:ctrlCls]) ||
+           (cellCls && [cand isKindOfClass:cellCls]))break;
+        BOOL hasOtherText=NO;
+        for(UIView *desc in HGADescendants(cand,24)) {
+            if(desc==cand || desc==textNode || [desc isDescendantOfView:textNode] ||
+               [textNode isDescendantOfView:desc])continue;
+            if([desc isKindOfClass:UILabel.class] && [desc.superview isKindOfClass:UIButton.class])continue;
+            NSString *otherRaw=HGAReadNoticeText(desc);
+            if(!otherRaw.length)continue;
+            NSString *trimmed=[otherRaw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if(!trimmed.length)continue;
+            NSString *otherNorm=HGANormalizeNoticeText(trimmed);
+            if(!otherNorm || !HGAIsHorizontalAINoticeText(otherNorm)) {
+                hasOtherText=YES;
+                break;
+            }
+        }
+        if(hasOtherText)break;
+        target=cand;
+    }
+    return target;
+}
+
+// Hide both the vertical left-edge fiction disclosure and the bottom-left
+// horizontal AI author declaration (e.g. "ⓘ 作者声明：内容由AI生成") inside a
+// playback canvas while preserving titles, synopses and top filing numbers.
 static void HGAUpdateFictionNotice(UIView *canvas) {
-    static char hiddenLabelsKey;
-    NSHashTable<UILabel *> *previous=objc_getAssociatedObject(canvas,&hiddenLabelsKey);
+    if(!canvas)return;
+    static char hiddenViewsKey;
+    NSHashTable<UIView *> *previous=objc_getAssociatedObject(canvas,&hiddenViewsKey);
     BOOL enabled=canvas.window && HGAppearanceEnabled() && HGAppearanceFlag(@"player.hideAIFictionNotice");
     if(!previous && !enabled)return;
-    NSHashTable<UILabel *> *matched=nil;
+    NSHashTable<UIView *> *matched=nil;
     if(enabled) {
-        for(UIView *node in HGADescendants(canvas,512)) {
-            if(![node isKindOfClass:UILabel.class])continue;
-            if(CGRectGetHeight(node.bounds)<=CGRectGetWidth(node.bounds))continue;
-            UILabel *label=(UILabel *)node;
-            NSString *text=label.attributedText.string ?: label.text;
-            if(![text containsString:@"虚"] && ![text containsString:@"演"])continue;
-            text=[[text.lowercaseString componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsJoinedByString:@""];
-            BOOL fiction=[text containsString:@"虚构"] || [text containsString:@"剧情演绎"];
-            if(!fiction || (![text containsString:@"剧情"] && ![text containsString:@"ai"]))continue;
-            CGRect rect=[label convertRect:label.bounds toView:canvas];
-            if(CGRectGetMaxX(rect)>CGRectGetMinX(canvas.bounds)+CGRectGetWidth(canvas.bounds)*0.20 ||
-               CGRectGetHeight(rect)<=CGRectGetWidth(rect))continue;
+        for(UIView *node in HGADescendants(canvas,1024)) {
+            BOOL isLabel=[node isKindOfClass:UILabel.class];
+            BOOL isButton=[node isKindOfClass:UIButton.class];
+            BOOL isYY=HGAIsYYLabel(node);
+            BOOL isCustomLabel=(!isLabel && !isButton && !isYY &&
+                [NSStringFromClass(node.class) containsString:@"Label"]);
+            if(!isLabel && !isButton && !isYY && !isCustomLabel)continue;
+            if(isLabel && [node.superview isKindOfClass:UIButton.class])continue;
+            if(CGRectIsEmpty(node.bounds))continue;
+            NSString *norm=HGANormalizeNoticeText(HGAReadNoticeText(node));
+            if(!norm.length)continue;
+            CGRect rect=[node convertRect:node.bounds toView:canvas];
+            if(CGRectIsEmpty(rect))continue;
+            BOOL matchedVertical=(CGRectGetHeight(rect)>CGRectGetWidth(rect) &&
+                CGRectGetMaxX(rect)<=CGRectGetMinX(canvas.bounds)+CGRectGetWidth(canvas.bounds)*0.20 &&
+                HGAIsVerticalFictionNoticeText(norm));
+            BOOL matchedHorizontal=NO;
+            if(!matchedVertical && CGRectGetWidth(rect)>=CGRectGetHeight(rect) &&
+               CGRectGetHeight(rect)<=44.0 && HGAIsHorizontalAINoticeText(norm)) {
+                BOOL inLeftInfo=HGAIsLeftInfoContainerDescendant(node,canvas);
+                BOOL lowerLeft=(CGRectGetMinY(rect)>=CGRectGetMinY(canvas.bounds)+CGRectGetHeight(canvas.bounds)*0.35 &&
+                    CGRectGetMinX(rect)<=CGRectGetMinX(canvas.bounds)+CGRectGetWidth(canvas.bounds)*0.35);
+                matchedHorizontal=(inLeftInfo || lowerLeft);
+            }
+            if(!matchedVertical && !matchedHorizontal)continue;
             if(!matched)matched=[NSHashTable weakObjectsHashTable];
-            [matched addObject:label];
-            HGASetHidden(label,YES);
+            if(matchedVertical) {
+                [matched addObject:node];
+                HGASetHidden(node,YES);
+            } else {
+                UIView *target=HGAFindHorizontalNoticeTarget(node,canvas);
+                [matched addObject:target];
+                HGASetHidden(target,YES);
+                if(target==node && node.superview) {
+                    CGRect nf=node.frame;
+                    for(UIView *sib in node.superview.subviews) {
+                        if(sib==node || HGAOwnView(sib) || ![sib isKindOfClass:UIImageView.class])continue;
+                        CGRect sf=sib.frame;
+                        CGFloat sw=CGRectGetWidth(sf),sh=CGRectGetHeight(sf);
+                        CGFloat gap=CGRectGetMinX(nf)-CGRectGetMaxX(sf);
+                        if(sw>=6.0 && sw<=26.0 && sh>=6.0 && sh<=26.0 &&
+                           gap>=-4.0 && gap<=14.0 && fabs(CGRectGetMidY(sf)-CGRectGetMidY(nf))<=6.0) {
+                            [matched addObject:sib];
+                            HGASetHidden(sib,YES);
+                        }
+                    }
+                }
+            }
         }
     }
-    for(UILabel *label in previous)
-        if(![matched containsObject:label])HGASetHidden(label,NO);
-    if(matched || previous)objc_setAssociatedObject(canvas,&hiddenLabelsKey,matched,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for(UIView *view in previous)
+        if(![matched containsObject:view])HGASetHidden(view,NO);
+    if(matched || previous)objc_setAssociatedObject(canvas,&hiddenViewsKey,matched,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static void HGAPadInvokeVoidIfPresent(id target,const char *selectorName) {
@@ -4095,10 +4255,12 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
             return;
         }
         if([view isKindOfClass:objc_lookUpClass("FQVShortVideoVPlayerSingleSeriesControlView")]) {
+            HGAUpdateFictionNotice(HGAPlayerCanvas(view) ?: view);
             HGAApplyTypography(view);
             HGRefreshVideoBackdropForPlayer(view);return;
         }
         if([view isKindOfClass:objc_lookUpClass("FQVShortVideoBaseInfoView")]) {
+            HGAUpdateFictionNotice(HGAPlayerCanvas(view) ?: view);
             HGAApplyTypography(view);
         }
         if(HGIsAlbumDetailControl(view)) HGRefreshVideoBackdropForPlayer(view);

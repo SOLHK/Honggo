@@ -18,6 +18,8 @@ static const CGFloat HGAChannelRailHeight=38;
 API_AVAILABLE(ios(26.0))
 @interface HGAHeaderGlassChannels : UIControl <HGAHeaderSelecting>
 @property(nonatomic,copy) NSArray<UIButton *> *buttons;
+@property(nonatomic,copy) NSArray<NSNumber *> *slotWidths;
+@property(nonatomic,strong) UIView *buttonRow;
 @property(nonatomic,strong) UIView *railSurface;
 @property(nonatomic,strong) HGAAppearanceMaterial *rail;
 @property(nonatomic) HGASelectionColorMode selectionColor;
@@ -44,10 +46,9 @@ API_AVAILABLE(ios(26.0))
         _rail.userInteractionEnabled=NO;
         _rail.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
         [_railSurface addSubview:_rail];
-        UIStackView *row=[[UIStackView alloc] initWithFrame:self.bounds];
-        row.distribution=UIStackViewDistributionFillEqually;
-        row.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-        [self addSubview:row];
+        _buttonRow=[[UIView alloc] initWithFrame:self.bounds];
+        _buttonRow.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        [self addSubview:_buttonRow];
         NSMutableArray *buttons=[NSMutableArray arrayWithCapacity:titles.count];
         for (NSUInteger index=0;index<titles.count;index++) {
             UIButton *button=[UIButton buttonWithType:UIButtonTypeCustom];
@@ -59,15 +60,53 @@ API_AVAILABLE(ios(26.0))
             button.titleLabel.font=[UIFont systemFontOfSize:HGAChannelTitleSize weight:UIFontWeightMedium];
             button.titleLabel.lineBreakMode=NSLineBreakByClipping;
             [button addTarget:self action:@selector(choose:) forControlEvents:UIControlEventPrimaryActionTriggered];
-            [row addArrangedSubview:button];
+            [_buttonRow addSubview:button];
             [buttons addObject:button];
         }
         _buttons=[buttons copy];
     }
     return self;
 }
+- (void)setSlotWidths:(NSArray<NSNumber *> *)slotWidths {
+    if (_slotWidths==slotWidths || [_slotWidths isEqualToArray:slotWidths]) return;
+    _slotWidths=[slotWidths copy];
+    [self setNeedsLayout];
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
+    CGRect bounds=self.bounds;
+    if (!CGRectEqualToRect(self.buttonRow.frame,bounds)) self.buttonRow.frame=bounds;
+    NSUInteger count=self.buttons.count;
+    if (count>0 && !CGRectIsEmpty(bounds)) {
+        CGFloat totalW=CGRectGetWidth(bounds), h=CGRectGetHeight(bounds);
+        BOOL rtl=self.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;
+        BOOL useWeights=self.slotWidths.count==count;
+        CGFloat weightSum=0;
+        if (useWeights) {
+            for (NSNumber *w in self.slotWidths) {
+                CGFloat v=w.doubleValue;
+                if (!isfinite(v) || v<=0) { useWeights=NO; break; }
+                weightSum+=v;
+            }
+            if (weightSum<=0) useWeights=NO;
+        }
+        CGFloat cursor=rtl ? totalW : 0;
+        for (NSUInteger i=0;i<count;i++) {
+            CGFloat w;
+            if (i+1==count) {
+                w=rtl ? cursor : MAX(0,totalW-cursor);
+            } else if (useWeights) {
+                w=totalW*(self.slotWidths[i].doubleValue/weightSum);
+            } else {
+                w=totalW/(CGFloat)count;
+            }
+            CGFloat x=rtl ? MAX(0,cursor-w) : cursor;
+            CGRect target=CGRectMake(x,0,MAX(0,w),h);
+            UIButton *button=self.buttons[i];
+            if (!CGRectEqualToRect(button.frame,target)) button.frame=target;
+            cursor=rtl ? x : (x+w);
+        }
+    }
     if(self.window && ![self.rail.style isEqual:@"solid"]) {
         if(self.rail.overrideUserInterfaceStyle!=UIUserInterfaceStyleDark)
             self.rail.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
@@ -142,6 +181,7 @@ API_AVAILABLE(ios(26.0))
 @property(nonatomic,weak) UICollectionView *channelCollection;
 @property(nonatomic,copy) NSArray<NSNumber *> *channelIndices;
 @property(nonatomic,copy) NSArray<NSString *> *channelTitles;
+@property(nonatomic,copy) NSArray<NSNumber *> *channelSlotWidths;
 @property(nonatomic,weak) UIPanGestureRecognizer *observedPagePan;
 @property(nonatomic) BOOL scrubbingRail;
 @property(nonatomic) BOOL railDragging;
@@ -300,9 +340,21 @@ static UIViewController *HGAHeaderToolOwner(UIView *source,SEL selector) {
             if(CGRectGetWidth(button.bounds)>0)return [button convertRect:button.bounds toView:control];
         }
     }
-    CGFloat slot=CGRectGetWidth(control.bounds)/self.channelIndices.count;
-    NSUInteger physical=control.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft ?
-        self.channelIndices.count-1-index : index;
+    NSUInteger count=self.channelIndices.count;
+    BOOL rtl=control.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;
+    if (self.channelSlotWidths.count==count && index<count) {
+        CGFloat sum=0;
+        for (NSNumber *w in self.channelSlotWidths) sum+=MAX(0,w.doubleValue);
+        if (sum>0) {
+            CGFloat totalW=CGRectGetWidth(control.bounds), offset=0;
+            for (NSUInteger i=0;i<index;i++) offset+=totalW*(MAX(0,self.channelSlotWidths[i].doubleValue)/sum);
+            CGFloat slotW=totalW*(MAX(0,self.channelSlotWidths[index].doubleValue)/sum);
+            CGFloat x=rtl ? (CGRectGetMaxX(control.bounds)-offset-slotW) : (CGRectGetMinX(control.bounds)+offset);
+            return CGRectMake(x,CGRectGetMinY(control.bounds),slotW,CGRectGetHeight(control.bounds));
+        }
+    }
+    CGFloat slot=count>0 ? CGRectGetWidth(control.bounds)/count : 0;
+    NSUInteger physical=rtl ? count-1-index : index;
     return CGRectMake(CGRectGetMinX(control.bounds)+physical*slot,CGRectGetMinY(control.bounds),slot,CGRectGetHeight(control.bounds));
 }
 - (CGFloat)segmentAtX:(CGFloat)x {
@@ -1756,6 +1808,7 @@ static void HGARemoveHeaderChannelControl(HGAHeaderInsetState *state) {
     state.channelCollection=nil;
     state.channelIndices=nil;
     state.channelTitles=nil;
+    state.channelSlotWidths=nil;
 }
 
 static BOOL HGAApplyHeaderChannelControl(UIView *header,HGAHeaderInsetState *state,CGRect frame,NSString *style,BOOL glassSelection,HGASelectionColorMode selectionColor) {
@@ -1795,21 +1848,50 @@ static BOOL HGAApplyHeaderChannelControl(UIView *header,HGAHeaderInsetState *sta
         HGARemoveHeaderChannelControl(state);
         return NO;
     }
-    // Size the replacement from the model. Reused or partially clipped host
-    // cells can report different extents while the feed scrolls.
+    // Size each channel slot from its own rendered title width so every
+    // resting lens (slot inset by 4pt per side) encloses its label with equal
+    // horizontal breathing room, whether two characters ("漫剧") or three ("真人剧").
+    // Two short titles keep the compact 48pt/slot (96pt) rail; rails with
+    // three-character titles or 3+ channels reserve 22pt slot overhead (7pt lens
+    // padding per side), compressing excess padding evenly when space is tight.
     NSDictionary *ink=@{NSFontAttributeName:[UIFont systemFontOfSize:HGAChannelTitleSize weight:UIFontWeightSemibold]};
-    // The resting lens is the slot inset by 4pt per side. Reserve 8pt of
-    // lens padding around the widest semibold title so three-character
-    // channels (e.g. 真人剧) stay inside the selected pill like two-character
-    // ones. Narrow headers fall back to the tight fit before giving up.
-    CGFloat widestTitle=0;
-    for (NSString *title in items) widestTitle=MAX(widestTitle,ceil([title sizeWithAttributes:ink].width));
-    CGFloat slotWidth=MAX(48,widestTitle+16);
-    CGFloat width=slotWidth*visibleCount;
-    if (width>CGRectGetWidth(frame)) {
-        CGFloat fitted=floor(CGRectGetWidth(frame)/visibleCount);
-        slotWidth=MAX(MAX(48,widestTitle+6),fitted);
-        width=slotWidth*visibleCount;
+    NSMutableArray<NSNumber *> *titleWidths=[NSMutableArray arrayWithCapacity:visibleCount];
+    BOOL hasWideTitle=NO;
+    for (NSString *title in items) {
+        CGFloat tw=ceil([title sizeWithAttributes:ink].width);
+        if (tw>36.0) hasWideTitle=YES;
+        [titleWidths addObject:@(tw)];
+    }
+    CGFloat desiredOverhead=(visibleCount==2 && !hasWideTitle) ? 16.0 : 22.0;
+    CGFloat minOverhead=14.0;
+    NSMutableArray<NSNumber *> *slotWidths=[NSMutableArray arrayWithCapacity:visibleCount];
+    CGFloat width=0, minTotalWidth=0;
+    for (NSUInteger i=0;i<visibleCount;i++) {
+        CGFloat tw=titleWidths[i].doubleValue;
+        CGFloat desired=MAX(48.0,tw+desiredOverhead);
+        CGFloat minSlot=MAX(42.0,tw+minOverhead);
+        [slotWidths addObject:@(desired)];
+        width+=desired;
+        minTotalWidth+=minSlot;
+    }
+    CGFloat maxAvailable=floor(CGRectGetWidth(frame));
+    if (width>maxAvailable) {
+        if (minTotalWidth>maxAvailable) {
+            HGARemoveHeaderChannelControl(state);
+            return NO;
+        }
+        CGFloat extraBudget=maxAvailable-minTotalWidth;
+        CGFloat desiredExtra=width-minTotalWidth;
+        CGFloat ratio=desiredExtra>0 ? MIN(1.0,MAX(0.0,extraBudget/desiredExtra)) : 0.0;
+        width=0;
+        for (NSUInteger i=0;i<visibleCount;i++) {
+            CGFloat tw=titleWidths[i].doubleValue;
+            CGFloat desired=MAX(48.0,tw+desiredOverhead);
+            CGFloat minSlot=MAX(42.0,tw+minOverhead);
+            CGFloat fitted=floor(minSlot+(desired-minSlot)*ratio);
+            slotWidths[i]=@(fitted);
+            width+=fitted;
+        }
     }
     if (width>CGRectGetWidth(frame)) {
         HGARemoveHeaderChannelControl(state);
@@ -1830,6 +1912,7 @@ static BOOL HGAApplyHeaderChannelControl(UIView *header,HGAHeaderInsetState *sta
             if (useGlass || glassSelection || selectionColor!=HGASelectionColorDefault) {
                 HGAHeaderGlassChannels *glassControl=[[HGAHeaderGlassChannels alloc] initWithTitles:items material:controlStyle];
                 glassControl.selectionColor=selectionColor;
+                glassControl.slotWidths=slotWidths;
                 control=glassControl;
                 glassButtons=glassControl.buttons;
             }
@@ -1838,6 +1921,8 @@ static BOOL HGAApplyHeaderChannelControl(UIView *header,HGAHeaderInsetState *sta
             UISegmentedControl *segments=[[UISegmentedControl alloc] initWithItems:items];
             [segments setTitleTextAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:HGAChannelTitleSize weight:UIFontWeightMedium]} forState:UIControlStateNormal];
             [segments setTitleTextAttributes:ink forState:UIControlStateSelected];
+            for (NSUInteger i=0;i<slotWidths.count;i++)
+                [segments setWidth:slotWidths[i].doubleValue forSegmentAtIndex:i];
             control=(UIControl<HGAHeaderSelecting> *)segments;
         }
         control.accessibilityIdentifier=@"honggo.appearance.material";
@@ -1860,10 +1945,23 @@ static BOOL HGAApplyHeaderChannelControl(UIView *header,HGAHeaderInsetState *sta
         state.glassSelection=glassSelection;
         state.headerSelectionColor=selectionColor;
         state.channelTitles=items;
+        state.channelSlotWidths=slotWidths;
         state.channelCollection=collection;
     }
+    BOOL slotsChanged=![slotWidths isEqualToArray:state.channelSlotWidths];
+    if (slotsChanged) {
+        state.channelSlotWidths=slotWidths;
+        if (@available(iOS 26.0,*)) {
+            if ([state hasChannelButtons]) ((HGAHeaderGlassChannels *)control).slotWidths=slotWidths;
+        }
+        if ([control isKindOfClass:UISegmentedControl.class]) {
+            UISegmentedControl *segments=(UISegmentedControl *)control;
+            for (NSUInteger i=0;i<slotWidths.count;i++)
+                [segments setWidth:slotWidths[i].doubleValue forSegmentAtIndex:i];
+        }
+    }
     if (control.superview!=header) [header addSubview:control];
-    if (!CGRectEqualToRect(control.frame,frame)) {
+    if (!CGRectEqualToRect(control.frame,frame) || slotsChanged) {
         control.frame=frame;
         [control setNeedsLayout];
         [control layoutIfNeeded];

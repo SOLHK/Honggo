@@ -1518,15 +1518,20 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
                     CGPoint center=CGPointMake(CGRectGetMidX(slot),CGRectGetMidY(slot));
                     UIView *hit=[strip hitTest:center withEvent:nil];
                     CGRect selected=[mark convertRect:mark.bounds toView:strip];
+                    CGFloat titleW=ceil([button.currentTitle sizeWithAttributes:@{NSFontAttributeName:
+                        [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold]}].width);
                     BOOL slotOK=channels.selectedIndex==button.tag && [hit isDescendantOfView:button] &&
                         fabs(CGRectGetMidX(selected)-center.x)<0.51 &&
                         fabs(CGRectGetWidth(selected)-(CGRectGetWidth(slot)-8))<0.51 &&
                         fabs(CGRectGetHeight(selected)-(CGRectGetHeight(strip.bounds)-8))<0.51 &&
-                        CGRectGetWidth(selected)+0.51>=ceil([button.currentTitle sizeWithAttributes:@{NSFontAttributeName:
-                            [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold]}].width)+8;
-                    if (!slotOK) NSLog(@"HEADER_SLOT %@/%@ button=%ld host=%ld hit=%@ slot=%@ selected=%@",styles[0],selection,
-                        (long)button.tag,(long)channels.selectedIndex,hit,NSStringFromCGRect(slot),NSStringFromCGRect(selected));
+                        CGRectGetWidth(selected)+0.51>=titleW+12;
+                    if (!slotOK) NSLog(@"HEADER_SLOT %@/%@ button=%ld host=%ld hit=%@ slot=%@ selected=%@ titleW=%.1f",styles[0],selection,
+                        (long)button.tag,(long)channels.selectedIndex,hit,NSStringFromCGRect(slot),NSStringFromCGRect(selected),titleW);
                     aligned &= slotOK;
+                }
+                if (all.count==4) {
+                    // Three-character "真人剧" gets a proportionally wider slot & lens than two-character titles.
+                    aligned &= CGRectGetWidth(all[2].bounds)>CGRectGetWidth(all[1].bounds)+8.0;
                 }
                 if (all.count && !UIAccessibilityIsReduceMotionEnabled()) {
                     id<HGATestChannelPaging> scrubber=nil;

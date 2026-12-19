@@ -638,7 +638,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
         if([key isEqual:@"gestures.pinchCleanKeepDanmaku"])
             cell.detailTextLabel.text=@"开启后，双指展开全屏时仍显示弹幕；关闭则隐藏弹幕。";
         if([key isEqual:@"player.hideAIFictionNotice"])
-            cell.detailTextLabel.text=@"显示播放器左侧的独立文字提示，保留原始画幅。";
+            cell.detailTextLabel.text=@"显示播放器左侧的剧情虚构提示及左下角 AI 生成声明，保留原始画幅。";
         if([key isEqual:@"player.hideNowPlayingIsland"])
             cell.detailTextLabel.text=@"关闭后，上滑离开红果时清理短剧灵动岛。主动开启后台播放仍可使用系统播放控件。";
         if([key isEqual:@"player.highestQuality"])

@@ -731,6 +731,7 @@ static void HGAApplyPlayerControls(UIView *root) {
             HGASetHidden(HGALazyControlSubview(root,"_postContentLabel",NULL),description);
             HGASetHidden(HGALazyControlSubview(root,"_quoteContentLabel",NULL),description);
         }
+        HGAUpdateFictionNotice(HGAPlayerCanvas(root) ?: root);
         HGAApplyTypography(root);
         return;
     }

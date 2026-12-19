@@ -1115,15 +1115,51 @@ static void HGRunRecordingSwitchChecks(UIViewController *host) {
     fiction.text=@"剧情内容纯属\nAI\n虚构生成";[canvas addSubview:fiction];
     UILabel *filing=[[UILabel alloc] initWithFrame:CGRectMake(10,0,200,20)];
     filing.text=@"Ai（番茄）微短剧备字";[canvas addSubview:filing];
-    HGAppearanceSet(@"player.hideAIFictionNotice",@YES,nil);Layout(canvas);
-    Check(fiction.hidden && !filing.hidden,@"only the separate left edge fiction notice is hidden");
-    fiction.text=@"其他文字";Layout(canvas);
-    Check(!fiction.hidden,@"a reused label with ordinary text regains native visibility");
-    fiction.text=@"剧情内容纯属AI虚构生成";Layout(canvas);
-    HGAppearanceSet(@"player.hideAIFictionNotice",@NO,nil);Layout(canvas);
-    Check(!fiction.hidden && CGRectEqualToRect(fiction.frame,CGRectMake(-9,20,16,180)),
-        @"disabling the fiction notice preference restores the label without changing video framing");
-    [fiction removeFromSuperview];[filing removeFromSuperview];
+    SSShortVideoSingleSeriesInfoLeftContainerView *leftInfo=[[SSShortVideoSingleSeriesInfoLeftContainerView alloc] initWithFrame:CGRectMake(12,180,260,120)];
+    [canvas addSubview:leftInfo];
+    UILabel *dramaName=[[UILabel alloc] initWithFrame:CGRectMake(0,4,220,22)];
+    dramaName.text=@"独居者，极寒降临";[leftInfo addSubview:dramaName];
+    UILabel *epDesc=[[UILabel alloc] initWithFrame:CGRectMake(0,30,240,20)];
+    epDesc.text=@"第1集 | 我的AI男友觉醒了";[leftInfo addSubview:epDesc];
+    // 1.9.4 regression: bottom-left horizontal AI author declaration row ("ⓘ 作者声明：内容由AI生成")
+    UIView *aiRow=[[UIView alloc] initWithFrame:CGRectMake(0,56,220,20)];
+    UIImageView *aiIcon=[[UIImageView alloc] initWithFrame:CGRectMake(0,3,14,14)];
+    UILabel *aiDeclare=[[UILabel alloc] initWithFrame:CGRectMake(18,0,200,20)];
+    aiDeclare.text=@"作者声明：内容由AI生成";
+    [aiRow addSubview:aiIcon];[aiRow addSubview:aiDeclare];[leftInfo addSubview:aiRow];
+    // Sibling icon + label without wrapper container inside leftInfo.
+    UIImageView *sibAiIcon=[[UIImageView alloc] initWithFrame:CGRectMake(0,83,14,14)];
+    UILabel *sibAiLabel=[[UILabel alloc] initWithFrame:CGRectMake(18,80,140,20)];
+    sibAiLabel.text=@"内容由AI生成";
+    [leftInfo addSubview:sibAiIcon];[leftInfo addSubview:sibAiLabel];
+    // YYLabel using ignoreCommonProperties + textLayout (common in host left info area).
+    YYLabel *yyAi=[[YYLabel alloc] initWithFrame:CGRectMake(0,102,200,18)];
+    yyAi.ignoreCommonProperties=YES;
+    HGATestYYTextLayout *yyAiLayout=[HGATestYYTextLayout new];
+    yyAiLayout.text=[[NSAttributedString alloc] initWithString:@"作者声明：内容由AI生成"];
+    yyAi.textLayout=yyAiLayout;
+    [leftInfo addSubview:yyAi];
+    HGAppearanceSet(@"player.hideAIFictionNotice",@YES,nil);Layout(canvas);Layout(leftInfo);
+    Check(fiction.hidden && aiRow.hidden && sibAiLabel.hidden && sibAiIcon.hidden && yyAi.hidden &&
+        !filing.hidden && !dramaName.hidden && !epDesc.hidden,
+        @"hiding AI fiction notice hides vertical edge fiction text and bottom-left horizontal UILabel/YYLabel AI author declarations while keeping titles, synopses and filing numbers");
+    fiction.text=@"其他文字";aiDeclare.text=@"正常说明文字";sibAiLabel.text=@"正常副标题";
+    HGATestYYTextLayout *yyPlainLayout=[HGATestYYTextLayout new];
+    yyPlainLayout.text=[[NSAttributedString alloc] initWithString:@"普通角标说明"];
+    yyAi.textLayout=yyPlainLayout;
+    Layout(canvas);Layout(leftInfo);
+    Check(!fiction.hidden && !aiRow.hidden && !sibAiLabel.hidden && !sibAiIcon.hidden && !yyAi.hidden,
+        @"reused vertical and horizontal notice views with ordinary text regain native visibility");
+    fiction.text=@"剧情内容纯属AI虚构生成";aiDeclare.text=@"作者声明：内容由AI生成";sibAiLabel.text=@"内容由AI生成";
+    yyAi.textLayout=yyAiLayout;
+    Layout(canvas);Layout(leftInfo);
+    Check(fiction.hidden && aiRow.hidden && sibAiLabel.hidden && sibAiIcon.hidden && yyAi.hidden,
+        @"re-populating AI notice text hides the vertical and horizontal declarations again");
+    HGAppearanceSet(@"player.hideAIFictionNotice",@NO,nil);Layout(canvas);Layout(leftInfo);
+    Check(!fiction.hidden && !aiRow.hidden && !sibAiLabel.hidden && !sibAiIcon.hidden && !yyAi.hidden &&
+        CGRectEqualToRect(fiction.frame,CGRectMake(-9,20,16,180)),
+        @"disabling the fiction notice preference restores all vertical and horizontal notice views without changing video framing");
+    [fiction removeFromSuperview];[filing removeFromSuperview];[leftInfo removeFromSuperview];
     TTPlayerView *render=[[TTPlayerView alloc] initWithFrame:CGRectMake(50,0,200,300)];[canvas addSubview:render];
     UIView *hud=[[UIView alloc] initWithFrame:CGRectMake(250,100,44,44)];[canvas addSubview:hud];CGRect hudFrame=hud.frame;
     HGAppearanceSet(@"player.fullscreen",@YES,nil);Layout(render);
