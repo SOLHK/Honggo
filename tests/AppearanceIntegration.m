@@ -427,7 +427,9 @@ static void HGRunStatusBarChecks(SSTabBarController *host) {
     HGAppearanceProcessView(canvas);
     BOOL decisions=YES;
     for(NSUInteger mask=0;mask<8;mask++) {
-        HGAppearanceApply(@{scopes[0]:@((mask&1)!=0),scopes[1]:@((mask&2)!=0),scopes[2]:@((mask&4)!=0)},nil);
+        BOOL configured=HGAppearanceApply(@{scopes[0]:(mask&1 ? @YES : @NO),scopes[1]:(mask&2 ? @YES : @NO),
+            scopes[2]:(mask&4 ? @YES : @NO)},nil);
+        Check(configured,[NSString stringWithFormat:@"status-bar scope combination %lu saves",(unsigned long)mask]);
         canvas.hidden=YES;
         decisions &= samplePage.prefersStatusBarHidden==(!(mask&1) && !(mask&4));
         canvas.hidden=NO;
