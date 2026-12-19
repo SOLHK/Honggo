@@ -1798,9 +1798,19 @@ static BOOL HGAApplyHeaderChannelControl(UIView *header,HGAHeaderInsetState *sta
     // Size the replacement from the model. Reused or partially clipped host
     // cells can report different extents while the feed scrolls.
     NSDictionary *ink=@{NSFontAttributeName:[UIFont systemFontOfSize:HGAChannelTitleSize weight:UIFontWeightSemibold]};
-    CGFloat slotWidth=48;
-    for (NSString *title in items) slotWidth=MAX(slotWidth,ceil([title sizeWithAttributes:ink].width)+6);
+    // The resting lens is the slot inset by 4pt per side. Reserve 8pt of
+    // lens padding around the widest semibold title so three-character
+    // channels (e.g. 真人剧) stay inside the selected pill like two-character
+    // ones. Narrow headers fall back to the tight fit before giving up.
+    CGFloat widestTitle=0;
+    for (NSString *title in items) widestTitle=MAX(widestTitle,ceil([title sizeWithAttributes:ink].width));
+    CGFloat slotWidth=MAX(48,widestTitle+16);
     CGFloat width=slotWidth*visibleCount;
+    if (width>CGRectGetWidth(frame)) {
+        CGFloat fitted=floor(CGRectGetWidth(frame)/visibleCount);
+        slotWidth=MAX(MAX(48,widestTitle+6),fitted);
+        width=slotWidth*visibleCount;
+    }
     if (width>CGRectGetWidth(frame)) {
         HGARemoveHeaderChannelControl(state);
         return NO;

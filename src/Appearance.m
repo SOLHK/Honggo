@@ -1690,7 +1690,7 @@ void HGInstallAppearance(void) {
                     SEL sel=NSSelectorFromString(voidSel);
                     if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v16@0:8",NO);
                 }
-                for(NSString *noteSel in @[@"keyboardWillShow:",@"keyboardWillChangeFrame:",@"keyboardWillHide:"]) {
+                for(NSString *noteSel in @[@"keyboardWillShow:",@"keyboardWillChangeFrame:",@"keyboardWillHide:",@"textViewDidChange:"]) {
                     SEL sel=NSSelectorFromString(noteSel);
                     if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v24@0:8@16",NO);
                 }

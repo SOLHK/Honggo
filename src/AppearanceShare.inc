@@ -1039,6 +1039,21 @@ static void HGAEnsureCommentEditorKeyboardObserver(UIView *editor) {
             });
             CFRunLoopWakeUp(CFRunLoopGetMain());
         };
+        // Typing re-lays out the host composer (text height, btd_addCorner: mask on
+        // the sliding container, card frame) without a keyboard notification. Re-run
+        // now, next run-loop pass, and after the host's layout/CA commit so the
+        // card keeps its lift and the 8pt glass headroom is not clipped.
+        void (^onTextChange)(NSNotification *)=^(NSNotification *note) {
+            if(!NSThread.isMainThread || !HGALiveCommentEditors.count)return;
+            UIView *textView=[note.object isKindOfClass:UIView.class] ? note.object : nil;
+            BOOL inEditor=NO;
+            for(UIView *liveEditor in HGALiveCommentEditors.allObjects)
+                if(textView && [textView isDescendantOfView:liveEditor]){inEditor=YES;break;}
+            if(!inEditor)return;
+            scheduleRefresh();
+            dispatch_async(dispatch_get_main_queue(),^{ HGARefreshLiveCommentEditors(); });
+        };
+        [nc addObserverForName:UITextViewTextDidChangeNotification object:nil queue:nil usingBlock:onTextChange];
         void (^onKeyboardFrame)(NSNotification *)=^(NSNotification *note) {
             void (^apply)(void)=^{
                 NSValue *endVal=note.userInfo[UIKeyboardFrameEndUserInfoKey];
@@ -1054,6 +1069,7 @@ static void HGAEnsureCommentEditorKeyboardObserver(UIView *editor) {
                     }
                 }
                 scheduleRefresh();
+                dispatch_async(dispatch_get_main_queue(),^{ HGARefreshLiveCommentEditors(); });
             };
             if(NSThread.isMainThread)apply();
             else dispatch_async(dispatch_get_main_queue(),apply);

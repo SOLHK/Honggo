@@ -797,6 +797,20 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
         CGRectGetMaxX(sibSendBtn.frame)<=width-27.5 &&
         CGRectGetMinX(sibEmojiStrip.frame)>=12.0 &&
         CGRectGetMaxX(sibEmojiStrip.frame)<=width-12.0;
+    // 1.9.3 regression: typing makes the host re-layout the composer (card transform
+    // reset, btd_addCorner: mask re-applied on slidingBox) without any keyboard
+    // notification, which clipped the 8pt glass headroom and dropped the 16pt lift.
+    sibSliding.layer.mask=hostTopCornerMask;
+    sibCard.transform=CGAffineTransformIdentity;
+    sibText.text=@"123";
+    [NSNotificationCenter.defaultCenter postNotificationName:UITextViewTextDidChangeNotification object:sibText];
+    CGRect sibCardWinTyped=[sibCard convertRect:sibCard.bounds toView:root.window];
+    BOOL sibTypingClean=sibSliding.layer.mask==nil && !sibSliding.layer.masksToBounds &&
+        fabs(CGRectGetMinY(sibEditorGlass.frame)+8.0)<0.01 &&
+        fabs(CGRectGetMaxY(sibCardWinTyped)-(kbTop-16.0))<0.5;
+    if(!sibTypingClean)NSLog(@"COMMENT_TYPING mask=%@ card=%@ kbTop=%.1f",sibSliding.layer.mask,
+        NSStringFromCGRect(sibCardWinTyped),kbTop);
+    sibAfterKeyboardClean &= sibTypingClean;
     HGAppearanceSet(@"panels.commentDetachedInput",@NO,nil);Layout(sibEditor);
     CGFloat phRestoredWhite=0,phRestoredAlpha=0;
     BOOL phRestored=[sibPlaceholder.textColor getWhite:&phRestoredWhite alpha:&phRestoredAlpha] && fabs(phRestoredWhite-0.35)<0.02;

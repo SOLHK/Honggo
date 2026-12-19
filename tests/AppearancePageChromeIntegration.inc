@@ -1493,8 +1493,9 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGRunEpisodeSwipeDecisionChecks();
     if (@available(iOS 26.0,*)) {
         if(HGNativeGlassConfigured() && !UIAccessibilityIsReduceTransparencyEnabled()) {
-            // Four visible channels reproduce the phone's 216-point rail. Check every
-            // hit target against the host selection and the same lens at rest.
+            // Four visible channels with a three-character title. Check every hit
+            // target against the host selection and the same lens at rest, and
+            // that the resting lens keeps 4pt padding around every title.
             BOOL aligned=YES;
             for(NSArray *styles in @[@[@"glass",@"plain"],@[@"glass",@"glass"],@[@"flat",@"glass"]]) {
                 NSString *selection=styles[1];
@@ -1520,7 +1521,9 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
                     BOOL slotOK=channels.selectedIndex==button.tag && [hit isDescendantOfView:button] &&
                         fabs(CGRectGetMidX(selected)-center.x)<0.51 &&
                         fabs(CGRectGetWidth(selected)-(CGRectGetWidth(slot)-8))<0.51 &&
-                        fabs(CGRectGetHeight(selected)-(CGRectGetHeight(strip.bounds)-8))<0.51;
+                        fabs(CGRectGetHeight(selected)-(CGRectGetHeight(strip.bounds)-8))<0.51 &&
+                        CGRectGetWidth(selected)+0.51>=ceil([button.currentTitle sizeWithAttributes:@{NSFontAttributeName:
+                            [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold]}].width)+8;
                     if (!slotOK) NSLog(@"HEADER_SLOT %@/%@ button=%ld host=%ld hit=%@ slot=%@ selected=%@",styles[0],selection,
                         (long)button.tag,(long)channels.selectedIndex,hit,NSStringFromCGRect(slot),NSStringFromCGRect(selected));
                     aligned &= slotOK;
