@@ -782,6 +782,7 @@ static void HGRunRecordingSwitchChecks(UIViewController *host) {
     CFTimeInterval until=CACurrentMediaTime()+3;
     while(!sessions && CACurrentMediaTime()<until)CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
     Check(sessions && !sessions.count,@"disabled startup, critical events and screenshots create no diagnostic session");
+    Layout(page.view);
     toggle=(id)[page.tableView cellForRowAtIndexPath:first].accessoryView;
     toggle.on=YES;[toggle sendActionsForControlEvents:UIControlEventValueChanged];
     BOOL live=HGEnhancedDiagnostics() && [NSUserDefaults.standardUserDefaults boolForKey:@"Honggo.diagnostics.recording"];

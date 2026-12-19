@@ -1052,7 +1052,11 @@ static void HGAEnsureCommentEditorKeyboardObserver(UIView *editor) {
             if(!inEditor)return;
             scheduleRefresh();
             dispatch_async(dispatch_get_main_queue(),^{ HGARefreshLiveCommentEditors(); });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(150*NSEC_PER_MSEC)),dispatch_get_main_queue(),^{
+                HGARefreshLiveCommentEditors();
+            });
         };
+        [nc addObserverForName:UITextViewTextDidBeginEditingNotification object:nil queue:nil usingBlock:onTextChange];
         [nc addObserverForName:UITextViewTextDidChangeNotification object:nil queue:nil usingBlock:onTextChange];
         void (^onKeyboardFrame)(NSNotification *)=^(NSNotification *note) {
             void (^apply)(void)=^{
