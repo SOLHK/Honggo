@@ -137,6 +137,11 @@ static BOOL HGDirectGameDisplaySupported(Class model) {
 }
 
 static BOOL HGNo(id self, SEL cmd) { HGAdDecision(self, cmd, NO); return NO; }
+// tryShow uses a non-nil reason to decline the marketing guide before mounting its modal.
+static NSString *HGDeclineTheaterMarketing(id self, SEL cmd) {
+    HGAdDecision(self, cmd, NO);
+    return @"honggo_marketing_disabled";
+}
 static BOOL HGNoObject(id self, SEL cmd, id argument) { HGAdDecision(self, cmd, NO); return NO; }
 static BOOL HGNoClass(id self, SEL cmd, Class viewClass) { (void)viewClass; HGAdDecision(self, cmd, NO); return NO; }
 static BOOL HGNoUnsignedInteger(id self, SEL cmd, NSUInteger value) { (void)value; HGAdDecision(self, cmd, NO); return NO; }
@@ -466,6 +471,7 @@ static const HGGate HGGates[] = {
     {HGRedPacket, "SSWelfareExitWPageLocatePopupResourceHandler", "canDisplayExitWalfarePageLocatePopup", "B16@0:8", (IMP)HGNo},
     {HGRedPacket, "SSWelfareExitWPageLocatePopupResourceHandler", "canDisplayExitWalfarePageLocatePopup:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
     {HGRedPacket, "SSWelfareExitWPageLocatePopupResourceHandler", "canShowExitWPageLocatePopup:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
+    {HGMarketing, "SSBookMallLynxMarketingPopupContext", "validationFailureReason", "@16@0:8", (IMP)HGDeclineTheaterMarketing},
 };
 
 enum {

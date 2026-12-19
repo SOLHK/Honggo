@@ -21,6 +21,7 @@ static BOOL HGAUsesPhoneLayout(UIView *view) {
 }
 static __unsafe_unretained UIView *HGALayoutReceiver;
 static NSHashTable<UIView *> *HGAManaged;
+static void HGAUpdateScopedStatusBar(UIWindow *window);
 static NSHashTable<UIViewController *> *HGAControllers;
 static NSHashTable<UIView *> *HGABars;
 static void HGARefreshAssets(void);
@@ -231,6 +232,54 @@ static void HGATraceCategoryCallback(SEL selector, NSString *phase) {
     if (HGEnhancedDiagnostics())
         HGLog(@"appearance.channel", @{@"selector": NSStringFromSelector(selector), @"phase": phase});
 }
+// The caller owns the system bar while the master switch is active.
+BOOL HGStatusBarHiddenForController(UIViewController *owner) {
+    BOOL cleanOnly=HGAppearanceFlag(@"chrome.statusBarCleanOnly");
+    BOOL showPaused=HGAppearanceFlag(@"chrome.statusBarShowPaused");
+    BOOL showElsewhere=HGAppearanceFlag(@"chrome.statusBarShowElsewhere");
+    if(!cleanOnly && !showPaused && !showElsewhere)return YES;
+
+    UIWindow *window=owner.viewIfLoaded.window;
+    UIViewController *page=window.rootViewController;
+    for(;;) {
+        UIViewController *next=page.presentedViewController;
+        if(!next && [page isKindOfClass:UITabBarController.class])next=((UITabBarController *)page).selectedViewController;
+        if(!next && [page isKindOfClass:UINavigationController.class])next=((UINavigationController *)page).topViewController;
+        if(!next)break;
+        page=next;
+    }
+    if(window && !HGFeedSidebarOwnsLayout(window) && !HGAWindowHasActionSheet(window)) {
+        Class canvas=objc_lookUpClass("FQVShortVideoPlayerCellView");
+        for(UIView *cell in HGAManaged) {
+            if(![cell isKindOfClass:canvas] || cell.window!=window || !HGAVisible(cell) ||
+               ![cell isDescendantOfView:page.viewIfLoaded])continue;
+            CGRect frame=[cell convertRect:cell.bounds toView:window];
+            if(!CGRectContainsPoint(frame,CGPointMake(CGRectGetMidX(window.bounds),CGRectGetMidY(window.bounds))))continue;
+            id current=HGReadObjectGetter(HGReadObjectGetter(cell,"listVCContext"),"currentModel");
+            if(current && current!=HGReadObjectGetter(cell,"model"))continue;
+            if(HGAWindowHasModalTransitionOverlay(window,cell))break;
+            if(showPaused) {
+                BOOL playing=NO;
+                if([objc_getAssociatedObject(cell,&HGACellUserPausedKey) boolValue] ||
+                   (!HGABoolGetter(cell,@"isPlaying",&playing) && !HGABoolGetter(cell,@"isUserPlaying",&playing)) || !playing)return NO;
+            }
+            if(!cleanOnly)return YES;
+            UIView *cleanPage=[HGACleanPages objectForKey:window].page;
+            BOOL nativeClean=NO;
+            HGABoolGetter(HGAViewGetter(cell,"vPlayerControlView",cell),@"isCleanMode",&nativeClean);
+            return nativeClean || (cleanPage && [cell isDescendantOfView:cleanPage]);
+        }
+    }
+    return !cleanOnly && !showElsewhere;
+}
+static void HGAUpdateScopedStatusBar(UIWindow *window) {
+    if(!window || !NSThread.isMainThread || !HGAppearanceFlag(@"chrome.hideStatusBar") ||
+       !(HGAppearanceFlag(@"chrome.statusBarCleanOnly") || HGAppearanceFlag(@"chrome.statusBarShowPaused") ||
+         HGAppearanceFlag(@"chrome.statusBarShowElsewhere")))return;
+    for(UIViewController *vc=window.rootViewController;vc;vc=vc.presentedViewController)
+        [vc setNeedsStatusBarAppearanceUpdate];
+}
+
 static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controller) {
     NSString *key=[NSString stringWithFormat:@"%@/%@",NSStringFromClass(cls),NSStringFromSelector(selector)];
     if (HGAHooks[key]) return;
@@ -291,9 +340,14 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
         [className isEqual:@"FQVShortVideoProgressView"] ||
         [className isEqual:@"SSShortVideoDerivateInfoView"] || [className isEqual:@"SSShortVideoOutterSeriesInfoView"];
     IMP replacement=NULL;
-    if (controller && selector==@selector(prefersStatusBarHidden) && !strcmp(encoding,"B16@0:8")) {
+    if ([className isEqual:@"FQCShortVideoCommentTopSectionPlugin"] && selector==sel_registerName("shouldShowRankActivity") && !strcmp(encoding,"B16@0:8")) {
+        replacement=imp_implementationWithBlock(^BOOL(id plugin) {
+            if(HGAppearanceEnabled() && HGAppearanceFlag(@"panels.commentHideActivity"))return NO;
+            return ((BOOL(*)(id,SEL))original)(plugin,selector);
+        });
+    } else if (controller && selector==@selector(prefersStatusBarHidden) && !strcmp(encoding,"B16@0:8")) {
         replacement=imp_implementationWithBlock(^BOOL(UIViewController *owner) {
-            return HGAppearanceFlag(@"chrome.hideStatusBar") || ((BOOL(*)(id,SEL))original)(owner,selector);
+            return HGAppearanceFlag(@"chrome.hideStatusBar") ? HGStatusBarHiddenForController(owner) : ((BOOL(*)(id,SEL))original)(owner,selector);
         });
     } else if (controller && selector==@selector(childViewControllerForStatusBarHidden) && !strcmp(encoding,"@16@0:8")) {
         replacement=imp_implementationWithBlock(^UIViewController *(UIViewController *owner) {
@@ -384,6 +438,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             HGARecordUserTapPlay(hud,play);
             ((void(*)(id,SEL,UIView *,BOOL,id))original)(component,selector,hud,play,model);
             HGAApplyAutomaticCleanTap(component,hud,play,model);
+            HGAUpdateScopedStatusBar(hud.window);
             if([hud isKindOfClass:objc_lookUpClass("FQVShortVideoVPlayerControlView")] && !HGAApplying)
                 HGAApplyPlaybackButton(hud);
         });
@@ -398,6 +453,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 HGRefreshVideoBackdropForPlayer([player isKindOfClass:objc_lookUpClass("FQVPlayer")] ? player : cell);
             }
             HGAStartAutomaticCleanForCell(cell,NO);
+            HGAUpdateScopedStatusBar(cell.window);
         });
     } else if (selector==sel_registerName("setIsDragingProgress:") && !strcmp(encoding,"v20@0:8B16")) {
         replacement=imp_implementationWithBlock(^(UIView *hud,BOOL dragging) {
@@ -435,6 +491,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
     } else if (playbackStateChanged && !strcmp(encoding,"v24@0:8q16")) {
         replacement=imp_implementationWithBlock(^(UIView *hud,NSInteger state) {
             ((void(*)(id,SEL,NSInteger))original)(hud,selector,state);
+            HGAUpdateScopedStatusBar(hud.window);
             if(hud.window && !HGAApplying)HGAApplyPlaybackButton(hud);
         });
     } else if (feedShareTap && !strcmp(encoding,"v24@0:8@16")) {
@@ -656,7 +713,11 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                        HGAPlayerLandscapeSize([(UIView *)object window].bounds.size) &&
                        !HGAppearancePlayerIsTransferring(object))
                         HGAApplyFullScreen(object);
-                    if(playerCanvas && selector==@selector(didMoveToWindow))HGARecordCellPlaybackStart(object);
+                    if(playerCanvas && selector==@selector(didMoveToWindow)) {
+                        HGARegisterView(object);
+                        HGARecordCellPlaybackStart(object);
+                        HGAUpdateScopedStatusBar([(UIView *)object window]);
+                    }
                     HGRefreshVideoBackdropForPlayer(object);
                     if(wasTransferring)
                         HGScheduleFeedLayoutRefresh((UIScrollView *)HGAAncestorNamed(object,@"FQVCollectionView"));
@@ -951,6 +1012,12 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 return;
             }
             ((void(*)(id,SEL,BOOL))original)(object,selector,value);
+            if(!controller && selector==sel_registerName("setIsCleanMode:")) {
+                HGAUpdateScopedStatusBar([(UIView *)object window]);
+                return;
+            }
+            if(controller && (selector==@selector(viewDidAppear:) || selector==@selector(viewDidDisappear:)))
+                HGAUpdateScopedStatusBar([(UIViewController *)object viewIfLoaded].window);
             if(controller && (selector==@selector(viewWillDisappear:) || selector==@selector(viewDidDisappear:))) {
                 if(selector==@selector(viewDidDisappear:)) {
                     for(UIWindow *window in HGACleanPages.keyEnumerator.allObjects)
@@ -1391,8 +1458,10 @@ static void HGAScanMountedViewsOnce(void) {
 }
 void HGAppearanceRefresh(void) {
     if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{HGAppearanceRefresh();}); return; }
-    static BOOL lastStatusBarHidden;
-    BOOL hideStatusBar=HGAppearanceFlag(@"chrome.hideStatusBar");
+    static NSUInteger lastStatusBarHidden;
+    NSUInteger hideStatusBar=HGAppearanceFlag(@"chrome.hideStatusBar") ?
+        (1u | (HGAppearanceFlag(@"chrome.statusBarCleanOnly")<<1) | (HGAppearanceFlag(@"chrome.statusBarShowPaused")<<2) |
+         (HGAppearanceFlag(@"chrome.statusBarShowElsewhere")<<3)) : 0u;
     if (lastStatusBarHidden!=hideStatusBar) {
         lastStatusBarHidden=hideStatusBar;
         for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -1577,6 +1646,8 @@ void HGInstallAppearance(void) {
         HGAInstallLandscapeEpisodeRoute();
         HGAInstallNativeShareRoute();
         HGAInstallRightHitArea();
+        Class commentTop=objc_lookUpClass("FQCShortVideoCommentTopSectionPlugin");
+        if(commentTop)HGAHook(commentTop,sel_registerName("shouldShowRankActivity"),"B16@0:8",NO);
         Class commentRail=objc_lookUpClass("SSShortVideoRightInteractionCommentViewManager");
         if(commentRail) {
             HGAHook(commentRail,sel_registerName("updateModelWithVideoDataModel:"),"v24@0:8@16",NO);
@@ -1761,6 +1832,8 @@ void HGInstallAppearance(void) {
                 HGAHook(cls,sel_registerName("showControlWithoutAnimation"),"v16@0:8",NO);
             }
             if([name isEqual:@"FQVShortVideoVPlayerControlView"]) {
+                if(class_getInstanceMethod(cls,sel_registerName("setIsCleanMode:")))
+                    HGAHook(cls,sel_registerName("setIsCleanMode:"),"v20@0:8B16",NO);
                 HGAHook(cls,sel_registerName("setPlayerViewFrame:"),"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",NO);
                 HGAHook(cls,sel_registerName("handleOutterFeedClipBounds:"),"v20@0:8B16",NO);
                 HGAHook(cls,sel_registerName("setIsDragingProgress:"),"v20@0:8B16",NO);

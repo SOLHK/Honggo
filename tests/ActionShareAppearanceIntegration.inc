@@ -177,9 +177,19 @@
 @implementation FQCShortVideoCommentListCollectionView @end
 @interface FQCShortVideoCommentSearchEntranceView : UIView @end
 @implementation FQCShortVideoCommentSearchEntranceView @end
-@interface FQCShortVideoBottomToolBar : UIView @end
+@interface FQCShortVideoCommentTopSectionPlugin : NSObject
+- (BOOL)shouldShowRankActivity;
+@end
+@implementation FQCShortVideoCommentTopSectionPlugin
+- (BOOL)shouldShowRankActivity { return YES; }
+@end
+@interface FQCShortVideoBottomToolBar : UIView
+@property(nonatomic,strong) UIView *contentLabel;
+@end
 @implementation FQCShortVideoBottomToolBar @end
-@interface FQCShortVideoNewEditorView : UIView @end
+@interface FQCShortVideoNewEditorView : UIView
+@property(nonatomic,strong) UIView *funcView,*sendButton;
+@end
 @implementation FQCShortVideoNewEditorView @end
 @interface FQCWTextView : UITextView
 @property(nonatomic,strong) UIColor *placeholderColor;
@@ -749,9 +759,12 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     FQCShortVideoNewEditorInputInnerRightView *sibInnerRight=[[FQCShortVideoNewEditorInputInnerRightView alloc] initWithFrame:CGRectMake(8,78,156,28)];
     UIImageView *sibIcon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"photo"]];
     sibIcon.frame=CGRectMake(4,2,24,24);sibIcon.tintColor=UIColor.blackColor;
-    [sibInnerRight addSubview:sibIcon];[sibCard addSubview:sibInnerRight];
+    UIView *actionRow=[[UIView alloc] initWithFrame:CGRectMake(0,72,width,40)];
+    [sibCard addSubview:actionRow];
+    sibInnerRight.frame=CGRectMake(8,6,156,28);
+    [sibInnerRight addSubview:sibIcon];[actionRow addSubview:sibInnerRight];sibEditor.funcView=sibInnerRight;
     FQCShortVideoNewEditorGradientButton *sibSendBtn=[[FQCShortVideoNewEditorGradientButton alloc] initWithFrame:CGRectMake(width-64,78,56,28)];
-    [sibCard addSubview:sibSendBtn];
+    sibSendBtn.frame=CGRectMake(width-64,6,56,28);[actionRow addSubview:sibSendBtn];sibEditor.sendButton=sibSendBtn;
     FQCCommunitySubEmojiPanelView *sibEmojiStrip=[[FQCCommunitySubEmojiPanelView alloc] initWithFrame:CGRectMake(0,116,width,48)];
     sibEmojiStrip.backgroundColor=UIColor.whiteColor;
     UIView *sibHairline=[[UIView alloc] initWithFrame:CGRectMake(0,0,width,0.5)];
@@ -774,8 +787,8 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
         fabs(CGRectGetMinY(sibEditorGlass.frame))<0.01 &&
         fabs(CGRectGetHeight(sibEditorGlass.frame)-164.0)<0.01 &&
         fabs(CGRectGetMaxY(sibCardWin)-(kbTop-16.0))<0.5 &&
-        CGRectGetMinX(sibInnerRight.frame)>=25.5 &&
-        CGRectGetMaxX(sibSendBtn.frame)<=width-27.5 &&
+        CGRectGetMinX(sibInnerRight.frame)>=29.5 &&
+        CGRectGetMaxX(sibSendBtn.frame)<=width-29.5 &&
         CGRectGetMinX(sibEmojiStrip.frame)>=12.0 &&
         CGRectGetMaxX(sibEmojiStrip.frame)<=width-12.0;
     UIView *hitTopText=[sibEditor hitTest:CGPointMake(width*0.5,kbTop-156.0) withEvent:nil];
@@ -786,16 +799,16 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
         hitHeadroom==sibCard && hitOutside==sibScrim && hitKbGap==sibSliding;
     // Simulate host keyboard animation re-applying btd_addCorner: mask and resetting child frames.
     sibSliding.layer.mask=hostTopCornerMask;
-    sibInnerRight.frame=CGRectMake(16,78,156,28);
-    sibSendBtn.frame=CGRectMake(width-72,78,56,28);
+    sibInnerRight.frame=CGRectMake(16,6,156,28);
+    sibSendBtn.frame=CGRectMake(width-72,6,56,28);
     [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillChangeFrameNotification object:nil
         userInfo:@{UIKeyboardFrameEndUserInfoKey:[NSValue valueWithCGRect:kbScreen]}];
     CGRect sibCardWinAfter=[sibCard convertRect:sibCard.bounds toView:root.window];
     BOOL sibAfterKeyboardClean=sibSliding.layer.mask==nil &&
         sibEditorGlass.overrideUserInterfaceStyle==UIUserInterfaceStyleDark &&
         fabs(CGRectGetMaxY(sibCardWinAfter)-(kbTop-16.0))<0.5 &&
-        CGRectGetMinX(sibInnerRight.frame)>=25.5 &&
-        CGRectGetMaxX(sibSendBtn.frame)<=width-27.5 &&
+        CGRectGetMinX(sibInnerRight.frame)>=29.5 &&
+        CGRectGetMaxX(sibSendBtn.frame)<=width-29.5 &&
         CGRectGetMinX(sibEmojiStrip.frame)>=12.0 &&
         CGRectGetMaxX(sibEmojiStrip.frame)<=width-12.0;
     // 1.9.3/1.9.4 regression: typing makes the host re-layout the composer (card
@@ -2120,6 +2133,7 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         FQCShortVideoCommentContentLabel *cDraft=[[FQCShortVideoCommentContentLabel alloc]
             initWithFrame:CGRectMake(12,8,260,20)];
         cDraft.text=@"已输入的草稿内容";
+        cBar.contentLabel=cDraft;
         [cInputBox addSubview:cPlaceholder];
         [cInputBox addSubview:cDraft];
         [cBar addSubview:cInputBox];
@@ -2133,6 +2147,18 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         HGAppearanceApply(@{@"panels.commentHideCloseButton":@YES,@"panels.commentHideHotSearch":@YES,
             @"panels.commentHideInputPlaceholder":@YES},nil);
         HGAppearanceProcessController(commentVC);
+        FQCShortVideoCommentTopSectionPlugin *activity=[FQCShortVideoCommentTopSectionPlugin new];
+        BOOL activityVisible=[activity shouldShowRankActivity];
+        HGAppearanceSet(@"panels.commentHideActivity",@YES,nil);
+        BOOL activityOff=![activity shouldShowRankActivity];
+        cDraft.text=@"有趣评论千千万，不如你也来一条？";
+        HGAppearanceProcessController(commentVC);
+        BOOL sharedHintHidden=cDraft.hidden;
+        cDraft.text=@"已输入的草稿内容";
+        HGAppearanceProcessController(commentVC);
+        HGAppearanceSet(@"panels.commentHideActivity",@NO,nil);
+        Check(activityVisible && activityOff && [activity shouldShowRankActivity] && sharedHintHidden && !cDraft.hidden,
+            @"rank activity can be disabled independently and reused hint label becomes visible for a draft");
         BOOL hiddenWithoutGlass=collapseBtn.hidden && hotSearch.hidden && fabs(cList.contentInset.top)<0.5 &&
             fabs(cList.contentOffset.y)<0.5 && cPlaceholder.hidden &&
             !cInputBox.hidden && !cDraft.hidden && !cEmoji.hidden;

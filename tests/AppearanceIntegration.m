@@ -410,6 +410,35 @@ static void HGRunStatusBarChecks(SSTabBarController *host) {
         feed.prefersStatusBarHidden && fullscreen.prefersStatusBarHidden && navigation.prefersStatusBarHidden &&
         child.prefersStatusBarHidden==stockUnrelated,
         @"the persisted switch requests an immediate status bar update for home, playback and settings independently of appearance");
+    NSArray *scopes=@[@"chrome.statusBarCleanOnly",@"chrome.statusBarShowPaused",@"chrome.statusBarShowElsewhere"];
+    for(NSString *scope in scopes) {
+        NSIndexPath *row=HGMenuPath(menu,scope);
+        UISwitch *option=(id)[[menu tableView:menu.tableView cellForRowAtIndexPath:row] accessoryView];
+        Check(row && [option isKindOfClass:UISwitch.class] && !option.on,@"status-bar scope switch is reachable and defaults off");
+    }
+    UIWindow *sample=[[UIWindow alloc] initWithWindowScene:host.view.window.windowScene];
+    SSRootViewController *samplePage=[SSRootViewController new];
+    sample.rootViewController=samplePage;
+    sample.hidden=NO;
+    HGAAutoCleanCellFixture *canvas=[[HGAAutoCleanCellFixture alloc] initWithFrame:sample.bounds];
+    HGAGesturePlayerFixture *hud=[[HGAGesturePlayerFixture alloc] initWithFrame:canvas.bounds];
+    [samplePage.view addSubview:canvas];
+    [canvas addSubview:hud];canvas.vPlayerControlView=hud;
+    HGAppearanceProcessView(canvas);
+    BOOL decisions=YES;
+    for(NSUInteger mask=0;mask<8;mask++) {
+        HGAppearanceApply(@{scopes[0]:@((mask&1)!=0),scopes[1]:@((mask&2)!=0),scopes[2]:@((mask&4)!=0)},nil);
+        canvas.hidden=YES;
+        decisions &= samplePage.prefersStatusBarHidden==(!(mask&1) && !(mask&4));
+        canvas.hidden=NO;
+        for(NSUInteger state=0;state<4;state++) {
+            hud.isCleanMode=(state&1)!=0;canvas.isPlaying=(state&2)!=0;
+            decisions &= samplePage.prefersStatusBarHidden==((!(mask&1) || hud.isCleanMode) && (!(mask&2) || canvas.isPlaying));
+        }
+    }
+    Check(decisions,@"each scope and their combinations follow playback, clean, pause and other-page state");
+    sample.hidden=YES;
+    HGAppearanceApply(@{scopes[0]:@NO,scopes[1]:@NO,scopes[2]:@NO},nil);
     before=host.statusBarUpdates;
     toggle.on=NO;
     [toggle sendActionsForControlEvents:UIControlEventValueChanged];

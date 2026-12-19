@@ -32,8 +32,10 @@ static BOOL HGAWindowHasActionSheet(UIWindow *window) {
     if(old && old!=self.window) {
         HGARestoreSheetPresentation(self.sheetRoot);
         HGARefreshSheetDockVisibility(old);
+        HGAUpdateScopedStatusBar(old);
     }
     HGARefreshSheetDockVisibility(self.window);
+    HGAUpdateScopedStatusBar(self.window);
 }
 @end
 
@@ -1730,7 +1732,8 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
 
     UIView *emojiStrip=nil;
     NSMutableArray<UIView *> *icons=[NSMutableArray array];
-    CGFloat innerEdgePad=14.0;
+    UIView *tools=HGAViewGetter(editor,"funcView",inputCard);
+    UIView *send=HGAViewGetter(editor,"sendButton",inputCard);
     for(UIView *child in inputCard.subviews) {
         if(HGAOwnView(child))continue;
         NSString *cname=NSStringFromClass(child.class);
@@ -1747,7 +1750,7 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
         if([child isKindOfClass:UITextView.class]) {
             if(child!=anchorText)HGAComposerStyleTextView(state,(UITextView *)child,dark);
         } else if([cname containsString:@"EmojiPanel"] ||
-                  (CGRectGetMinY(baseR)>=70 && CGRectGetHeight(baseR)>=32 && CGRectGetHeight(baseR)<=64 && CGRectGetWidth(baseR)>=cardW*0.85)) {
+                  (![tools isDescendantOfView:child] && ![send isDescendantOfView:child] && CGRectGetMinY(baseR)>=70 && CGRectGetHeight(baseR)>=32 && CGRectGetHeight(baseR)<=64 && CGRectGetWidth(baseR)>=cardW*0.85)) {
             emojiStrip=child;
             HGAComposerClearBackground(state,child,UIColor.clearColor);
             HGAComposerClearLayerPaint(state,child.layer);
@@ -1767,27 +1770,30 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
         } else if([cname containsString:@"InnerRightView"] ||
                   (CGRectGetMinX(baseR)<32 && CGRectGetHeight(baseR)<=40 && CGRectGetWidth(baseR)>=60 && CGRectGetWidth(baseR)<=cardW*0.65)) {
             HGAComposerClearBackground(state,child,UIColor.clearColor);
-            CGFloat desiredMinX=insetX+innerEdgePad;
-            CGFloat deltaTx=desiredMinX-CGRectGetMinX(r);
-            CGFloat targetTx=curTx+MAX(-24.0,MIN(24.0,deltaTx));
-            if(targetTx>0.5) {
-                targetTx=MIN(48.0,targetTx);
-                HGASetGeometry(child,targetTx,0,1.0);
-                [state.shiftedViews addObject:child];
-            }
-            for(UIView *sub in HGADescendants(child,24))
-                if([sub isKindOfClass:UIImageView.class])[icons addObject:sub];
+            if(!tools)tools=child;
+
         } else if([cname containsString:@"GradientButton"] ||
                   (CGRectGetMaxX(baseR)>cardW-24 && CGRectGetWidth(baseR)<=88 && CGRectGetHeight(baseR)<=40)) {
-            CGFloat desiredMaxX=cardW-insetX-(innerEdgePad+2.0);
-            CGFloat deltaTx=desiredMaxX-CGRectGetMaxX(r);
-            CGFloat targetTx=curTx+MAX(-24.0,MIN(24.0,deltaTx));
-            if(targetTx<-0.5) {
-                targetTx=MAX(-48.0,targetTx);
-                HGASetGeometry(child,targetTx,0,1.0);
-                [state.shiftedViews addObject:child];
-            }
+            if(!send)send=child;
         }
+    }
+    // 7.4.9 may nest the actions inside a row. Measure against the glass
+    // and move each native control with its hit area.
+    for(UIView *sub in HGADescendants(tools,24))
+        if([sub isKindOfClass:UIImageView.class])[icons addObject:sub];
+    UIView *actions[]={tools,send};
+    for(NSUInteger i=0;i<2;i++) {
+        UIView *button=actions[i];
+        if(!button || button==inputCard)continue;
+        CGRect frame=[button convertRect:button.bounds toView:inputCard];
+        HGAViewState *vs=HGAState(button,NO);
+        CGFloat applied=(vs.geometry && CGAffineTransformEqualToTransform(button.transform,vs.appliedTransform)) ?
+            vs.appliedTransform.tx-vs.sourceTransform.tx : 0;
+        CGFloat inset=18.0;
+        CGFloat x=button==tools ? MAX(0,applied+CGRectGetMinX(glassRect)+inset-CGRectGetMinX(frame)) :
+            MIN(0,applied+CGRectGetMaxX(glassRect)-inset-CGRectGetMaxX(frame));
+        HGASetGeometry(button,x,0,1.0);
+        [state.shiftedViews addObject:button];
     }
 
     if(emojiStrip && !emojiStrip.hidden) {
@@ -1936,6 +1942,14 @@ static void HGAUpdateCommentPlaceholderVisibility(UIView *toolbar) {
     NSMutableSet<UIView *> *targets = [NSMutableSet set];
     if (hidePlaceholder) {
         Class contentLabelCls = objc_lookUpClass("FQCShortVideoCommentContentLabel");
+        // The host reuses its content label for the empty prompt and drafts.
+        UIView *content=HGAViewGetter(toolbar,"contentLabel",toolbar);
+        id rendered=HGReadObjectGetter(content,"attributedText");
+        NSString *text=[rendered isKindOfClass:NSAttributedString.class] ? [rendered string] : HGReadObjectGetter(content,"text");
+        id draft=HGReadObjectGetter(HGReadObjectGetter(toolbar,"cacheModel"),"content");
+        if([text isKindOfClass:NSString.class] &&
+           ([text isEqual:@"有趣评论千千万，不如你也来一条？"] || [text isEqual:@"有趣评论千千万，不如你也来一条?"]) &&
+           !([draft respondsToSelector:@selector(length)] && [draft length]))[targets addObject:content];
         const char *getters[] = {"placeholderLabel", "placeHolderLabel", "tipLabel", "tipsLabel"};
         for (NSUInteger i = 0; i < sizeof(getters) / sizeof(getters[0]); i++) {
             UIView *cand = HGAViewGetter(toolbar, getters[i], toolbar);
@@ -1947,7 +1961,7 @@ static void HGAUpdateCommentPlaceholderVisibility(UIView *toolbar) {
         // Only hide plain placeholder UILabels inside the input area, never the
         // input box itself, glass capsule, buttons, or FQCShortVideoCommentContentLabel draft.
         for (UIView *node in HGADescendants(toolbar, 48)) {
-            if (node == toolbar || HGAOwnView(node)) continue;
+            if (node == toolbar || node == content || HGAOwnView(node)) continue;
             if (![node isKindOfClass:UILabel.class]) continue;
             if (contentLabelCls && [node isKindOfClass:contentLabelCls]) continue;
             if ([NSStringFromClass(node.class) containsString:@"Button"]) continue;

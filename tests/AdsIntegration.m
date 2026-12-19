@@ -11,6 +11,13 @@ static NSUInteger gameModelCreations;
 static NSUInteger manualGameEntries;
 static NSUInteger nativeGameInitializations;
 
+@interface SSBookMallLynxMarketingPopupContext : NSObject
+- (NSString *)validationFailureReason;
+@end
+@implementation SSBookMallLynxMarketingPopupContext
+- (NSString *)validationFailureReason {return nil;}
+@end
+
 @interface HGKeywordFixtureAlbum : NSObject
 @property(nonatomic,copy) NSString *albumId,*albumName;
 @end
@@ -1668,6 +1675,8 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     Method naturalInsert = class_getInstanceMethod(SSNaturalAdManager.class, @selector(tryInsertDataToSaaS:));
     IMP originalNaturalInsert = method_getImplementation(naturalInsert);
     HGInstallAds();
+    SSBookMallLynxMarketingPopupContext *marketing=[SSBookMallLynxMarketingPopupContext new];
+    BOOL ordinaryPresentation=marketing.validationFailureReason==nil;
     [self checkVideoKeywords];
     BDADShortVideoCommonAdManager *homepageAds=[BDADShortVideoCommonAdManager new];
     BDADShortVideoAdStrategyImp *strategy=[BDADShortVideoAdStrategyImp new];
@@ -1817,6 +1826,8 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     [defaults setBool:YES forKey:@"HongguoGlass.commerce"];
     [defaults setBool:YES forKey:@"HongguoGlass.marketing"];
     HGInstallAds();
+    [self check:ordinaryPresentation && marketing.validationFailureReason.length>0
+        name:@"theater marketing presentation uses its native decline path when filtering is enabled"];
     [self check:![coupon shouldShowBalanceCouponPopup] && ![coupon shouldShowExpansionCouponPopup]
         name:@"marketing filtering declines both automatic coupon requests"];
     [self check:![SSCouponPopupFrequencyHelper canShowPopup:@"popup"]

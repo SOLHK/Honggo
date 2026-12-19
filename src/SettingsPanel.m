@@ -61,7 +61,7 @@ static NSArray<NSDictionary *> *HGDiagnosticActions(void) {
 
 // A settings sheet may adapt to full screen and become the status bar owner.
 @implementation HGSettingsNavigationController
-- (BOOL)prefersStatusBarHidden { return HGAppearanceFlag(@"chrome.hideStatusBar") || super.prefersStatusBarHidden; }
+- (BOOL)prefersStatusBarHidden { return HGAppearanceFlag(@"chrome.hideStatusBar") ? HGStatusBarHiddenForController(self) : super.prefersStatusBarHidden; }
 - (UIViewController *)childViewControllerForStatusBarHidden {
     return HGAppearanceFlag(@"chrome.hideStatusBar") ? nil : super.childViewControllerForStatusBarHidden;
 }

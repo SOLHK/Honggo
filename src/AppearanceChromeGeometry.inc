@@ -2259,6 +2259,7 @@ static void HGAApplyHeaderSeparatedGlass(UIView *header,BOOL enabled,BOOL layout
 }
 
 void HGAppearanceUpdateSidebarLayout(UIWindow *window, BOOL suspended) {
+    HGAUpdateScopedStatusBar(window);
     if (!window) return;
     for (UIView *view in HGAManaged.allObjects) {
         if (view.window != window) continue;

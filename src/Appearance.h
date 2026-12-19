@@ -4,6 +4,7 @@
 #import <UIKit/UIKit.h>
 void HGInstallAppearance(void);
 void HGAppearanceRefresh(void);
+BOOL HGStatusBarHiddenForController(UIViewController *owner);
 void HGAppearanceProcessView(UIView *view);
 void HGAppearanceProcessController(UIViewController *controller);
 BOOL HGAppearanceDockEnabled(void);
