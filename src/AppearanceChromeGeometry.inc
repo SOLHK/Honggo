@@ -2093,7 +2093,7 @@ static void HGAKeepCompactHeaderSideTools(UIView *header,HGAHeaderInsetState *st
     }
 
     BOOL repairing=state.channelSelectionDepth || (state.ownsSideToolTransition && HGAHeaderToolTransitionAnimating(header));
-    HGAKeepHomeHeaderToolVisible(state,sidebar,!HGAppearanceFlag(@"layout.channels.hide.sidebar"),repairing);
+    HGAKeepHomeHeaderToolVisible(state,sidebar,!HGAHideHomeMenu(),repairing);
     UIView *search=HGAViewGetter(header,"searchViewContainer",header);
     BOOL keepSearch=!HGAppearanceFlag(@"layout.channels.hide.search") && searchSlot && searchSlot!=search;
     HGAKeepHomeHeaderToolVisible(state,search,keepSearch,repairing);
@@ -2183,7 +2183,7 @@ static void HGAApplyHeaderSeparatedGlass(UIView *header,BOOL enabled,BOOL layout
     // empty gap inside the center capsule.
     if (!tracksChannels || !enabled) HGACompactHeaderChannels(header,state);
     UIView *sidebar=HGAViewGetter(header,"sideBar",header);
-    BOOL hideSidebar=HGAppearanceFlag(@"layout.channels.hide.sidebar");
+    BOOL hideSidebar=HGAHideHomeMenu();
     CGFloat side=MIN(HGAChannelRailHeight,CGRectGetHeight(header.bounds));
     // Some feed templates mount only the search tool. The drawer action
     // belongs to the feed controller and takes no icon or sender argument.

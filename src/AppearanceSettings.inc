@@ -449,10 +449,10 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     } else if([self.group isEqual:@"chrome"]) {
         HGAAddDefs(rows,@[@"chrome.hideStatusBar",@"chrome.statusBarCleanOnly",@"chrome.statusBarShowPaused",@"chrome.statusBarShowElsewhere",@"chrome.hideMessageRedDot"]);
         section(@"顶部导航");
-        HGAAddDefs(rows,@[@"player.headerStyle",@"player.headerSelectionStyle",@"player.headerSelectionColor",@"player.hideFollowRecommendUsers"]);
+        HGAAddDefs(rows,@[@"chrome.hideFeedSidebar",@"player.headerStyle",@"player.headerSelectionStyle",@"player.headerSelectionColor",@"player.hideFollowRecommendUsers"]);
         [rows addObject:HGASubpage(@"@group.chrome.hide",@"顶部按钮与频道显示",@"菜单、频道与搜索")];
         section(@"找剧");
-        HGAAddDefs(rows,@[@"player.finderSearch",@"player.finderRecognition",@"player.finderAI"]);
+        HGAAddDefs(rows,@[@"chrome.showTheaterPromotion",@"player.finderSearch",@"player.finderRecognition",@"player.finderAI"]);
         [rows addObject:HGASubpage(@"@group.chrome.finder.hide",@"找剧频道与快捷入口",@"选择要显示的频道、筛选等入口")];
     } else if([self.group isEqual:@"mine"] || [self.group isEqual:@"chrome.mine.hide"]) {
         HGAAddDefs(rows,@[@"mine.show.publish",@"mine.show.theme"]);
@@ -621,6 +621,10 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
             cell.detailTextLabel.text=@"统一控制底栏、导航、找剧、我的和播放页的玻璃效果。评论、分享等面板可单独设置。";
         if([key isEqual:@"chrome.hideStatusBar"])
             cell.detailTextLabel.text=@"开启后隐藏时间、信号和电量。可用下方三个开关限定生效场景。";
+        if([key isEqual:@"chrome.hideFeedSidebar"])
+            cell.detailTextLabel.text=@"关闭后隐藏首页菜单按钮，右滑也不会打开左侧栏。";
+        if([key isEqual:@"chrome.showTheaterPromotion"])
+            cell.detailTextLabel.text=@"关闭后拦截找剧页的活动插屏，仍可主动查看榜单和活动。";
         if([key isEqual:@"chrome.hideMessageRedDot"])
             cell.detailTextLabel.text=@"隐藏消息、评论通知，以及「我的」菜单和游戏入口的红点。消息仍可正常查看。";
         if([key isEqual:@"gestures.landscapeRightEpisode"])
@@ -695,6 +699,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
 - (void)save:(NSString *)key value:(id)value {
     NSError *error=nil;
     BOOL autoEnableMaster=!HGAppearanceEnabled() && ![key isEqual:@"enabled"] && ![key isEqual:@"glass.enabled"] && ![key isEqual:@"chrome.hideStatusBar"] && ![key hasPrefix:@"chrome.statusBar"] &&
+        ![key isEqual:@"chrome.showTheaterPromotion"] && ![key isEqual:@"chrome.hideFeedSidebar"] &&
         ![key isEqual:@"chrome.hideMessageRedDot"] && ![key isEqual:@"gestures.landscapeRightEpisode"] &&
         ![key isEqual:@"player.hideNowPlayingIsland"] &&
         ![key isEqual:@"player.homePreviewRepair"] && ![key isEqual:@"player.hideExitCollectPopup"] &&

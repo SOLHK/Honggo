@@ -11,6 +11,26 @@ static NSUInteger gameModelCreations;
 static NSUInteger manualGameEntries;
 static NSUInteger nativeGameInitializations;
 
+@interface SSDialogView : UIView @end
+@implementation SSDialogView @end
+@interface SSStartUpInsertScreenView : UIView
+@property(nonatomic,copy) void (^clickCloseAction)(void);
+@end
+@implementation SSStartUpInsertScreenView
+- (void)closeDidClciked {self.clickCloseAction();[self.superview removeFromSuperview];}
+@end
+
+@interface HGInsertMessageFixture : NSObject
+@property(nonatomic) int messageType;
+@end
+@implementation HGInsertMessageFixture @end
+@interface SSInsertScreenRecommendService : NSObject
+- (BOOL)checkMessage:(id)message shouldShowInVC:(id)page;
+@end
+@implementation SSInsertScreenRecommendService
+- (BOOL)checkMessage:(id)message shouldShowInVC:(id)page {return page!=nil;}
+@end
+
 @interface SSBookMallLynxMarketingPopupContext : NSObject
 - (NSString *)validationFailureReason;
 @end
@@ -1677,6 +1697,30 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     HGInstallAds();
     SSBookMallLynxMarketingPopupContext *marketing=[SSBookMallLynxMarketingPopupContext new];
     BOOL ordinaryPresentation=marketing.validationFailureReason==nil;
+    SSInsertScreenRecommendService *inserts=[SSInsertScreenRecommendService new];
+    HGInsertMessageFixture *message=[HGInsertMessageFixture new];
+    HGAppearanceSet(@"chrome.showTheaterPromotion",@NO,nil);
+    BOOL insertsOK=YES;
+    for(NSNumber *kind in @[@2,@7,@6,@8]) {
+        message.messageType=kind.intValue;
+        insertsOK &= [inserts checkMessage:message shouldShowInVC:self]==(kind.intValue==6 || kind.intValue==8);
+    }
+    HGAppearanceSet(@"chrome.showTheaterPromotion",@YES,nil);
+    message.messageType=2;
+    [self check:insertsOK && [inserts checkMessage:message shouldShowInVC:self] &&
+        ![inserts checkMessage:message shouldShowInVC:nil]
+        name:@"insert promotions can be disabled without blocking recommendations or youth-mode dialogs"];
+    HGAppearanceSet(@"chrome.showTheaterPromotion",@NO,nil);
+    SSDialogView *dialog=[[SSDialogView alloc] initWithFrame:self.window.bounds];
+    SSStartUpInsertScreenView *poster=[[SSStartUpInsertScreenView alloc] initWithFrame:CGRectMake(85,272,270,412)];
+    __block NSUInteger closes=0;
+    poster.clickCloseAction=^{closes++;};
+    [dialog addSubview:poster];
+    [self.window.rootViewController.view addSubview:dialog];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self check:closes==1 && !dialog.superview && !poster.window
+            name:@"a directly mounted insert uses the native close action once and releases the entire scrim"];
+    });
     [self checkVideoKeywords];
     BDADShortVideoCommonAdManager *homepageAds=[BDADShortVideoCommonAdManager new];
     BDADShortVideoAdStrategyImp *strategy=[BDADShortVideoAdStrategyImp new];

@@ -26,6 +26,8 @@ NSArray<NSDictionary *> *HGRunControlTests(UIView *root);
 @interface SSVideoSeriesFeedViewController : UIViewController
 @property(nonatomic) NSUInteger sidebarCalls;
 @property(nonatomic) NSUInteger sidebarTaps;
+@property(nonatomic,strong) UIPanGestureRecognizer *sidebarOpenGesture;
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture;
 @property(nonatomic) BOOL layoutGuardDuringToggle;
 @property(nonatomic) BOOL layoutGuardAtTap;
 @property(nonatomic, getter=isSidebarOpen) BOOL sidebarOpen;
@@ -37,6 +39,7 @@ NSArray<NSDictionary *> *HGRunControlTests(UIView *root);
 - (void)toggleSidebar:(BOOL)opening toggleType:(id)type duration:(double)duration;
 @end
 @implementation SSVideoSeriesFeedViewController
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {return YES;}
 - (void)simpleSideBarViewDidClicked {
     self.sidebarTaps++;
     self.layoutGuardAtTap=HGFeedSidebarOwnsLayout(self.view.window);
@@ -897,6 +900,16 @@ static UIImage *HGWhiteImage(void) {
     CGFloat extended = CGRectGetHeight(host.viewport.frame);
     UIButton *menu = [UIButton new];
     [menu addTarget:page action:@selector(simpleSideBarViewDidClicked) forControlEvents:UIControlEventTouchUpInside];
+    page.sidebarOpenGesture=[UIPanGestureRecognizer new];
+    HGAppearanceSet(@"chrome.hideFeedSidebar",@YES,nil);
+    [menu sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [page toggleSidebar:YES toggleType:@"gesture" duration:0];
+    [self check:!page.sidebarTaps && !page.sidebarCalls && !HGFeedSidebarOwnsLayout(host.view.window) &&
+        ![page gestureRecognizerShouldBegin:page.sidebarOpenGesture] &&
+        [page gestureRecognizerShouldBegin:[UIPanGestureRecognizer new]]
+        name:@"disabling the left drawer rejects taps and drawer pans only"];
+    HGAppearanceSet(@"chrome.hideFeedSidebar",@NO,nil);
+    [self check:[page gestureRecognizerShouldBegin:page.sidebarOpenGesture] name:@"restoring the drawer forwards its gesture"];
     [menu sendActionsForControlEvents:UIControlEventTouchUpInside];
     [self check:page.sidebarTaps == 1 && page.sidebarCalls == 1 && host.sidebarBarMoves == 1 &&
         page.layoutGuardAtTap && page.layoutGuardDuringToggle && host.sidebarBarMoveGuard &&

@@ -2184,6 +2184,8 @@ static void HGAUpdateFictionNotice(UIView *canvas) {
     for(UIView *view in previous)
         if(![matched containsObject:view])HGASetHidden(view,NO);
     if(matched || previous)objc_setAssociatedObject(canvas,&hiddenViewsKey,matched,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for(UIView *row in previous)if(![matched containsObject:row])HGAUpdateBottomLayoutForView(row);
+    for(UIView *row in matched)if(![previous containsObject:row])HGAUpdateBottomLayoutForView(row);
 }
 
 static void HGAPadInvokeVoidIfPresent(id target,const char *selectorName) {
@@ -4474,6 +4476,10 @@ void HGAppearanceProcessController(UIViewController *controller) {
                     [deferredViews addObject:node];
                 }
             }
+            return;
+        }
+        if([controller isKindOfClass:objc_lookUpClass("SSKMPRankDetailPageViewController")]) {
+            HGAInsetKMPTop(HGAViewGetter(controller,"kmpContentView",controller.viewIfLoaded),NO);
             return;
         }
         if(HGAIsFinderController(controller)){HGAApplyFinderChrome(controller);return;}

@@ -650,11 +650,15 @@ static void HGAApplyFinderAIInk(UIView *owner,UIView *assistant,id artOwner,NSAr
     if(glyph.superview!=assistant)[assistant addSubview:glyph];
 }
 
+static BOOL HGAHideHomeMenu(void) {
+    return HGAppearanceFlag(@"chrome.hideFeedSidebar") || HGAppearanceFlag(@"layout.channels.hide.sidebar");
+}
+
 static BOOL HGAApplyHeaderChrome(UIView *header,BOOL enabled) {
     BOOL finder=HGAHeaderShowsFinder(header);
     UIView *search=HGAViewGetter(header,"searchViewContainer",header);
     BOOL home=enabled && !finder;
-    UIView *sidebar=home && HGAppearanceFlag(@"layout.channels.hide.sidebar") ? HGAViewGetter(header,"sideBar",header) : nil;
+    UIView *sidebar=!finder && (enabled ? HGAHideHomeMenu() : HGAppearanceFlag(@"chrome.hideFeedSidebar")) ? HGAViewGetter(header,"sideBar",header) : nil;
     UIView *searchSlot=nil;
     if(home && HGAppearanceFlag(@"layout.channels.hide.search")) {
         // The container spans the whole header and is reused for the full search row.
@@ -1667,7 +1671,44 @@ static void HGASyncMinePromotion(UIViewController *page,UIView *renderer,BOOL bl
     }
 }
 
+// 7.4.9 draws both bars inside Compose. Inset the content host so its
+// controls and their hit tests move together, leaving the bottom edge fixed.
+static void HGAInsetKMPTop(UIView *content,BOOL sidebar) {
+    UIWindow *window=content.window;
+    if(!window || !HGAUsesPhoneLayout(content) || !content.superview)return;
+    static char appliedTopKey;
+    CGRect frame=content.frame;
+    CGFloat applied=[objc_getAssociatedObject(content,&appliedTopKey) doubleValue];
+    if(fabs(frame.origin.y-applied)>0.5 && fabs(frame.origin.y)>0.5)return;
+    CGFloat safe=window.safeAreaInsets.top;
+    CGFloat top=0;
+    if(safe>0 && window.bounds.size.height>window.bounds.size.width) {
+        CGFloat iconY=CGFLOAT_MAX;
+        Class glyph=NSClassFromString(@"DanceUI._InheritedView");
+        for(UIView *v in HGADescendants(content,96)) {
+            if(![v isKindOfClass:glyph] || v.hidden || fabs(v.bounds.size.width-24)>1 ||
+               fabs(v.bounds.size.height-24)>1)continue;
+            CGRect icon=[v convertRect:v.bounds toView:content];
+            if(CGRectGetMinX(icon)<40 && CGRectGetMinY(icon)>=0)iconY=MIN(iconY,CGRectGetMinY(icon));
+        }
+        // Native row heights are 56 (drawer) and 44 (rank). Already inset
+        // content needs no second padding, including after a host relayout.
+        CGFloat padding=sidebar ? 16 : 10;
+        CGFloat origin=[content.superview convertPoint:CGPointZero toView:window].y;
+        if(iconY<CGFLOAT_MAX)top=MAX(0,safe-origin-MAX(0,iconY-padding));
+        else if(window.windowScene.statusBarManager.statusBarHidden)top=MAX(0,safe-origin);
+        else if(applied>0)return;
+    }
+    CGFloat delta=top-frame.origin.y;
+    if(fabs(delta)<0.5 || frame.size.height-delta<200)return;
+    frame.origin.y=top;
+    frame.size.height-=delta;
+    objc_setAssociatedObject(content,&appliedTopKey,@(top),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    content.frame=frame;
+}
+
 static void HGAApplyMineKMPChrome(UIViewController *controller) {
+    HGAInsetKMPTop(HGAViewGetter(controller.viewIfLoaded,"sidebarView",controller.viewIfLoaded),YES);
     HGAInstallMineOffscreenQuiescence();
     HGAUpdateMineComposeQuiescence(controller);
     UIView *root=controller.viewIfLoaded;
@@ -1850,7 +1891,7 @@ static BOOL HGATopChannelHidden(NSString *title) {
 }
 
 static BOOL HGAAllTopControlsHidden(void) {
-    return HGAppearanceFlag(@"layout.channels.hide.sidebar") && HGAppearanceFlag(@"layout.channels.hide.search") &&
+    return HGAHideHomeMenu() && HGAppearanceFlag(@"layout.channels.hide.search") &&
         HGATopChannelHidden(@"关注") && HGATopChannelHidden(@"漫剧") && HGATopChannelHidden(@"真人剧") && HGATopChannelHidden(@"推荐");
 }
 

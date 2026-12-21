@@ -188,9 +188,15 @@
 @end
 @implementation FQCShortVideoBottomToolBar @end
 @interface FQCShortVideoNewEditorView : UIView
-@property(nonatomic,strong) UIView *funcView,*sendButton;
+@property(nonatomic,strong) UIView *funcView,*sendButton,*contentView,*inputContainerView;
+- (void)resetContentViewPosition;
 @end
-@implementation FQCShortVideoNewEditorView @end
+@implementation FQCShortVideoNewEditorView
+- (void)resetContentViewPosition {
+    self.inputContainerView.transform=CGAffineTransformIdentity;
+    CGRect r=self.inputContainerView.frame;r.origin.y=0;self.inputContainerView.frame=r;
+}
+@end
 @interface FQCWTextView : UITextView
 @property(nonatomic,strong) UIColor *placeholderColor;
 @end
@@ -748,6 +754,7 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     hostCardMask.path=[UIBezierPath bezierPathWithRect:sibCard.bounds].CGPath;
     sibCard.layer.mask=hostCardMask;
     [sibSliding addSubview:sibCard];
+    sibEditor.contentView=sibSliding;sibEditor.inputContainerView=sibCard;
     FQCWTextView *sibText=[[FQCWTextView alloc] initWithFrame:CGRectMake(16,12,width-32,56)];
     sibText.backgroundColor=UIColor.whiteColor;sibText.textColor=UIColor.blackColor;
     sibText.placeholderColor=UIColor.darkGrayColor;
@@ -823,6 +830,13 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     BOOL sibTypingClean=sibSliding.layer.mask==nil && !sibSliding.layer.masksToBounds &&
         fabs(CGRectGetMinY(sibEditorGlass.frame))<0.01 &&
         fabs(CGRectGetMaxY(sibCardWinTyped)-(kbTop-16.0))<0.5;
+    // The host can finish positioning after the final text notification.
+    for(NSString *draft in @[@"123456",@"123456789",@""]) {
+        sibText.text=draft;
+        [sibEditor resetContentViewPosition];
+        CGRect live=[sibCard convertRect:sibCard.bounds toView:root.window];
+        sibTypingClean &= fabs(CGRectGetMaxY(live)-(kbTop-16))<0.5;
+    }
     // Also verify FQCWTextView subview layout alone restores unclipped lift.
     sibSliding.layer.mask=hostTopCornerMask;
     sibCard.transform=CGAffineTransformIdentity;

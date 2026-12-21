@@ -482,6 +482,19 @@ static void HGRunStatusBarChecks(SSTabBarController *host) {
     messageSwitch.on=NO;[messageSwitch sendActionsForControlEvents:UIControlEventValueChanged];
     Check(host.badgeShown && !HGAppearanceFlag(@"chrome.hideMessageRedDot"),@"turning the switch off immediately restores a pending message");
     host.badge=nil;
+    for(NSString *key in @[@"chrome.hideFeedSidebar",@"chrome.showTheaterPromotion"]) {
+        NSIndexPath *switchPath=HGMenuPath(menu,key);
+        if(switchPath)[menu.tableView scrollToRowAtIndexPath:switchPath atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+        [menu.tableView layoutIfNeeded];
+        UISwitch *item=(id)[[menu.tableView cellForRowAtIndexPath:switchPath] accessoryView];
+        BOOL initial=[key isEqual:@"chrome.hideFeedSidebar"];
+        BOOL reachable=item.window && item.accessibilityLabel.length>0 && item.on==initial;
+        item.on=!initial;[item sendActionsForControlEvents:UIControlEventValueChanged];
+        NSString *other=initial ? @"chrome.showTheaterPromotion" : @"chrome.hideFeedSidebar";
+        Check(reachable && HGAppearanceFlag(key) && !HGAppearanceFlag(other) && HGAppearanceEnabled()==master,
+            @"the home drawer and theater promotion switches are independently reachable without enabling styling");
+        item.on=initial;[item sendActionsForControlEvents:UIControlEventValueChanged];
+    }
     __block BOOL sheetDismissed = (host.presentedViewController == nil);
     if (!sheetDismissed) {
         [host dismissViewControllerAnimated:NO completion:^{ sheetDismissed = YES; }];

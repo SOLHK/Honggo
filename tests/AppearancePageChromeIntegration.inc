@@ -648,7 +648,13 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
     shortcut.borderView.hidden=NO;
 }
 @end
-@interface SSMine737KMPRootView : UIView @end
+@interface SSKMPRankDetailPageViewController : UIViewController
+@property(nonatomic,strong) UIView *kmpContentView;
+@end
+@implementation SSKMPRankDetailPageViewController @end
+@interface SSMine737KMPRootView : UIView
+@property(nonatomic,strong) UIView *sidebarView;
+@end
 @implementation SSMine737KMPRootView @end
 @interface SSMyUser637NestedContainerScrollView : UIScrollView @end
 @implementation SSMyUser637NestedContainerScrollView @end
@@ -1017,7 +1023,10 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
             HGAppearanceSet(@"layout.channels.hide.sidebar",@YES,nil);
             Layout(header);
             Check(!Find(header,@"honggo.appearance.header.sidebar"),@"the hide preference also removes the replacement menu");
-            HGAppearanceSet(@"layout.channels.hide.sidebar",@NO,nil);
+            HGAppearanceSet(@"chrome.hideFeedSidebar",@YES,nil);
+            HGAppearanceSet(@"layout.channels.hide.sidebar",@NO,nil);Layout(header);
+            Check(!Find(header,@"honggo.appearance.header.sidebar"),@"the disabled drawer cannot regain a replacement button");
+            HGAppearanceSet(@"chrome.hideFeedSidebar",@NO,nil);
             HGAppearanceSet(@"player.headerGlass",@NO,nil);
             Layout(header);
             UIButton *plain=(id)Find(header,@"honggo.appearance.header.sidebar");
@@ -2018,6 +2027,36 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     nativeMine.minePageKMPHandle.titleBarView=titleBar;
     Class rendererClass=HGAPageFixtureViewClass("DanceUICompose.ComposeRenderingUIViewImpl");
     Class glyphClass=HGAPageFixtureViewClass("DanceUI._InheritedView");
+    if(UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone && root.window.safeAreaInsets.top>0 &&
+       root.window.bounds.size.height>root.window.bounds.size.width) {
+        CGFloat safe=root.window.safeAreaInsets.top;
+        SSMine737KMPViewController *drawer=[SSMine737KMPViewController new];
+        SSMine737KMPRootView *mineRoot=[[SSMine737KMPRootView alloc] initWithFrame:CGRectMake(-252,0,440,956)];
+        drawer.view=mineRoot;
+        mineRoot.sidebarView=[[UIView alloc] initWithFrame:CGRectMake(440,0,252,956)];
+        [mineRoot addSubview:mineRoot.sidebarView];
+        [mineRoot.sidebarView addSubview:[[glyphClass alloc] initWithFrame:CGRectMake(16,16,24,24)]];
+        [root.window addSubview:mineRoot];
+        HGAppearanceProcessController(drawer);HGAppearanceProcessController(drawer);
+        Check(CGRectEqualToRect(mineRoot.sidebarView.frame,CGRectMake(440,safe,252,956-safe)) &&
+            mineRoot.frame.origin.x==-252,@"the right menu keeps its horizontal slide and bottom while clearing the cutout once");
+        [mineRoot removeFromSuperview];
+        SSKMPRankDetailPageViewController *rank=[SSKMPRankDetailPageViewController new];
+        rank.view=[[UIView alloc] initWithFrame:CGRectMake(0,0,440,956)];
+        rank.kmpContentView=[[UIView alloc] initWithFrame:rank.view.bounds];
+        [rank.view addSubview:rank.kmpContentView];
+        UIView *back=[[glyphClass alloc] initWithFrame:CGRectMake(20,10,24,24)];
+        UIView *share=[[glyphClass alloc] initWithFrame:CGRectMake(400,10,24,24)];
+        [rank.kmpContentView addSubview:back];[rank.kmpContentView addSubview:share];
+        [root.window addSubview:rank.view];HGAppearanceProcessController(rank);HGAppearanceProcessController(rank);
+        Check([rank.view hitTest:CGPointMake(32,safe+22) withEvent:nil]==back &&
+            [rank.view hitTest:CGPointMake(412,safe+22) withEvent:nil]==share &&
+            CGRectGetMaxY(rank.kmpContentView.frame)==956,@"rank return and share hit targets move together below the cutout");
+        back.frame=CGRectOffset(back.frame,0,safe);share.frame=CGRectOffset(share.frame,0,safe);
+        HGAppearanceProcessController(rank);
+        Check(CGRectEqualToRect(rank.kmpContentView.frame,rank.view.bounds),@"a native rank inset replaces the correction");
+        [rank.view removeFromSuperview];
+    }
     UIView *renderer=[[rendererClass alloc] initWithFrame:titleBar.bounds];[titleBar addSubview:renderer];
     UIView *moon=[[glyphClass alloc] initWithFrame:CGRectMake(360,72,24,24)];[renderer addSubview:moon];
     UIView *menu=[[glyphClass alloc] initWithFrame:CGRectMake(400,72,24,24)];[renderer addSubview:menu];

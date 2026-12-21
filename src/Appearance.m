@@ -585,6 +585,8 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
         });
     } else if (!strcmp(encoding,"v16@0:8")) {
         BOOL viewLayout=!controller && selector==@selector(layoutSubviews);
+        BOOL editorPosition=[className isEqual:@"FQCShortVideoNewEditorView"] &&
+            (viewLayout || selector==sel_registerName("resetContentViewPosition"));
         BOOL refreshFeedParts=(selector==sel_registerName("updateStyleVisibility") &&
             [className isEqual:@"FQCShortVideoDanmakuEntranceView"]) ||
             ((selector==sel_registerName("refreshSubviews") || selector==sel_registerName("resetFollowUI")) &&
@@ -600,6 +602,13 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 return;
             }
             if(trackLayout)HGALayoutReceiver=object;
+            // resetContentViewPosition writes contentView.btd_top even when
+            // bounds are unchanged. Give the host an unlifted frame first.
+            if(editorPosition && onMain && !HGAApplying && !HGAUpdatingCommentEditors && HGAUsesPhoneLayout(object)) {
+                HGACommentComposerState *state=objc_getAssociatedObject(object,&HGACommentComposerKey);
+                if(state.activeInputCard && state.activeInputCard==HGReadObjectGetter(object,"contentView"))
+                    HGARestoreGeometry(state.activeInputCard);
+            }
             BOOL recycling=playerCanvas && selector==sel_registerName("resetToRecycle") && onMain;
             BOOL wasApplying=HGAApplying;
             if(recycling)HGAApplying=YES;
@@ -1760,7 +1769,7 @@ void HGInstallAppearance(void) {
                     SEL sel=NSSelectorFromString(selName);
                     if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v20@0:8B16",NO);
                 }
-                for(NSString *voidSel in @[@"show",@"showKeyboard",@"updateLayout",@"resetInputView",
+                for(NSString *voidSel in @[@"show",@"showKeyboard",@"updateLayout",@"resetInputView",@"resetContentViewPosition",
                                            @"updateSubViews",@"updateSubviews",@"updateUI",@"refreshUI",
                                            @"refreshLayout",@"updateInputViewLayout",@"updateInputHeight",
                                            @"adjustInputViewHeight"]) {
@@ -2230,7 +2239,7 @@ void HGInstallAppearance(void) {
             HGAHook(scrollComponent,@selector(scrollViewDidEndDragging:willDecelerate:),"v28@0:8@16B24",NO);
         }
         NSArray *controllers=[HGAPanelControllers().allKeys arrayByAddingObjectsFromArray:HGAFinderControllers()];
-        controllers=[controllers arrayByAddingObjectsFromArray:@[@"SSMine737KMPViewController",@"SSMineWorksKMPSubViewController"]];
+        controllers=[controllers arrayByAddingObjectsFromArray:@[@"SSMine737KMPViewController",@"SSMineWorksKMPSubViewController",@"SSKMPRankDetailPageViewController"]];
         for (NSString *name in controllers) {
             Class cls=NSClassFromString(name);
             if (![cls isSubclassOfClass:UIViewController.class]) continue;
@@ -2269,7 +2278,11 @@ void HGInstallAppearance(void) {
                     if(class_getInstanceMethod(cls,selector))HGAHook(cls,selector,"v16@0:8",YES);
                 }
             }
+            if([name isEqual:@"SSKMPRankDetailPageViewController"])
+                HGAHook(cls,@selector(viewDidAppear:),"v20@0:8B16",YES);
             if([name isEqual:@"SSMine737KMPViewController"]) {
+                if(class_getInstanceMethod(cls,sel_registerName("installSidebarIfNeeded")))
+                    HGAHook(cls,sel_registerName("installSidebarIfNeeded"),"v16@0:8",YES);
                 HGAHook(cls,@selector(viewWillAppear:),"v20@0:8B16",YES);
                 HGAHook(cls,@selector(viewDidAppear:),"v20@0:8B16",YES);
                 HGAHook(cls,@selector(viewDidDisappear:),"v20@0:8B16",YES);

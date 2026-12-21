@@ -1173,6 +1173,48 @@ static void HGBubbleDidMoveToWindow(id self, SEL cmd) {
     }
 }
 
+// In 7.4.9 the insert service checks eligibility before downloading the image
+// or creating the dialog. Only the snapshot and nonstandard ad paths are
+// promotional. The book recommendation (6) and teen-mode prompt (8) share it.
+static HGForwardingAdHook HGInsertEligibilityHook, HGInsertViewHook;
+static BOOL HGCheckInsertMessage(id service, SEL cmd, id message, id page) {
+    SEL type = sel_registerName("messageType");
+    if (!HGAppearanceFlag(@"chrome.showTheaterPromotion") &&
+        HGAdMethodMatches(object_getClass(message), type, "i16@0:8")) {
+        int kind = ((int (*)(id, SEL))objc_msgSend)(message, type);
+        if (kind == 2 || kind == 7) return NO;
+    }
+    BOOL (*original)(id, SEL, id, id) = (void *)atomic_load_explicit(&HGInsertEligibilityHook.original, memory_order_acquire);
+    return original(service, cmd, message, page);
+}
+
+// The recorded 7.4.9.32 view can also be mounted without the Lynx context.
+// Let the host close its own overlay, including the scrim and queue callbacks.
+static void HGInsertViewMounted(UIView *view, SEL cmd) {
+    HGVoidIMP original = (void *)atomic_load_explicit(&HGInsertViewHook.original, memory_order_acquire);
+    original(view, cmd);
+    UIView *dialog = view.superview;
+    if (!view.window || ![dialog isKindOfClass:objc_lookUpClass("SSDialogView")] ||
+        HGAppearanceFlag(@"chrome.showTheaterPromotion")) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (view.window && view.superview == dialog && !HGAppearanceFlag(@"chrome.showTheaterPromotion") &&
+            ((id (*)(id, SEL))objc_msgSend)(view, sel_registerName("clickCloseAction")))
+            ((void (*)(id, SEL))objc_msgSend)(view, sel_registerName("closeDidClciked"));
+    });
+}
+
+static void HGInstallTheaterPromotionFilter(void) {
+    Class service = objc_lookUpClass("SSInsertScreenRecommendService");
+    SEL check = sel_registerName("checkMessage:shouldShowInVC:");
+    if (HGAdMethodMatches(service, check, "B32@0:8@16@24"))
+        HGInstallForwardingAdHook(service, check, "B32@0:8@16@24", (IMP)HGCheckInsertMessage, &HGInsertEligibilityHook);
+    Class view = objc_lookUpClass("SSStartUpInsertScreenView");
+    if ([view isSubclassOfClass:UIView.class] &&
+        HGAdMethodMatches(view, sel_registerName("clickCloseAction"), "@?16@0:8") &&
+        HGAdMethodMatches(view, sel_registerName("closeDidClciked"), "v16@0:8"))
+        HGInstallForwardingAdHook(view, @selector(didMoveToWindow), "v16@0:8", (IMP)HGInsertViewMounted, &HGInsertViewHook);
+}
+
 static void HGInstallCouponBubbleFilter(void) {
     Class bubble = objc_lookUpClass("SSBubbleView");
     if (!bubble) return;
@@ -1214,6 +1256,7 @@ void HGInstallAds(void) {
     HGInstallKeywordFeedFilter();
     HGInstallSidebarLists();
     HGInstallCouponBubbleFilter();
+    HGInstallTheaterPromotionFilter();
     BOOL enabled[HGFeatureCount] = {NO};
     for (HGFeature feature = HGSplash; feature < HGFeatureCount; feature++) {
         enabled[feature] = HGIsEnabled(feature);

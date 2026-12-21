@@ -178,6 +178,9 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
         [a addObject:HGADef(@"chrome.statusBarShowElsewhere",@"chrome",@"其他界面显示状态栏",@"bool",@NO,nil)];
         [a addObject:HGADef(@"chrome.hideMessageRedDot",@"chrome",@"去除消息红点提示",@"bool",@NO,
             @{@"keywords":@"消息 未读 红点 通知 评论 角标 我的"})];
+        visibility(@"chrome.hideFeedSidebar",@"chrome",@"显示首页左侧栏");
+        [a addObject:HGADef(@"chrome.showTheaterPromotion",@"chrome",@"显示找剧活动弹窗",@"bool",@NO,
+            @{@"keywords":@"广告 插屏 推广 周末追剧社"})];
         flag(@"player.headerGlass",@"chrome",@"自定义顶部按钮");
         buttonStyle(@"player.headerStyle",@"chrome",@"顶部按钮风格",@"flat");
         choice(@"player.headerSelectionStyle",@"chrome",@"顶部频道选中效果",@[@"plain",@"glass"],@[@"普通选中",@"液态玻璃选中"]);
@@ -598,6 +601,8 @@ NSDictionary *HGAppearancePreset(NSString *name) {
     for(NSString *key in @[@"chrome.hideStatusBar",@"chrome.statusBarCleanOnly",@"chrome.statusBarShowPaused",@"chrome.statusBarShowElsewhere"])
         d[key]=HGAppearanceValue(key);
     d[@"chrome.hideMessageRedDot"]=HGAppearanceValue(@"chrome.hideMessageRedDot");
+    d[@"chrome.hideFeedSidebar"]=HGAppearanceValue(@"chrome.hideFeedSidebar");
+    d[@"chrome.showTheaterPromotion"]=HGAppearanceValue(@"chrome.showTheaterPromotion");
     if([name isEqual:@"glass"] || [name isEqual:@"focus"]) {
         d[@"dock.haptics"]=@(HGAppearanceFlag(@"dock.haptics"));
         for(NSString *key in @[@"enabled",@"dock.enabled",@"dock.extra",@"player.rightGlass",@"player.headerGlass",@"player.episodeGlass",@"player.controlsGlass",@"panels.episodes",@"panels.comment",@"panels.commentFloatingBar",@"panels.commentDetachedInput",@"panels.share",@"panels.longpress",@"panels.speed"])d[key]=@YES;

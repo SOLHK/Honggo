@@ -130,7 +130,7 @@ static CGRect HGABottomNativeRect(UIView *view,UIView *control,HGABottomPosition
 static void HGAApplyBottomPositionInTransaction(HGABottomPosition *position,CGFloat lift,BOOL *opened) {
     UIView *view=position.view;
     if(!view)return;
-    if(lift<0.01){HGARestoreBottomPositionInTransaction(position,opened);return;}
+    if(fabs(lift)<0.01){HGARestoreBottomPositionInTransaction(position,opened);return;}
     CGPoint next=CGPointMake(position.source.x,position.source.y-lift);
     position.applied=next;position.parent=view.superview;position.owned=YES;
     if(!CGPointEqualToPoint(view.center,next)) {
@@ -421,7 +421,32 @@ static void HGAUpdateBottomInfoGroups(HGABottomLayoutState *state,UIView *info,
     for(HGABottomPosition *old in state.groups)
         if(![next containsObject:old])HGARestoreBottomPositionInTransaction(old,opened);
     state.groups=next;
-    for(HGABottomPosition *position in next)HGAApplyBottomPositionInTransaction(position,lift,opened);
+    // The hidden author row is a sibling of the title/tags/hot comment.
+    // Measure native positions so a second layout cannot consume the gap again.
+    CGFloat drop=0;
+    if(HGAUsesPhoneLayout(info) && (HGAppearanceFlag(@"player.hideAIFictionNotice") ||
+        HGAppearanceFlag(@"layout.notice.hidden"))) {
+        for(HGABottomPosition *position in next) {
+            if(!HGABottomViewIsC(position.view,"SSShortVideoOutterSeriesLeftContainerView",&leftCls))continue;
+            CGRect left=HGABottomNativeRect(position.view,control,position);
+            for(UIView *row in info.subviews) {
+                if(!HGABottomViewIsC(row,"FQVShortVideoBaseInsertView",&insertCls) ||
+                   row.subviews.count!=1 || !(row.hidden || row.subviews.firstObject.hidden))continue;
+                CGRect slot=[row convertRect:row.bounds toView:control];
+                CGFloat height=CGRectGetHeight(slot);
+                if(height<1 || height>44 || fabs(CGRectGetMinX(slot)-CGRectGetMinX(left))>2 ||
+                   fabs(CGRectGetWidth(slot)-CGRectGetWidth(left))>2 ||
+                   CGRectGetMinY(slot)<CGRectGetMaxY(left)-2 || CGRectGetMaxY(slot)>CGRectGetMinY(entryRect)+2)continue;
+                drop=MIN(height,MAX(0,CGRectGetMinY(entryRect)-CGRectGetMaxY(left)-12));
+                break;
+            }
+        }
+    }
+    for(HGABottomPosition *position in next) {
+        BOOL leftGroup=HGABottomViewIsC(position.view,"SSShortVideoAboveLeftContainerView",&aboveCls) ||
+            HGABottomViewIsC(position.view,"SSShortVideoOutterSeriesLeftContainerView",&leftCls);
+        HGAApplyBottomPositionInTransaction(position,lift-(leftGroup ? drop : 0),opened);
+    }
 }
 static BOOL HGABottomTrackCandidate(CGRect rect,CGRect bounds) {
     return !CGRectIsEmpty(rect) && !CGRectIsInfinite(rect) &&
@@ -495,7 +520,10 @@ static void HGAUpdateBottomLayoutForView(UIView *view) {
     BOOL resuming=state.resumeWindow && state.resumeWindow==control.window &&
         CGSizeEqualToSize(state.resumeSize,control.bounds.size) && HGAppearanceDockEnabled();
     if(state.resumeWindow && !resuming){state.resumeWindow=nil;state.measuredDockLift=0;}
-    if(!HGAppearanceEnabled() || ![HGAppearanceString(@"player.separateProgress") isEqual:@"show"] ||
+    BOOL separate=[HGAppearanceString(@"player.separateProgress") isEqual:@"show"];
+    BOOL compactNotice=HGAUsesPhoneLayout(control) && (HGAppearanceFlag(@"player.hideAIFictionNotice") ||
+        HGAppearanceFlag(@"layout.notice.hidden"));
+    if(!HGAppearanceEnabled() || (!separate && !compactNotice) ||
         (control.bounds.size.height<=control.bounds.size.width &&
          MIN(control.bounds.size.width,control.bounds.size.height)<600.0) ||
         HGABottomHasCustomGeometry()) {HGARestoreBottomState(state);return;}
@@ -572,6 +600,16 @@ static void HGAUpdateBottomLayoutForView(UIView *view) {
         progressRect.size.height>=6 && progressRect.size.height<=80 &&
         CGRectGetMinY(entryRect)>height*0.55 && CGRectGetMinY(progressRect)>height*0.60;
     if(!ordinary) {HGARestoreBottomState(state);return;}
+    if(!separate) {
+        BOOL tx=NO;
+        HGARestoreBottomPositionInTransaction(state.progress,&tx);
+        HGARestoreBottomPositionInTransaction(state.entry,&tx);
+        HGARestoreBottomPositionInTransaction(state.info,&tx);
+        HGAUpdateBottomInfoGroups(state,HGABottomViewIsC(info,"SSShortVideoOutterSeriesInfoView",&outterInfoCls) ? info : nil,
+            control,entryRect,0,&tx);
+        if(tx)[CATransaction commit];
+        return;
+    }
     HGABottomRailResult railResult=HGABottomProgressRail(progress,control,&railRect);
     BOOL measured=railResult==HGABottomRailMeasured;
     // Measure against the host baseline even while our previous dock offset is

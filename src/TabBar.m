@@ -1587,8 +1587,16 @@ static void HGSettleSidebarAppearance(HGSidebarTransition *transition, UIWindow 
     });
 }
 
+static BOOL (*HGOriginalSidebarGestureShouldBegin)(UIViewController *, SEL, UIGestureRecognizer *);
+static BOOL HGSidebarGestureShouldBegin(UIViewController *page, SEL cmd, UIGestureRecognizer *gesture) {
+    if (HGAppearanceFlag(@"chrome.hideFeedSidebar") && !HGSidebarIsOpen(page) &&
+        gesture == HGReadObjectGetter(page, "sidebarOpenGesture")) return NO;
+    return HGOriginalSidebarGestureShouldBegin(page, cmd, gesture);
+}
+
 static void (*HGOriginalSidebarTap)(UIViewController *, SEL);
 static void HGSidebarTap(UIViewController *page, SEL cmd) {
+    if (HGAppearanceFlag(@"chrome.hideFeedSidebar") && !HGSidebarIsOpen(page)) return;
     UIWindow *window = NSThread.isMainThread ? page.viewIfLoaded.window : nil;
     if (!window || (!HGTabBarGlassActive() && !HGAppearanceEnabled())) {
         HGOriginalSidebarTap(page, cmd);
@@ -1610,6 +1618,7 @@ static void HGSidebarTap(UIViewController *page, SEL cmd) {
 
 static void (*HGOriginalToggleSidebar)(UIViewController *, SEL, BOOL, id, double);
 static void HGToggleSidebar(UIViewController *page, SEL cmd, BOOL opening, id type, double duration) {
+    if (opening && HGAppearanceFlag(@"chrome.hideFeedSidebar")) return;
     UIWindow *window = NSThread.isMainThread ? page.viewIfLoaded.window : nil;
     if (!window || (!HGTabBarGlassActive() && !HGAppearanceEnabled())) {
         HGOriginalToggleSidebar(page, cmd, opening, type, duration);
@@ -1686,6 +1695,9 @@ BOOL HGInstallTabBar(void) {
         if ([feed isSubclassOfClass:UIViewController.class] && method &&
                 !strcmp(method_getTypeEncoding(method), "B16@0:8")) {
             HGSidebarOpenGetter = getter;
+            if (class_getInstanceMethod(feed, sel_registerName("sidebarOpenGesture")))
+                HGOriginalSidebarGestureShouldBegin = (void *)HGReplaceMethod(feed,
+                    @selector(gestureRecognizerShouldBegin:), "B24@0:8@16", (IMP)HGSidebarGestureShouldBegin);
             HGOriginalToggleSidebar = (void (*)(UIViewController *, SEL, BOOL, id, double))HGReplaceMethod(feed,
                 sel_registerName("toggleSidebar:toggleType:duration:"), "v36@0:8B16@20d28", (IMP)HGToggleSidebar);
             if (HGOriginalToggleSidebar)
@@ -1750,6 +1762,14 @@ BOOL HGInstallTabBar(void) {
                 HGTabBarGlassActive();
                 for (UIView *bar in HGMountedTabBars.allObjects) {
                     if (!bar.window) continue;
+                    HGSidebarTransition *transition = objc_getAssociatedObject(bar.window, &HGSidebarTransitionKey);
+                    UIViewController *page = transition.page;
+                    SEL dismiss = sel_registerName("dismissSideBar");
+                    if (HGAppearanceFlag(@"chrome.hideFeedSidebar") && HGSidebarIsOpen(page)) {
+                        Method method = class_getInstanceMethod(object_getClass(page), dismiss);
+                        if (method && !strcmp(method_getTypeEncoding(method), "v16@0:8"))
+                            ((void (*)(id, SEL))objc_msgSend)(page, dismiss);
+                    }
                     // The first responder controller can be a child page with no
                     // customTabBar getter. This is the actual mounted SSTabBar.
                     HGRefreshBar(bar);

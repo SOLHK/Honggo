@@ -230,6 +230,20 @@ static void RunOutterEpisodeSpacingChecks(UIView *root) {
             fabs(above.frame.origin.y-(nativeAbove.origin.y-11))<0.01 &&
             fabs(notice.frame.origin.y-(nativeNotice.origin.y-11))<0.01,
             @"only known bottom metadata and right actions move while the full information and payment HUD stays native");
+        if(UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone) {
+            CGRect savedLeft=left.frame,savedAbove=above.frame,savedRight=right.frame,savedEntry=wrapper.frame;
+            UILabel *disclosure=(id)notice.subviews.firstObject;
+            disclosure.text=@"作者声明：内容由AI生成";
+            HGAppearanceSet(@"player.hideAIFictionNotice",@YES,nil);Layout(canvas);Layout(control);Layout(control);
+            Check(notice.hidden && CGRectEqualToRect(left.frame,CGRectOffset(savedLeft,0,24)) &&
+                CGRectEqualToRect(above.frame,CGRectOffset(savedAbove,0,24)) && CGRectEqualToRect(right.frame,savedRight) &&
+                CGRectEqualToRect(wrapper.frame,savedEntry),
+                @"a hidden disclosure frees one row for the title and hot comment without moving actions or episodes");
+            HGAppearanceSet(@"player.hideAIFictionNotice",@NO,nil);Layout(canvas);Layout(control);
+            Check(!notice.hidden && CGRectEqualToRect(left.frame,savedLeft) && CGRectEqualToRect(above.frame,savedAbove),
+                @"showing the disclosure restores both left groups");
+            disclosure.text=nil;
+        }
         SSTabBar *bar=[[SSTabBar alloc] initWithFrame:CGRectMake(0,872,440,84)];
         NSArray *titles=@[@"首页",@"剧场",@"商城",@"我的"];
         for(NSUInteger i=0;i<titles.count;i++) {
