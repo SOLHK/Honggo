@@ -147,7 +147,7 @@ jobs:
             needs.tabbar.result == 'skipped' && needs.settings.result == 'skipped' &&
             needs.adscene.result == 'skipped' && needs.appearance.result == 'skipped')) }}
     runs-on: ${{ github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') && contains(github.event.head_commit.message, '[intel-ci]') && 'macos-26-intel' || 'macos-26' }}
-    timeout-minutes: 25
+    timeout-minutes: ${{ github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') && contains(github.event.head_commit.message, '[intel-ci]') && 35 || 25 }}
     outputs:
       version: ${{ steps.version.outputs.value }}
       release_tag: ${{ steps.version.outputs.release_tag }}

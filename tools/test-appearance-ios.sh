@@ -123,7 +123,12 @@ xcrun simctl install "$device_id" "$app"
 data_directory=$(xcrun simctl get_app_container "$device_id" "$bundle_id" data)
 rm -f -- "$data_directory/Documents/appearance-results.json" "$work/appearance-results.json"
 xcrun simctl launch "$device_id" "$bundle_id" 2>&1 | tee "$work/launch.log"
-run_deadline=$((SECONDS + 180))
+run_budget=180
+# Intel simulators can take longer to finish the same UIKit and compositor checks.
+if [[ "$architecture" == x86_64 ]]; then
+    run_budget=300
+fi
+run_deadline=$((SECONDS + run_budget))
 capture_failed=0
 while ((SECONDS < run_deadline)); do
     # The Metal regression requests live compositor images. UIGraphics/layer
@@ -260,7 +265,7 @@ done
 collect_evidence
 if [ ! -f "$work/appearance-results.json" ]; then
     cat "$work/simulator.log"
-    printf 'Appearance compatibility integration app did not write a result within the bounded 180-second run budget.\n' >&2
+    printf 'Appearance compatibility integration app did not write a result within the bounded %s-second run budget.\n' "$run_budget" >&2
     exit 1
 fi
 python3 - "$work/appearance-results.json" <<'PY'
