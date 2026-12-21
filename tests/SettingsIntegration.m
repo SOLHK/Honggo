@@ -708,13 +708,21 @@ static NSArray<UIView *> *HGFindMenus(UIView *view) {
     [communityPage setValue:@"community" forKey:@"pageID"];
     [communityPage setValue:settings forKey:@"rootSettings"];
     [communityPage loadViewIfNeeded];
-    UITableViewCell *versionRow = [communityPage tableView:communityPage.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
-    UITableViewCell *communityRow = [communityPage tableView:communityPage.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:0]];
-    [self check:[communityPage.tableView numberOfRowsInSection:0] == 2 &&
-        [versionRow.accessibilityIdentifier isEqual:@"honggo.about.version"] &&
-        versionRow.accessoryType == UITableViewCellAccessoryDisclosureIndicator &&
-        [communityRow.accessibilityIdentifier isEqual:@"honggo.community.channel"]
-        name:@"Telegram channel and interactive version history entry are visible in the author/channel subpage"];
+    NSArray<NSString *> *expectedCommunityRows = @[
+        @"honggo.about.version", @"honggo.about.website", @"honggo.about.wechatReward",
+        @"honggo.about.alipayReward", @"honggo.community.channel",
+    ];
+    NSMutableSet<NSString *> *visibleCommunityLinks = [NSMutableSet set];
+    NSInteger communityRowCount = [communityPage.tableView numberOfRowsInSection:0];
+    for (NSInteger row = 0; row < communityRowCount; row++) {
+        NSIndexPath *indexPath = [NSIndexPath indexPathForRow:row inSection:0];
+        UITableViewCell *cell = [communityPage tableView:communityPage.tableView cellForRowAtIndexPath:indexPath];
+        if (cell.accessibilityIdentifier.length && cell.accessoryType == UITableViewCellAccessoryDisclosureIndicator) {
+            [visibleCommunityLinks addObject:cell.accessibilityIdentifier];
+        }
+    }
+    [self check:[visibleCommunityLinks isEqualToSet:[NSSet setWithArray:expectedCommunityRows]]
+        name:@"Version history, website, reward links and Telegram are interactive in the author/channel subpage"];
 
     NSDictionary *savedAppearance = [HGAppearanceValues() copy];
     NSDictionary *savedFeatures = HGPreferencesParse(HGPreferencesExport(nil), nil);
