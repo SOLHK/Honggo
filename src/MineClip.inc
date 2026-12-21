@@ -248,6 +248,10 @@ static void HGApplyMineClip(UIScrollView *scroll) {
         UIResponder *owner = root.nextResponder;
         while (owner && ![owner isKindOfClass:UIViewController.class]) owner = owner.nextResponder;
         mineOwner = (UIViewController *)owner;
+        // updateBottomView forces a nested layout while the list is changing.
+        // Keep the last masks until HGMineLayout's existing deferred refresh.
+        if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
+            HGTabBarBoolGetter(mineOwner, "updatingMinePageKMPLayout")) return;
         UIView *tabs = HGView(owner, "bottomView");
         UIView *leaf = HGView(tabs, "currentVCScrollView");
         mineTabs = tabs;

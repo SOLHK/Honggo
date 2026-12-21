@@ -45,6 +45,7 @@ static BOOL HGTabBarGlassActive(void) {
     return HGGlassEnabled;
 }
 static UIViewController *HGContainingTabController(UIViewController *page);
+static BOOL HGTabBarBoolGetter(id obj, const char *name);
 static void HGRefreshBar(UIView *bar);
 // The home feed and tab controller both mutate geometry during the same
 // native transition. Publish ownership before invoking either original.

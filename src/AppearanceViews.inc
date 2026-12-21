@@ -4479,7 +4479,7 @@ void HGAppearanceProcessController(UIViewController *controller) {
             return;
         }
         if([controller isKindOfClass:objc_lookUpClass("SSKMPRankDetailPageViewController")]) {
-            HGAInsetKMPTop(HGAViewGetter(controller,"kmpContentView",controller.viewIfLoaded),NO);
+            HGAInsetRankTop(HGAViewGetter(controller,"kmpContentView",controller.viewIfLoaded));
             return;
         }
         if(HGAIsFinderController(controller)){HGAApplyFinderChrome(controller);return;}

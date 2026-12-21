@@ -2281,8 +2281,6 @@ void HGInstallAppearance(void) {
             if([name isEqual:@"SSKMPRankDetailPageViewController"])
                 HGAHook(cls,@selector(viewDidAppear:),"v20@0:8B16",YES);
             if([name isEqual:@"SSMine737KMPViewController"]) {
-                if(class_getInstanceMethod(cls,sel_registerName("installSidebarIfNeeded")))
-                    HGAHook(cls,sel_registerName("installSidebarIfNeeded"),"v16@0:8",YES);
                 HGAHook(cls,@selector(viewWillAppear:),"v20@0:8B16",YES);
                 HGAHook(cls,@selector(viewDidAppear:),"v20@0:8B16",YES);
                 HGAHook(cls,@selector(viewDidDisappear:),"v20@0:8B16",YES);

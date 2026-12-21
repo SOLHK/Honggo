@@ -675,8 +675,12 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
 @interface SSMyUser637TabsView : UIView
 @property(nonatomic,strong) UIButton *searchBtn;
 @property(nonatomic,weak) UIView *currentVCScrollView;
+@property(nonatomic) NSUInteger listReads;
 @end
-@implementation SSMyUser637TabsView @end
+@implementation SSMyUser637TabsView
+@synthesize currentVCScrollView=_currentVCScrollView;
+- (UIView *)currentVCScrollView { self.listReads++; return _currentVCScrollView; }
+@end
 @interface SSVideoFilterPanelEntranceView : UIView
 @property(nonatomic,strong) UIView *backgroundView;
 @end
@@ -723,6 +727,10 @@ static id HGACopyMineSidebarFixture(id self,SEL cmd,signed char visible,signed c
 }
 @end
 @interface SSMinePageKMPDepend : NSObject
+@property(nonatomic,weak) UIViewController *host;
+@property(nonatomic) CGFloat sidebarInset;
+@property(nonatomic) NSUInteger sidebarInsetCalls;
+- (void)updateSidebarTopInset:(CGFloat)inset;
 @property(nonatomic,strong) NSMutableDictionary *controllerHandle;
 @property(nonatomic,strong) NSMutableDictionary *badgeVisibility;
 - (void)updateSidebarItemRedDotForCellType:(NSInteger)type show:(BOOL)shown;
@@ -732,6 +740,7 @@ static id HGACopyMineSidebarFixture(id self,SEL cmd,signed char visible,signed c
 - (void)notifySidebarEntryStateChanged;
 @end
 @implementation SSMinePageKMPDepend
+- (void)updateSidebarTopInset:(CGFloat)inset { self.sidebarInset=inset; self.sidebarInsetCalls++; }
 - (void)updateSidebarItemRedDotForCellType:(NSInteger)type show:(BOOL)shown { self.badgeVisibility[@(type)]=@(shown); }
 - (void)attachControllerHandle:(NSMutableDictionary *)handle { self.controllerHandle=handle; }
 - (void)setSidebarItemVisibleForCellType:(NSInteger)type visible:(BOOL)visible { self.controllerHandle[@(type)]=@(visible); }
@@ -756,6 +765,7 @@ static id HGACopyMineSidebarFixture(id self,SEL cmd,signed char visible,signed c
 
 @interface SSMine737KMPViewController : UIViewController
 @property(nonatomic) CGFloat minePageKMPContentHeight;
+@property(nonatomic) BOOL updatingMinePageKMPLayout;
 @property(nonatomic,weak) UIScrollView *scrollView;
 @property(nonatomic,weak) UIView *bottomView;
 @property(nonatomic,strong) HGAMineTitleHandleFixture *minePageKMPHandle;
@@ -2037,9 +2047,24 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         [mineRoot addSubview:mineRoot.sidebarView];
         [mineRoot.sidebarView addSubview:[[glyphClass alloc] initWithFrame:CGRectMake(16,16,24,24)]];
         [root.window addSubview:mineRoot];
-        HGAppearanceProcessController(drawer);HGAppearanceProcessController(drawer);
-        Check(CGRectEqualToRect(mineRoot.sidebarView.frame,CGRectMake(440,safe,252,956-safe)) &&
-            mineRoot.frame.origin.x==-252,@"the right menu keeps its horizontal slide and bottom while clearing the cutout once");
+        SSMinePageKMPDepend *menu=[SSMinePageKMPDepend new];
+        menu.host=drawer;drawer.minePageKMPDepend=menu;
+        CGRect nativeFrame=mineRoot.sidebarView.frame;
+        BOOL stable=YES;
+        for(NSUInteger i=0;i<4;i++) {
+            // The host reapplies the full-height frame even for a closed drawer.
+            mineRoot.frame=CGRectMake(i%2 ? -252 : 0,0,440,956);
+            [menu updateSidebarTopInset:0];
+            mineRoot.sidebarView.frame=nativeFrame;
+            [drawer viewDidLayoutSubviews];
+            stable &= CGRectEqualToRect(mineRoot.sidebarView.frame,nativeFrame) &&
+                mineRoot.frame.origin.x==(i%2 ? -252 : 0) && menu.sidebarInset==safe;
+        }
+        Check(stable && menu.sidebarInsetCalls==4,
+            @"Mine keeps the native open and closed drawer frame and forwards a single safe inset per layout");
+        [menu updateSidebarTopInset:safe+12];
+        Check(menu.sidebarInset==safe+12 && menu.sidebarInsetCalls==5,
+            @"Mine preserves an already larger native drawer inset");
         [mineRoot removeFromSuperview];
         SSKMPRankDetailPageViewController *rank=[SSKMPRankDetailPageViewController new];
         rank.view=[[UIView alloc] initWithFrame:CGRectMake(0,0,440,956)];
@@ -2558,12 +2583,20 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [historySubVCView addSubview:historyGrid];
     pinnedTabs.currentVCScrollView=historyGrid;
     [historyGrid reloadData];
+    if(UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone) {
+        scrollMineVC.updatingMinePageKMPLayout=YES;
+        pinnedTabs.listReads=0;
+        [mineOuterScroll layoutSubviews];
+        Check(pinnedTabs.listReads==0 && historyGrid.clipsToBounds,
+            @"Mine nested host layout neither traverses currentVCScrollView nor changes the pending list");
+        scrollMineVC.updatingMinePageKMPLayout=NO;
+    }
     [mineOuterScroll layoutSubviews];
     [historyGrid setContentOffset:CGPointMake(0,38) animated:NO];
     [historyGrid layoutIfNeeded];
     // Row 3 (items 9..11) starts at y = 11 + 3*(234+14) = 755 (> 38+689 = 727, win_y = 198+755-38 = 915 < 956)
     UICollectionViewCell *dockBehindCell=[historyGrid cellForItemAtIndexPath:[NSIndexPath indexPathForItem:9 inSection:0]];
-    Check(CGRectEqualToRect(historyGrid.frame,CGRectMake(0,0,440,689)) &&
+    Check(pinnedTabs.listReads>0 && CGRectEqualToRect(historyGrid.frame,CGRectMake(0,0,440,689)) &&
         !historyGrid.clipsToBounds && dockBehindCell!=nil && !dockBehindCell.hidden,
         @"Mine History UICollectionView mounts and keeps bottom Dock-region cells visible during scrolling without mutating list frame");
     [scrollMineRoot removeFromSuperview];

@@ -1144,6 +1144,22 @@ static CGFloat HGAMineContentHeight(id owner,SEL cmd) {
     return top && fabs(native-top.doubleValue-70)<=1 ? top.doubleValue : native;
 }
 
+// applySidebarProgress: sets the drawer's full-height frame on every Mine
+// layout, even while closed. Let Compose inset its contents in that frame.
+static void (*HGAOriginalMineSidebarInset)(id,SEL,CGFloat);
+static void HGAMineSidebarInset(id depend,SEL cmd,CGFloat inset) {
+    UIViewController *page=HGReadObjectGetter(depend,"host");
+    if(NSThread.isMainThread && [page isKindOfClass:objc_lookUpClass("SSMine737KMPViewController")]) {
+        UIView *root=page.viewIfLoaded;
+        UIWindow *window=root.window;
+        if(window && HGAUsesPhoneLayout(root) && window.bounds.size.height>window.bounds.size.width) {
+            CGFloat origin=[root convertPoint:CGPointZero toView:window].y;
+            inset=MAX(inset,window.safeAreaInsets.top-origin);
+        }
+    }
+    HGAOriginalMineSidebarInset(depend,cmd,inset);
+}
+
 static void HGAInstallMineShortcutHooks(void) {
     Class mine=objc_lookUpClass("SSMine737KMPViewController");
     SEL height=sel_registerName("minePageKMPContentHeight");
@@ -1151,6 +1167,11 @@ static void HGAInstallMineShortcutHooks(void) {
        !HGAOriginalMineContentHeight && class_getInstanceMethod(mine,height))
         HGAOriginalMineContentHeight=HGInstallVerifiedHook(mine,height,"d16@0:8",(IMP)HGAMineContentHeight,@"appearance");
     Class depend=objc_lookUpClass("SSMinePageKMPDepend");
+    SEL sidebarInset=sel_registerName("updateSidebarTopInset:");
+    if(UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone &&
+       !HGAOriginalMineSidebarInset && class_getInstanceMethod(depend,sidebarInset))
+        HGAOriginalMineSidebarInset=(void (*)(id,SEL,CGFloat))HGInstallVerifiedHook(depend,sidebarInset,
+            "v24@0:8d16",(IMP)HGAMineSidebarInset,@"appearance");
     if(!HGAMineDrawerSetVisible)
         HGAMineDrawerSetVisible=(HGAMineDrawerVisibility)HGInstallVerifiedHook(depend,
             sel_registerName("setSidebarItemVisibleForCellType:visible:"),"v28@0:8q16B24",
@@ -1671,9 +1692,8 @@ static void HGASyncMinePromotion(UIViewController *page,UIView *renderer,BOOL bl
     }
 }
 
-// 7.4.9 draws both bars inside Compose. Inset the content host so its
-// controls and their hit tests move together, leaving the bottom edge fixed.
-static void HGAInsetKMPTop(UIView *content,BOOL sidebar) {
+// Move the rank controls and their hit tests together, leaving the bottom fixed.
+static void HGAInsetRankTop(UIView *content) {
     UIWindow *window=content.window;
     if(!window || !HGAUsesPhoneLayout(content) || !content.superview)return;
     static char appliedTopKey;
@@ -1691,9 +1711,8 @@ static void HGAInsetKMPTop(UIView *content,BOOL sidebar) {
             CGRect icon=[v convertRect:v.bounds toView:content];
             if(CGRectGetMinX(icon)<40 && CGRectGetMinY(icon)>=0)iconY=MIN(iconY,CGRectGetMinY(icon));
         }
-        // Native row heights are 56 (drawer) and 44 (rank). Already inset
-        // content needs no second padding, including after a host relayout.
-        CGFloat padding=sidebar ? 16 : 10;
+        // The 44pt rank row has 10pt above its 24pt icon.
+        CGFloat padding=10;
         CGFloat origin=[content.superview convertPoint:CGPointZero toView:window].y;
         if(iconY<CGFLOAT_MAX)top=MAX(0,safe-origin-MAX(0,iconY-padding));
         else if(window.windowScene.statusBarManager.statusBarHidden)top=MAX(0,safe-origin);
@@ -1708,7 +1727,6 @@ static void HGAInsetKMPTop(UIView *content,BOOL sidebar) {
 }
 
 static void HGAApplyMineKMPChrome(UIViewController *controller) {
-    HGAInsetKMPTop(HGAViewGetter(controller.viewIfLoaded,"sidebarView",controller.viewIfLoaded),YES);
     HGAInstallMineOffscreenQuiescence();
     HGAUpdateMineComposeQuiescence(controller);
     UIView *root=controller.viewIfLoaded;
