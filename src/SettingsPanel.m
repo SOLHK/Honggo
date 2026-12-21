@@ -585,6 +585,9 @@ BOOL HGConfigurationBackupApply(NSDictionary *backup, NSError **error) {
     } else if ([pid isEqual:@"community"]) {
         self.title = @"作者与频道";
         [rows addObject:@{@"kind": @"changelog", @"title": @"当前版本", @"detail": @"Honggo " HG_PLUGIN_VERSION @" · 点击查看全部版本更新内容", @"id": @"honggo.about.version"}];
+        [rows addObject:@{@"kind": @"authorLink", @"title": @"官方网站", @"detail": @"naloia.com", @"url": @"https://naloia.com/", @"id": @"honggo.about.website"}];
+        [rows addObject:@{@"kind": @"authorLink", @"title": @"请作者喝咖啡 · 微信", @"detail": @"查看微信赞赏码", @"url": @"https://naloia.com/images/wechat-reward.jpg", @"id": @"honggo.about.wechatReward"}];
+        [rows addObject:@{@"kind": @"authorLink", @"title": @"请作者喝咖啡 · 支付宝", @"detail": @"打开支付宝收款链接", @"url": @"https://qr.alipay.com/fkx15746koeaejfjaavko8f", @"id": @"honggo.about.alipayReward"}];
         [rows addObject:@{@"kind": @"community", @"title": @"TG 更新频道", @"detail": @"@Naloiafeed · 打开频道或复制地址", @"id": @"honggo.community.channel"}];
     }
     self.rows = rows;
@@ -596,7 +599,7 @@ BOOL HGConfigurationBackupApply(NSDictionary *backup, NSError **error) {
     if ([pid isEqual:@"backup"])
         return @"配置文件保存 Honggo 的全部功能开关、外观布局与屏蔽词设置（不含账号与日志）。恢复后界面外观立即生效；若更改了广告拦截开关，请完全退出红果后重开。";
     if ([pid isEqual:@"community"])
-        return @"查看插件更新与测试版公告。只有点击打开或复制时才执行操作，不会自动加入频道。";
+        return @"插件免费使用，赞赏完全自愿。";
     if ([pid hasPrefix:@"ads."]) return @"功能开关更改后请完全退出红果短剧，再重新打开。";
     return nil;
 }
@@ -656,6 +659,8 @@ BOOL HGConfigurationBackupApply(NSDictionary *backup, NSError **error) {
         HGOpenAppearance(self, row[@"group"]);
     } else if ([kind isEqual:@"community"]) {
         HGShowCommunity(self);
+    } else if ([kind isEqual:@"authorLink"]) {
+        [UIApplication.sharedApplication openURL:[NSURL URLWithString:row[@"url"]] options:@{} completionHandler:nil];
     } else if ([kind isEqual:@"changelog"]) {
         HGReleaseNotesController *all = [[HGReleaseNotesController alloc] initWithStyle:UITableViewStyleInsetGrouped];
         all.currentOnly = NO;
