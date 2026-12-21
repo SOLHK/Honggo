@@ -202,10 +202,34 @@ static void RunAutoEnterSeriesChecks(void) {
     HGAppearanceSet(key,saved ? @YES : @NO,nil);
 }
 
+@interface HGAVideoInfoFixture : NSObject
+@property(nonatomic,copy) NSString *mainURLStr;
+@property(nonatomic,copy) NSString *backupURL1;
+@end
+@implementation HGAVideoInfoFixture @end
+
 @interface TTVideoEngineModel : NSObject
 @property(nonatomic,copy) NSArray *supportedResolutionTypes;
+@property(nonatomic,copy) NSString *videoID;
+@property(nonatomic,copy) NSDictionary<NSNumber *, HGAVideoInfoFixture *> *videoInfoMap;
+- (id)videoInfoForType:(NSUInteger)resolution;
 @end
-@implementation TTVideoEngineModel @end
+@implementation TTVideoEngineModel
+- (id)videoInfoForType:(NSUInteger)resolution {
+    if (!self.videoInfoMap) {
+        HGAVideoInfoFixture *fallback=[HGAVideoInfoFixture new];
+        fallback.mainURLStr=@"https://cdn.example.invalid/default.mp4";
+        return fallback;
+    }
+    return self.videoInfoMap[@(resolution)];
+}
+@end
+
+@interface HGAEngineBackoffFixture : NSObject
+@property(nonatomic,strong) TTVideoEngineModel *videoModel;
+@property(nonatomic) NSUInteger currentResolution;
+@end
+@implementation HGAEngineBackoffFixture @end
 
 @interface FQVPlayerEngineDataResolutionItem : NSObject
 @property(nonatomic,strong) TTVideoEngineModel *videoModel;
@@ -336,5 +360,195 @@ static void RunPlaybackQualityChecks(void) {
     HGAppearanceSet(@"player.highestQuality",@NO,nil);
     Check([pending finalResolutionTypeWithSupportResolutions:model.supportedResolutionTypes videoModel:model]==1,
         @"turning off highest quality before a pending preload chooses its stream restores the native decision");
+
+    // Unplayable URL validation & playback failure backoff:
+    HGAppearanceSet(@"player.highestQuality",@YES,nil);
+    TTVideoEngineModel *urlModel=[TTVideoEngineModel new];
+    urlModel.videoID=@"vid-url-check-1";
+    urlModel.supportedResolutionTypes=@[@1,@2,@3];
+    HGAVideoInfoFixture *broken1080=[HGAVideoInfoFixture new];
+    broken1080.mainURLStr=@"";
+    HGAVideoInfoFixture *valid720=[HGAVideoInfoFixture new];
+    valid720.mainURLStr=@"https://cdn.example.invalid/720p.mp4";
+    HGAVideoInfoFixture *valid480=[HGAVideoInfoFixture new];
+    valid480.backupURL1=@"https://cdn.example.invalid/480p.mp4";
+    urlModel.videoInfoMap=@{@3:broken1080,@2:valid720,@1:valid480};
+    FQVPlayerEngineDataResolutionItem *urlItem=[builder resolutionItemWithModel:urlModel];
+    NSUInteger urlChoice=[urlItem finalResolutionTypeWithSupportResolutions:urlModel.supportedResolutionTypes videoModel:urlModel];
+    Check(urlChoice==2,
+        @"highestQuality skips resolutions whose TTVideoEngine videoInfoForType lacks any playable URL");
+
+    TTVideoEngineModel *backoffModel=[TTVideoEngineModel new];
+    backoffModel.videoID=@"vid-backoff-1";
+    backoffModel.supportedResolutionTypes=@[@1,@2,@3];
+    FQVPlayerEngineDataResolutionItem *attempt1=[builder resolutionItemWithModel:backoffModel];
+    NSUInteger firstPick=[attempt1 finalResolutionTypeWithSupportResolutions:backoffModel.supportedResolutionTypes videoModel:backoffModel];
+    HGAEngineBackoffFixture *engine=[HGAEngineBackoffFixture new];
+    engine.videoModel=backoffModel;
+    engine.currentResolution=3;
+    HGARecordPlaybackResolutionFailure(nil,engine,[NSError errorWithDomain:@"TTVideoEngine" code:-1009 userInfo:nil]);
+    FQVPlayerEngineDataResolutionItem *attempt2=[builder resolutionItemWithModel:backoffModel];
+    attempt2.forceResolutionTypeNumber=@(firstPick);
+    NSUInteger retryPick=[attempt2 finalResolutionTypeWithSupportResolutions:backoffModel.supportedResolutionTypes videoModel:backoffModel];
+    engine.currentResolution=2;
+    HGARecordPlaybackResolutionFailure(nil,engine,[NSError errorWithDomain:@"TTVideoEngine" code:-1001 userInfo:nil]);
+    FQVPlayerEngineDataResolutionItem *attempt3=[builder resolutionItemWithModel:backoffModel];
+    attempt3.forceResolutionTypeNumber=@(retryPick);
+    NSUInteger thirdPick=[attempt3 finalResolutionTypeWithSupportResolutions:backoffModel.supportedResolutionTypes videoModel:backoffModel];
+    Check(firstPick==3 && retryPick==2 && thirdPick==1,
+        @"playback errors back off previously forced resolutions step-by-step on retry even when host carries forceResolutionTypeNumber");
+
     HGAppearanceSet(@"player.highestQuality",@(saved),nil);
+}
+
+static void RunDetailNavTitlePrimingChecks(UIViewController *host) {
+    NSDictionary *saved=HGAppearanceValues();
+    HGAppearanceApply(@{@"enabled":@YES,@"player.controlsGlass":@YES,@"player.material":@"clear",@"fonts.enabled":@NO},nil);
+
+    HGAGesturePlayerFixture *outer=[[HGAGesturePlayerFixture alloc] initWithFrame:CGRectMake(0,0,360,240)];
+    [host.view addSubview:outer];
+    FQVShortVideoBaseInfoView *baseInfo=[[FQVShortVideoBaseInfoView alloc] initWithFrame:outer.bounds];
+    [outer addSubview:baseInfo];
+    FQVShortVideoBaseLeftContainerView *left=[[FQVShortVideoBaseLeftContainerView alloc] initWithFrame:CGRectMake(12,120,260,100)];
+    left.nameLabel=[[UILabel alloc] initWithFrame:CGRectMake(0,0,200,20)];
+    left.nameLabel.text=@"第9集不是集数标题";
+    [left addSubview:left.nameLabel];
+    UILabel *seasonTag=[[UILabel alloc] initWithFrame:CGRectMake(0,24,60,20)];
+    seasonTag.text=@"第2季";
+    [left addSubview:seasonTag];
+    UILabel *desc=[[UILabel alloc] initWithFrame:CGRectMake(0,48,250,24)];
+    desc.text=[NSString stringWithFormat:@"%C第2集 | 剧情简介内容",(unichar)0xFFFC];
+    left.titleLabel=desc;
+    [left addSubview:desc];
+    baseInfo.leftContainer=left;
+    [baseInfo addSubview:left];
+    SSShortVideoBottomDistributionView *distView=[[SSShortVideoBottomDistributionView alloc] initWithFrame:CGRectMake(12,204,240,32)];
+    [outer addSubview:distView];
+    SSShortVideoAboveProgressViewManager *distMgr=[SSShortVideoAboveProgressViewManager new];
+    distMgr.videoDataModel=outer;
+    distMgr.currentPlayModel=outer;
+    distMgr.distributionView=distView;
+    distMgr.isSeriesEntryVisible=YES;
+    [distMgr distributionViewDidClick];
+
+    SSShortVideoDetailViewController *detail=[SSShortVideoDetailViewController_hmd_subfix new];
+    [host addChildViewController:detail];
+    detail.view.frame=CGRectMake(0,72,360,140);
+    [host.view addSubview:detail.view];
+    [detail didMoveToParentViewController:host];
+    UIViewController *playback=[UIViewController new];
+    [detail addChildViewController:playback];
+    playback.view.frame=detail.view.bounds;
+    [detail.view addSubview:playback.view];
+    [playback didMoveToParentViewController:detail];
+    FQVShortVideoListVCNavBarComponent *nav=[FQVShortVideoListVCNavBarComponent new];
+    nav.navBar=[[UIView alloc] initWithFrame:CGRectMake(0,0,360,44)];
+    [playback.view addSubview:nav.navBar];
+    nav.backBtn=[UIButton buttonWithType:UIButtonTypeCustom];
+    nav.backBtn.frame=CGRectMake(18,10,24,24);
+    [nav.backBtn setImage:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];
+    [nav.navBar addSubview:nav.backBtn];
+    nav.moreBtn=[UIButton buttonWithType:UIButtonTypeCustom];
+    nav.moreBtn.frame=CGRectMake(316,12,24,24);
+    [nav.moreBtn setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];
+    [nav.navBar addSubview:nav.moreBtn];
+    UIView *detailNav=[[UIView alloc] initWithFrame:nav.navBar.frame];
+    detailNav.userInteractionEnabled=NO;
+    [detail.view addSubview:detailNav];
+    detail.navLeftLabel=[[UILabel alloc] initWithFrame:CGRectMake(44,10,100,24)];
+    detail.navLeftLabel.font=[UIFont systemFontOfSize:17 weight:UIFontWeightMedium];
+    detail.navLeftLabel.textColor=UIColor.whiteColor;
+    detail.navLeftLabel.text=nil;
+    [detailNav addSubview:detail.navLeftLabel];
+
+    [nav updateNavgationBarLeftView];
+    UILabel *primed=(UILabel *)Find(nav.navBar,@"honggo.appearance.primedNavTitle");
+    UIView *backGlass=Find(nav.navBar,@"honggo.appearance.material");
+    UIView *moreGlass=Find(nav.moreBtn,@"honggo.appearance.material");
+    CGRect primedInk=primed ? [primed convertRect:[primed textRectForBounds:primed.bounds limitedToNumberOfLines:1] toView:nav.navBar] : CGRectZero;
+    BOOL aboveGlass=primed && backGlass &&
+        [nav.navBar.subviews indexOfObjectIdenticalTo:primed]>[nav.navBar.subviews indexOfObjectIdenticalTo:backGlass];
+    Check(primed && [primed.text isEqual:@"第2集"] && !primed.hidden && primed.alpha>0.99 &&
+          !primed.userInteractionEnabled && fabs(CGRectGetMinX(primed.frame)-44.0)<1.0 &&
+          backGlass && moreGlass && aboveGlass && CGRectContainsRect(backGlass.frame,primedInk) &&
+          CGRectGetWidth(backGlass.frame)>CGRectGetWidth(moreGlass.frame)+16.0,
+          @"entering detail immediately primes the episode title and full-width glass pill before host model updates arrive");
+
+    detail.navLeftLabel.text=@"第2集";
+    [detail viewDidLayoutSubviews];
+    CGRect nativeInk=[detail.navLeftLabel convertRect:[detail.navLeftLabel textRectForBounds:detail.navLeftLabel.bounds limitedToNumberOfLines:1] toView:nav.navBar];
+    UIView *handoffGlass=Find(nav.navBar,@"honggo.appearance.material");
+    Check(!Find(nav.navBar,@"honggo.appearance.primedNavTitle") && handoffGlass &&
+          CGRectContainsRect(handoffGlass.frame,nativeInk),
+          @"primed episode title yields immediately with zero overlap once native navLeftLabel populates");
+
+    detail.navLeftLabel.text=@"";
+    [nav updateNavgationBarLeftView];
+    Check(!Find(nav.navBar,@"honggo.appearance.primedNavTitle"),
+          @"clearing native navLeftLabel after handoff never resurrects the initial primed title");
+
+    [detail willMoveToParentViewController:nil];
+    [detail.view removeFromSuperview];
+    [detail removeFromParentViewController];
+
+    // Params episodeIndexNumber primes even with controlsGlass disabled, and clears cleanly when appearance is turned off.
+    FQVShortVideoOpenParams *params=[FQVShortVideoOpenParams new];
+    params.seriesId=@"s6";
+    params.episodeIndexNumber=@6;
+    [[SSShortVideoManager new] shortVideoListVCContext:nil willShowSingleShortVideoListVCWithParams:params feedType:0];
+    HGAppearanceSet(@"player.controlsGlass",@NO,nil);
+    SSShortVideoDetailViewController *detail2=[SSShortVideoDetailViewController_hmd_subfix new];
+    [host addChildViewController:detail2];
+    detail2.view.frame=CGRectMake(0,72,360,140);
+    [host.view addSubview:detail2.view];
+    [detail2 didMoveToParentViewController:host];
+    FQVShortVideoListVCNavBarComponent *nav2=[FQVShortVideoListVCNavBarComponent new];
+    nav2.navBar=[[UIView alloc] initWithFrame:CGRectMake(0,0,360,44)];
+    [detail2.view addSubview:nav2.navBar];
+    nav2.backBtn=[UIButton buttonWithType:UIButtonTypeCustom];
+    nav2.backBtn.frame=CGRectMake(18,10,24,24);
+    [nav2.backBtn setImage:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];
+    [nav2.navBar addSubview:nav2.backBtn];
+    [nav2 updateNavgationBarLeftView];
+    UILabel *primed2=(UILabel *)Find(nav2.navBar,@"honggo.appearance.primedNavTitle");
+    BOOL primedWithoutGlass=primed2 && [primed2.text isEqual:@"第6集"] && !Find(nav2.navBar,@"honggo.appearance.material");
+    HGAppearanceSet(@"enabled",@NO,nil);
+    BOOL clearedWhenDisabled=!Find(nav2.navBar,@"honggo.appearance.primedNavTitle");
+    Check(primedWithoutGlass && clearedWhenDisabled,
+          @"open-params episodeIndexNumber primes immediately without controlsGlass and clears when appearance is disabled");
+    [detail2 willMoveToParentViewController:nil];
+    [detail2.view removeFromSuperview];
+    [detail2 removeFromParentViewController];
+
+    // Hidden native navLeftLabel with episode text primes directly and hands off on unhide.
+    HGAppearanceApply(@{@"enabled":@YES,@"player.controlsGlass":@YES},nil);
+    SSShortVideoDetailViewController *detail3=[SSShortVideoDetailViewController_hmd_subfix new];
+    [host addChildViewController:detail3];
+    detail3.view.frame=CGRectMake(0,72,360,140);
+    [host.view addSubview:detail3.view];
+    [detail3 didMoveToParentViewController:host];
+    FQVShortVideoListVCNavBarComponent *nav3=[FQVShortVideoListVCNavBarComponent new];
+    nav3.navBar=[[UIView alloc] initWithFrame:CGRectMake(0,0,360,44)];
+    [detail3.view addSubview:nav3.navBar];
+    nav3.backBtn=[UIButton buttonWithType:UIButtonTypeCustom];
+    nav3.backBtn.frame=CGRectMake(18,10,24,24);
+    [nav3.backBtn setImage:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];
+    [nav3.navBar addSubview:nav3.backBtn];
+    detail3.navLeftLabel=[[UILabel alloc] initWithFrame:CGRectMake(44,10,100,24)];
+    detail3.navLeftLabel.text=@"第3集";
+    detail3.navLeftLabel.hidden=YES;
+    [detail3.view addSubview:detail3.navLeftLabel];
+    [nav3 updateNavgationBarLeftView];
+    UILabel *primed3=(UILabel *)Find(nav3.navBar,@"honggo.appearance.primedNavTitle");
+    BOOL primedFromHidden=primed3 && [primed3.text isEqual:@"第3集"];
+    detail3.navLeftLabel.hidden=NO;
+    [detail3 viewDidLayoutSubviews];
+    Check(primedFromHidden && !Find(nav3.navBar,@"honggo.appearance.primedNavTitle"),
+          @"a hidden native navLeftLabel primes directly and hands off seamlessly once unhidden");
+    [detail3 willMoveToParentViewController:nil];
+    [detail3.view removeFromSuperview];
+    [detail3 removeFromParentViewController];
+
+    [outer removeFromSuperview];
+    HGAppearanceApply(saved,nil);
 }

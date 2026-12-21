@@ -7,26 +7,36 @@
 #include <string.h>
 
 typedef struct {
+    _Atomic(IMP) original;
+    BOOL installed;
+} HGForwardingAdHook;
+
+typedef struct {
     HGFeature feature;
     const char *className;
     const char *selector;
     const char *encoding;
     IMP replacement;
     BOOL classMethod;
+    HGForwardingAdHook *forwarding;
 } HGGate;
 
 typedef UIView *(*HGDirectGameInitializer)(UIView * __attribute__((ns_consumed)), SEL, CGRect)
     __attribute__((ns_returns_retained));
+typedef UIView *(*HGPendantInitFrameIMP)(UIView * __attribute__((ns_consumed)), SEL, CGRect, id)
+    __attribute__((ns_returns_retained));
+typedef UIView *(*HGPendantInitIMP)(UIView * __attribute__((ns_consumed)), SEL, id)
+    __attribute__((ns_returns_retained));
+typedef void (*HGVoidIMP)(id, SEL);
+typedef void (*HGVoidObjectIMP)(id, SEL, id);
+typedef void (*HGSetBoolIMP)(id, SEL, BOOL);
+typedef void (*HGSetDoubleIMP)(id, SEL, CGFloat);
 
 static void HGAdDecision(id object, SEL selector, BOOL result);
 static void (*HGOriginalDirectGameDidDisplay)(id, SEL);
 typedef void (*HGPatchPresentationIMP)(id, SEL, id, id, id, double,
     void (^)(id), void (^)(void));
 typedef BOOL (*HGNaturalAdInsertIMP)(id, SEL, id);
-typedef struct {
-    _Atomic(IMP) original;
-    BOOL installed;
-} HGForwardingAdHook;
 static HGForwardingAdHook HGPatchPresentationHook;
 static HGForwardingAdHook HGDirectGameInitHook;
 static HGForwardingAdHook HGNaturalAdInsertHook;
@@ -127,7 +137,14 @@ static BOOL HGDirectGameDisplaySupported(Class model) {
 }
 
 static BOOL HGNo(id self, SEL cmd) { HGAdDecision(self, cmd, NO); return NO; }
+// tryShow uses a non-nil reason to decline the marketing guide before mounting its modal.
+static NSString *HGDeclineTheaterMarketing(id self, SEL cmd) {
+    HGAdDecision(self, cmd, NO);
+    return @"honggo_marketing_disabled";
+}
 static BOOL HGNoObject(id self, SEL cmd, id argument) { HGAdDecision(self, cmd, NO); return NO; }
+static BOOL HGNoClass(id self, SEL cmd, Class viewClass) { (void)viewClass; HGAdDecision(self, cmd, NO); return NO; }
+static BOOL HGNoUnsignedInteger(id self, SEL cmd, NSUInteger value) { (void)value; HGAdDecision(self, cmd, NO); return NO; }
 static BOOL HGNoEpisodeIndex(id self, SEL cmd, NSInteger index) { HGAdDecision(self, cmd, NO); return NO; }
 static BOOL HGNoObjects(id self, SEL cmd, id first, id second) { HGAdDecision(self, cmd, NO); return NO; }
 static BOOL HGNoTimeObject(id self, SEL cmd, double time, id context) { HGAdDecision(self, cmd, NO); return NO; }
@@ -141,8 +158,88 @@ static id HGNoDirectGameModel(id self, SEL cmd, id data, NSInteger source, id ho
     HGAdDecision(self, cmd, NO);
     return nil;
 }
+static void HGSkipVoid(id self, SEL cmd) { HGAdDecision(self, cmd, NO); }
 static void HGSkipSurvey(id self, SEL cmd, NSInteger style, id videoID) { HGAdDecision(self, cmd, NO); }
-static void HGSkipPendant(id self, SEL cmd, UIView *parent) { HGAdDecision(self, cmd, NO); }
+static void HGSkipPendant(id self, SEL cmd, id target) { (void)target; HGAdDecision(self, cmd, NO); }
+static UIView *HGNoHitTest(id self, SEL cmd, CGPoint point, UIEvent *event) {
+    (void)point; (void)event;
+    HGAdDecision(self, cmd, NO);
+    return nil;
+}
+static BOOL HGNoPointInside(id self, SEL cmd, CGPoint point, UIEvent *event) {
+    (void)point; (void)event;
+    HGAdDecision(self, cmd, NO);
+    return NO;
+}
+
+static void HGHidePendantView(UIView *view) {
+    if (!view) return;
+    if (NSThread.isMainThread) {
+        view.hidden = YES;
+        view.alpha = 0.0;
+        view.userInteractionEnabled = NO;
+        return;
+    }
+    __weak UIView *weakView = view;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *strongView = weakView;
+        if (!strongView) return;
+        strongView.hidden = YES;
+        strongView.alpha = 0.0;
+        strongView.userInteractionEnabled = NO;
+    });
+}
+
+#define HG_DEFINE_PENDANT_VIEW_HOOKS(PREFIX) \
+    static HGForwardingAdHook PREFIX##InitFrameHook; \
+    static HGForwardingAdHook PREFIX##InitHook; \
+    static HGForwardingAdHook PREFIX##UpdateHook; \
+    static HGForwardingAdHook PREFIX##DidMoveHook; \
+    static HGForwardingAdHook PREFIX##SetHiddenHook; \
+    static HGForwardingAdHook PREFIX##SetAlphaHook; \
+    __attribute__((ns_returns_retained)) \
+    static UIView *PREFIX##InitFrame(UIView * __attribute__((ns_consumed)) self, SEL cmd, CGRect frame, id components) { \
+        HGPendantInitFrameIMP original = (HGPendantInitFrameIMP)atomic_load_explicit( \
+            &PREFIX##InitFrameHook.original, memory_order_acquire); \
+        UIView *view = original(self, cmd, frame, components); \
+        if (view) { HGHidePendantView(view); HGAdDecision(view, cmd, NO); } \
+        return view; \
+    } \
+    __attribute__((ns_returns_retained)) \
+    static UIView *PREFIX##Init(UIView * __attribute__((ns_consumed)) self, SEL cmd, id components) { \
+        HGPendantInitIMP original = (HGPendantInitIMP)atomic_load_explicit( \
+            &PREFIX##InitHook.original, memory_order_acquire); \
+        UIView *view = original(self, cmd, components); \
+        if (view) { HGHidePendantView(view); HGAdDecision(view, cmd, NO); } \
+        return view; \
+    } \
+    static void PREFIX##Update(UIView *self, SEL cmd, id state) { \
+        HGVoidObjectIMP original = (HGVoidObjectIMP)atomic_load_explicit( \
+            &PREFIX##UpdateHook.original, memory_order_acquire); \
+        if (original) original(self, cmd, state); \
+        HGHidePendantView(self); \
+    } \
+    static void PREFIX##DidMove(UIView *self, SEL cmd) { \
+        HGVoidIMP original = (HGVoidIMP)atomic_load_explicit( \
+            &PREFIX##DidMoveHook.original, memory_order_acquire); \
+        if (original) original(self, cmd); \
+        HGHidePendantView(self); \
+    } \
+    static void PREFIX##SetHidden(UIView *self, SEL cmd, BOOL hidden) { \
+        (void)hidden; \
+        HGSetBoolIMP original = (HGSetBoolIMP)atomic_load_explicit( \
+            &PREFIX##SetHiddenHook.original, memory_order_acquire); \
+        if (original) original(self, cmd, YES); \
+    } \
+    static void PREFIX##SetAlpha(UIView *self, SEL cmd, CGFloat alpha) { \
+        (void)alpha; \
+        HGSetDoubleIMP original = (HGSetDoubleIMP)atomic_load_explicit( \
+            &PREFIX##SetAlphaHook.original, memory_order_acquire); \
+        if (original) original(self, cmd, 0.0); \
+    }
+
+HG_DEFINE_PENDANT_VIEW_HOOKS(HGCyberPendant)
+HG_DEFINE_PENDANT_VIEW_HOOKS(HGLegacyPendant)
 
 typedef BOOL (*HGNewManagerDisableIMP)(id, SEL, NSInteger, NSString * __autoreleasing *);
 static BOOL HGIsDisableNewAdRequest(id self, SEL cmd, NSInteger adType, NSString * __autoreleasing *reason) {
@@ -307,35 +404,127 @@ static const HGGate HGGates[] = {
     {HGFeed, "BDADShortVideoAdStrategyImp", "shouldRequestShortVideoAd:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
     {HGPause, "BDADShortVideoAdStrategyImp", "shouldRequestPauseAd:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
     {HGPatch, "BDADShortVideoAdStrategyImp", "shouldRequestPatchAd:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
+    // Floating welfare red-packet / gold-coin countdown pendants (CyberStudio,
+    // KMP, and legacy assemble views) on short-video, global, listen, and ecom pages.
+    // All entry gates avoid completion-block methods and keep manual welfare tab
+    // navigation and drama playback untouched.
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "tryShowPendant", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "showAfterHidingTemp", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "addHoverView", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "shouldUseKmpShortVideoPendant", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "triggerKmpPendantIfNeededWithAttachView:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "isCommonCouldShowBubbleWithType:", "B24@0:8Q16", (IMP)HGNoUnsignedInteger},
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "tryDisplayContinueShortVideoTaskEdgeBubble", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareShortVideoPendantManager", "tryDisplayRedPacketSplitEdgeBubble", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "tryShowPendant", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "showAfterHidingTemp", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "addHoverView", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "shouldUseKmpGlobalPendant", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "triggerKmpPendantIfNeededWithAttachView:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "isCommonCouldShowBubble", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "tryShowRedpackSplitLoginPendantGuideBubble", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "tryShowFirstSmallTakeCashPendantGuideBubble", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareGlobalPendantManager", "tryShowTreasureBoxPendantBubbleWithConfig:", "B24@0:8@16", (IMP)HGNoObject},
+    {HGRedPacket, "SSWelfareListenPendantManager", "canShowPendantInVC:", "B24@0:8#16", (IMP)HGNoClass},
+    {HGRedPacket, "SSWelfareListenPendantManager", "addHoverView", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfareListenPendantManager", "shouldUseKmpListenPendant", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareListenPendantManager", "triggerKmpPendantIfNeededWithAttachView:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfareGoldCoinPendantManager", "enableExecuteWithEnterFrom:", "B24@0:8@16", (IMP)HGNoObject},
+    {HGRedPacket, "SSWelfareGoldCoinPendantManager", "tryShowEcomDetailPendant:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfareKmpPendantAdapter", "shouldRequestAnyKmpPendant", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareKmpPendantAdapter", "shouldUseKmpPendant:", "B24@0:8@16", (IMP)HGNoObject},
+    {HGRedPacket, "SSWelfarePendant", "attachTo:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfarePendant", "appearWithAnimation", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfarePendant", "showPendantSubViewsIfNeed", "v16@0:8", (IMP)HGSkipVoid},
+    {HGRedPacket, "SSWelfarePendant", "showEdgeBubbleWithConfig:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfarePendant", "showTipsWithConfig:", "v24@0:8@16", (IMP)HGSkipPendant},
+    // View-level fallback scoped strictly to Hongguo's welfare pendant assemble
+    // views (SSCyberStudioPendantAssembleView verified live in 7.4.7.32 logs).
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "initWithFrame:andComponets:", "@56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48", (IMP)HGCyberPendantInitFrame, NO, &HGCyberPendantInitFrameHook},
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "initWithComponets:", "@24@0:8@16", (IMP)HGCyberPendantInit, NO, &HGCyberPendantInitHook},
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "updateWithState:", "v24@0:8@16", (IMP)HGCyberPendantUpdate, NO, &HGCyberPendantUpdateHook},
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "didMoveToSuperview", "v16@0:8", (IMP)HGCyberPendantDidMove, NO, &HGCyberPendantDidMoveHook},
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "setHidden:", "v20@0:8B16", (IMP)HGCyberPendantSetHidden, NO, &HGCyberPendantSetHiddenHook},
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "setAlpha:", "v24@0:8d16", (IMP)HGCyberPendantSetAlpha, NO, &HGCyberPendantSetAlphaHook},
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "hitTest:withEvent:", "@40@0:8{CGPoint=dd}16@32", (IMP)HGNoHitTest},
+    {HGRedPacket, "SSCyberStudioPendantAssembleView", "pointInside:withEvent:", "B40@0:8{CGPoint=dd}16@32", (IMP)HGNoPointInside},
+    {HGRedPacket, "SSPendantAssembleView", "initWithFrame:andComponets:", "@56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48", (IMP)HGLegacyPendantInitFrame, NO, &HGLegacyPendantInitFrameHook},
+    {HGRedPacket, "SSPendantAssembleView", "initWithComponets:", "@24@0:8@16", (IMP)HGLegacyPendantInit, NO, &HGLegacyPendantInitHook},
+    {HGRedPacket, "SSPendantAssembleView", "updateWithState:", "v24@0:8@16", (IMP)HGLegacyPendantUpdate, NO, &HGLegacyPendantUpdateHook},
+    {HGRedPacket, "SSPendantAssembleView", "didMoveToSuperview", "v16@0:8", (IMP)HGLegacyPendantDidMove, NO, &HGLegacyPendantDidMoveHook},
+    {HGRedPacket, "SSPendantAssembleView", "setHidden:", "v20@0:8B16", (IMP)HGLegacyPendantSetHidden, NO, &HGLegacyPendantSetHiddenHook},
+    {HGRedPacket, "SSPendantAssembleView", "setAlpha:", "v24@0:8d16", (IMP)HGLegacyPendantSetAlpha, NO, &HGLegacyPendantSetAlphaHook},
+    {HGRedPacket, "SSPendantAssembleView", "hitTest:withEvent:", "@40@0:8{CGPoint=dd}16@32", (IMP)HGNoHitTest},
+    {HGRedPacket, "SSPendantAssembleView", "pointInside:withEvent:", "B40@0:8{CGPoint=dd}16@32", (IMP)HGNoPointInside},
+    // Additional welfare red-packet / reach / sign-in / ice-breaker popup gates
+    // that bypass SSWelfareRedPacketPopupAdapter -couldShowRedPacket on 7.4.7+.
+    // Every gate below is a pure boolean decision or callback-free trigger.
+    {HGRedPacket, "SSWelfareRedPacketPopupAdapter", "shouldForceShow:", "B24@0:8@16", (IMP)HGNoObject},
+    {HGRedPacket, "SSWelfareForcePopupBigRedPacketKmpBridgeImp", "popupBigRedPacketForceTaskKey:", "B24@0:8@16", (IMP)HGNoObject},
+    {HGRedPacket, "SSWelfarePopupReachAdapter", "couldShowPopup", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfarePopupReachAdapter", "fireTopVCPopupEvent:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfarePopupReachAdapter", "triggerScenePopup:", "v24@0:8@16", (IMP)HGSkipPendant},
+    {HGRedPacket, "SSWelfareDailySignInPopupManager", "couldDailySignInPopupShow", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareKMPIcePopupService", "shouldShowIcePopupWithKey:position:", "B32@0:8@16@24", (IMP)HGNoObjects},
+    {HGRedPacket, "SSWelfareLoginOptHalfScreenPopupManager", "tryShowLoginOptHalfScreenPopup", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareShortVideoCollectTaskPopupHandler", "tryShowCollectTaskRemindPopup", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareExitWPageLocatePopupResourceHandler", "canDisplayExitWalfarePageLocatePopup", "B16@0:8", (IMP)HGNo},
+    {HGRedPacket, "SSWelfareExitWPageLocatePopupResourceHandler", "canDisplayExitWalfarePageLocatePopup:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
+    {HGRedPacket, "SSWelfareExitWPageLocatePopupResourceHandler", "canShowExitWPageLocatePopup:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
+    {HGMarketing, "SSBookMallLynxMarketingPopupContext", "validationFailureReason", "@16@0:8", (IMP)HGDeclineTheaterMarketing},
 };
 
-typedef struct {
-    _Atomic SEL selector;
-    _Atomic Class cls;
-} HGGateLookup;
+enum {
+    HGGateCount = sizeof(HGGates) / sizeof(HGGates[0]),
+    HGGateBucketMask = 255
+};
+
+static inline NSUInteger HGGateSelectorBucket(SEL sel) {
+    const unsigned char *s = (const unsigned char *)sel_getName(sel);
+    if (!s) return 0;
+    uint32_t h = 2166136261u;
+    while (*s) {
+        h ^= (uint32_t)(*s++);
+        h *= 16777619u;
+    }
+    return (NSUInteger)(h & HGGateBucketMask);
+}
 
 static void HGAdDecision(id object, SEL selector, BOOL result) {
-    static atomic_ulong counts[sizeof(HGGates) / sizeof(HGGates[0])];
-    static _Atomic uint64_t nextLog[sizeof(HGGates) / sizeof(HGGates[0])];
-    static HGGateLookup cache[sizeof(HGGates) / sizeof(HGGates[0])];
-    for (NSUInteger i = 0; i < sizeof(HGGates) / sizeof(HGGates[0]); i++) {
-        const HGGate *gate = &HGGates[i];
-        SEL expected = atomic_load_explicit(&cache[i].selector, memory_order_relaxed);
-        if (!expected) {
-            expected = sel_registerName(gate->selector);
-            atomic_store_explicit(&cache[i].selector, expected, memory_order_relaxed);
+    if (!selector || !object) return;
+    static atomic_ulong counts[HGGateCount];
+    static _Atomic uint64_t nextLog[HGGateCount];
+    static _Atomic Class classCache[HGGateCount];
+    static SEL selectorTable[HGGateCount];
+    static int16_t bucketHead[HGGateBucketMask + 1];
+    static int16_t nextGate[HGGateCount];
+    static dispatch_once_t indexOnce;
+    dispatch_once(&indexOnce, ^{
+        for (NSUInteger b = 0; b <= HGGateBucketMask; b++) bucketHead[b] = -1;
+        // Insert in reverse index order so bucket chains traverse in ascending
+        // 0..HGGateCount-1 rule precedence, matching the original table order in O(1).
+        for (NSInteger i = (NSInteger)HGGateCount - 1; i >= 0; i--) {
+            SEL sel = sel_registerName(HGGates[i].selector);
+            selectorTable[i] = sel;
+            NSUInteger bucket = HGGateSelectorBucket(sel);
+            nextGate[i] = bucketHead[bucket];
+            bucketHead[bucket] = (int16_t)i;
         }
-        if (selector != expected) continue;
-        Class type = atomic_load_explicit(&cache[i].cls, memory_order_relaxed);
+    });
+    NSUInteger bucket = HGGateSelectorBucket(selector);
+    for (int16_t idx = bucketHead[bucket]; idx >= 0; idx = nextGate[idx]) {
+        if (selectorTable[idx] != selector) continue;
+        const HGGate *gate = &HGGates[idx];
+        Class type = atomic_load_explicit(&classCache[idx], memory_order_relaxed);
         if (!type) {
             type = objc_lookUpClass(gate->className);
-            if (type) atomic_store_explicit(&cache[i].cls, type, memory_order_relaxed);
+            if (type) atomic_store_explicit(&classCache[idx], type, memory_order_relaxed);
         }
         if (!type || !(gate->classMethod ? [object isSubclassOfClass:type] : [object isKindOfClass:type])) continue;
-        unsigned long count = atomic_fetch_add_explicit(&counts[i], 1, memory_order_relaxed) + 1;
+        unsigned long count = atomic_fetch_add_explicit(&counts[idx], 1, memory_order_relaxed) + 1;
         // Log cumulative counts at a bounded cadence even in enhanced mode.
-        if (HGEnhancedDiagnostics() ? HGDiagnosticSample(&nextLog[i]) : (count & (count - 1)) == 0)
-            HGLog(@"ad.decision", @{@"rule": @(i), @"class": @(gate->className),
+        if (HGEnhancedDiagnostics() ? HGDiagnosticSample(&nextLog[idx]) : (count & (count - 1)) == 0)
+            HGLog(@"ad.decision", @{@"rule": @((NSUInteger)idx), @"class": @(gate->className),
                 @"requestGate": @(strstr(gate->selector, "Request") != NULL),
                 @"selector": @(gate->selector), @"count": @(count), @"returnOrSkip": @(result)});
         return;
@@ -509,15 +698,139 @@ static BOOL HGIsFilteredRecommendPeopleCell(id<HGKeywordFeedSource> source, id c
     return [clsName containsString:@"RecommendPeople"];
 }
 
+static BOOL HGStringContainsSurveyToken(NSString *text) {
+    if (![text isKindOfClass:NSString.class] || !text.length) return NO;
+    NSString *lower = text.lowercaseString;
+    static NSArray<NSString *> *tokens;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        tokens = @[@"questionnaire", @"satisfactionsurvey", @"surveycard", @"surveydata",
+            @"surveymodel", @"surveyinsert", @"emojifeedback", @"feedbacksurvey",
+            @"feedbackcard", @"shortvideosurvey", @"videosurvey"];
+    });
+    for (NSString *token in tokens) {
+        if ([lower containsString:token]) return YES;
+    }
+    return NO;
+}
+
+static BOOL HGValueIsPopulatedSurveyField(id value) {
+    if (!value || value == NSNull.null) return NO;
+    if ([value isKindOfClass:NSString.class]) return [(NSString *)value length] > 0;
+    if ([value isKindOfClass:NSArray.class]) return [(NSArray *)value count] > 0;
+    if ([value isKindOfClass:NSDictionary.class]) return [(NSDictionary *)value count] > 0;
+    if ([value isKindOfClass:NSNumber.class]) return [(NSNumber *)value boolValue];
+    return YES;
+}
+
+static BOOL HGIsFeedQuestionnaireModel(id root) {
+    if (!root || !HGFeedIsModelObject(root)) return NO;
+    static const char *const surveyBools[] = {"isQuestionnaire", "isSurvey", "isSurveyCard",
+        "isSatisfactionSurvey", "isFeedSurvey"};
+    static const char *const surveyObjects[] = {"questionnaireData", "questionnaireModel",
+        "questionnaireInfo", "surveyData", "surveyModel", "surveyInfo",
+        "satisfactionSurveyData", "satisfactionSurveyModel"};
+    static const char *const typeGetters[] = {"cardType", "cellType", "bizType", "sceneType"};
+    static const char *const childGetters[] = {"videoData", "shortVideoModel", "videoDataModel",
+        "materielData", "insertModel", "insertData", "cardData", "extraInfoModel",
+        "extraInfo", "businessData", "feedData", "insertView"};
+    static const char *const surveyIvarTokens[] = {"questionnaire", "survey"};
+    static const char *const childIvarTokens[] = {"questionnaire", "survey", "insert",
+        "materiel", "card", "extra", "video", "feed", "data"};
+
+    NSMutableArray *queue = [NSMutableArray arrayWithObject:@[root, @0]];
+    NSMutableSet *visited = [NSMutableSet setWithObject:[NSValue valueWithNonretainedObject:root]];
+    for (NSUInteger q = 0; q < queue.count && q < 24; q++) {
+        NSArray *entry = queue[q];
+        id obj = entry[0];
+        NSUInteger depth = [entry[1] unsignedIntegerValue];
+        if (HGStringContainsSurveyToken(NSStringFromClass(object_getClass(obj)))) return YES;
+
+        Class objClass = object_getClass(obj);
+        static const char *const classGetters[] = {"cellViewClass", "cellClass"};
+        for (NSUInteger i = 0; i < sizeof(classGetters) / sizeof(classGetters[0]); i++) {
+            SEL sel = sel_registerName(classGetters[i]);
+            Method method = class_getInstanceMethod(objClass, sel);
+            const char *enc = method ? method_getTypeEncoding(method) : NULL;
+            if (!enc) continue;
+            if (strcmp(enc, "#16@0:8") == 0) {
+                Class cellCls = ((Class (*)(id, SEL))objc_msgSend)(obj, sel);
+                if (cellCls && HGStringContainsSurveyToken(NSStringFromClass(cellCls))) return YES;
+            } else if (strcmp(enc, "@16@0:8") == 0) {
+                id cellClsObj = ((id (*)(id, SEL))objc_msgSend)(obj, sel);
+                if ([cellClsObj isKindOfClass:NSString.class] && HGStringContainsSurveyToken((NSString *)cellClsObj)) return YES;
+                if (cellClsObj && object_isClass(cellClsObj) && HGStringContainsSurveyToken(NSStringFromClass((Class)cellClsObj))) return YES;
+            }
+        }
+        for (NSUInteger i = 0; i < sizeof(surveyBools) / sizeof(surveyBools[0]); i++) {
+            if (HGFeedBoolGetter(obj, surveyBools[i])) return YES;
+        }
+        for (NSUInteger i = 0; i < sizeof(surveyObjects) / sizeof(surveyObjects[0]); i++) {
+            if (HGValueIsPopulatedSurveyField(HGReadObjectGetter(obj, surveyObjects[i]))) return YES;
+        }
+        for (NSUInteger i = 0; i < sizeof(typeGetters) / sizeof(typeGetters[0]); i++) {
+            id typeVal = HGReadObjectGetter(obj, typeGetters[i]);
+            if ([typeVal isKindOfClass:NSString.class] && HGStringContainsSurveyToken((NSString *)typeVal)) return YES;
+        }
+
+        void (^enqueue)(id) = ^(id child) {
+            if (depth >= 3 || visited.count >= 24 || !child) return;
+            if ([child isKindOfClass:UIView.class]) {
+                if (HGStringContainsSurveyToken(NSStringFromClass(object_getClass(child)))) {
+                    [queue addObject:@[child, @(depth + 1)]];
+                }
+                return;
+            }
+            if (!HGFeedIsModelObject(child)) return;
+            NSValue *key = [NSValue valueWithNonretainedObject:child];
+            if ([visited containsObject:key]) return;
+            [visited addObject:key];
+            [queue addObject:@[child, @(depth + 1)]];
+        };
+        for (NSUInteger i = 0; i < sizeof(childGetters) / sizeof(childGetters[0]); i++) {
+            enqueue(HGReadObjectGetter(obj, childGetters[i]));
+        }
+
+        for (Class cls = objClass; cls && cls != NSObject.class; cls = class_getSuperclass(cls)) {
+            if ([cls isSubclassOfClass:UIResponder.class]) break;
+            unsigned int ivarCount = 0;
+            Ivar *ivars = class_copyIvarList(cls, &ivarCount);
+            if (!ivars) continue;
+            BOOL matched = NO;
+            for (unsigned int i = 0; i < ivarCount && i < 96; i++) {
+                const char *enc = ivar_getTypeEncoding(ivars[i]);
+                if (!enc || enc[0] != '@') continue;
+                const char *name = ivar_getName(ivars[i]);
+                id val = object_getIvar(obj, ivars[i]);
+                if (!val || val == NSNull.null) continue;
+                if (HGFeedIvarContainsAny(name, surveyIvarTokens, sizeof(surveyIvarTokens) / sizeof(surveyIvarTokens[0])) &&
+                        HGValueIsPopulatedSurveyField(val)) {
+                    matched = YES;
+                    break;
+                }
+                if (HGFeedIsModelObject(val) &&
+                        HGFeedIvarContainsAny(name, childIvarTokens, sizeof(childIvarTokens) / sizeof(childIvarTokens[0]))) {
+                    enqueue(val);
+                }
+            }
+            free(ivars);
+            if (matched) return YES;
+        }
+    }
+    return NO;
+}
+
 static NSArray *HGFilterFeedPageForSource(id<HGKeywordFeedSource> source, NSArray *cells, NSArray<NSString *> *keywords) {
     if (![cells isKindOfClass:NSArray.class] || !cells.count) return cells;
     BOOL hideRecUsers = HGAppearanceEnabled() && HGAppearanceFlag(@"player.hideFollowRecommendUsers");
-    if (!keywords.count && !hideRecUsers) return cells;
+    BOOL hideSurvey = HGIsEnabled(HGSurvey);
+    if (!keywords.count && !hideRecUsers && !hideSurvey) return cells;
     BOOL matchesAlbumBadge = keywords.count && HGFeedTextHasKeyword(@"合集",keywords);
     NSMutableIndexSet *hidden = nil;
     for (NSUInteger i = 0; i < cells.count; i++) {
         id cell = cells[i];
         BOOL drop = (hideRecUsers && HGIsFilteredRecommendPeopleCell(source, cell)) ||
+            (hideSurvey && HGIsFeedQuestionnaireModel(cell)) ||
             (keywords.count && HGFeedCellMatchesKeywords(cell, keywords, matchesAlbumBadge));
         if (!drop) continue;
         if (!hidden) hidden = [NSMutableIndexSet indexSet];
@@ -702,7 +1015,7 @@ static void HGInstallHomepageAdModelFilter(void) {
     if (!HGAdMethodMatches(adModel,homepage,"B16@0:8")) adModel=Nil;
     Class sdkModel=objc_lookUpClass("SSShortVideoInsertModel");
     if (!HGAdMethodMatches(sdkModel,sel_registerName("materielData"),"@16@0:8")) sdkModel=Nil;
-    if (!adModel && !sdkModel && !HGNaturalAdDataClass) return;
+    if (!adModel && !sdkModel && !HGNaturalAdDataClass && !HGIsEnabled(HGSurvey)) return;
     static BOOL installed[2][2];
     const char *owners[]={"FQVShortVideoListVCInsertComponent","FQVShortVideoListVCLandSpaceInsertComponent"};
     const char *selectors[]={"insertModel:videoDataModelUUID:","insertModel:videoIndex:isAfter:"};
@@ -714,6 +1027,7 @@ static void HGInstallHomepageAdModelFilter(void) {
         if (!HGAdMethodMatches(owner,sel,encodings[i])) continue;
         __block IMP original=class_getMethodImplementation(owner,sel);
         BOOL (^blocked)(id)=^BOOL(id model) {
+            if (HGIsEnabled(HGSurvey) && HGIsFeedQuestionnaireModel(model)) return YES;
             if (!HGIsEnabled(HGFeed)) return NO;
             if (HGIsSkippableNaturalAd(model)) return YES;
             if (adModel && [model isKindOfClass:adModel]) return YES;
@@ -730,6 +1044,155 @@ static void HGInstallHomepageAdModelFilter(void) {
         IMP prior=HGInstallVerifiedHook(owner,sel,encodings[i],hook,@"ads");
         if (prior) { original=prior; installed[c][i]=YES; }
         else imp_removeBlock(hook);
+    }
+}
+
+static char HGCouponBubbleSuppressedKey;
+static HGForwardingAdHook HGBubbleShouldDisplayHook;
+static HGForwardingAdHook HGBubbleShowInQueueHook;
+static HGForwardingAdHook HGBubbleShowWithContextHook;
+static HGForwardingAdHook HGBubbleSetupConfigHook;
+static HGForwardingAdHook HGBubbleDidMoveWindowHook;
+
+static BOOL HGTextMatchesCouponBubblePrompt(NSString *text) {
+    if (![text isKindOfClass:NSString.class] || !text.length) return NO;
+    static NSArray<NSString *> *tokens;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        tokens = @[@"消费券", @"优惠券", @"代金券", @"神券", @"抵扣券",
+            @"无门槛券", @"满减券", @"券待领取", @"元券", @"领券"];
+    });
+    for (NSString *token in tokens) {
+        if ([text containsString:token]) return YES;
+    }
+    return NO;
+}
+
+static BOOL HGObjectHasCouponBubblePrompt(id obj, NSUInteger depth) {
+    if (!obj || depth > 2) return NO;
+    if ([obj isKindOfClass:NSString.class]) return HGTextMatchesCouponBubblePrompt((NSString *)obj);
+    if ([obj isKindOfClass:NSAttributedString.class]) {
+        return HGTextMatchesCouponBubblePrompt([(NSAttributedString *)obj string]);
+    }
+    static const char *const kGetters[] = {"text", "title", "content", "desc",
+        "attributedText", "attributedString", "contentText", "bubbleText",
+        "subTitle", "subtitle", "message", "contentLabel", "titleLabel",
+        "label", "config", "bubbleConfig", "model", "data"};
+    for (NSUInteger i = 0; i < sizeof(kGetters) / sizeof(kGetters[0]); i++) {
+        id val = HGReadObjectGetter(obj, kGetters[i]);
+        if (val && val != obj && HGObjectHasCouponBubblePrompt(val, depth + 1)) return YES;
+    }
+    if ([obj isKindOfClass:UIView.class]) {
+        NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:(UIView *)obj];
+        for (NSUInteger seen = 0; stack.count && seen < 32; seen++) {
+            UIView *view = stack.lastObject;
+            [stack removeLastObject];
+            if ([view isKindOfClass:UILabel.class]) {
+                UILabel *label = (UILabel *)view;
+                if (HGTextMatchesCouponBubblePrompt(label.text) ||
+                    HGTextMatchesCouponBubblePrompt(label.attributedText.string)) return YES;
+            } else if ([view isKindOfClass:UIButton.class]) {
+                UIButton *button = (UIButton *)view;
+                if (HGTextMatchesCouponBubblePrompt(button.currentTitle) ||
+                    HGTextMatchesCouponBubblePrompt(button.currentAttributedTitle.string)) return YES;
+            }
+            for (UIView *sub in view.subviews) [stack addObject:sub];
+        }
+    }
+    return NO;
+}
+
+static void HGHiddenCouponBubbleView(id bubble) {
+    if (![bubble isKindOfClass:UIView.class]) return;
+    UIView *view = (UIView *)bubble;
+    objc_setAssociatedObject(view, &HGCouponBubbleSuppressedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    view.hidden = YES;
+    view.alpha = 0.0;
+    view.userInteractionEnabled = NO;
+}
+
+static BOOL HGBubbleShouldDisplay(id self, SEL cmd, id ctx) {
+    if (HGIsEnabled(HGCouponBubble) &&
+        (HGObjectHasCouponBubblePrompt(self, 0) || HGObjectHasCouponBubblePrompt(ctx, 0))) {
+        HGHiddenCouponBubbleView(self);
+        HGAdDecision(self, cmd, NO);
+        return NO;
+    }
+    BOOL (*original)(id, SEL, id) = (BOOL (*)(id, SEL, id))atomic_load_explicit(
+        &HGBubbleShouldDisplayHook.original, memory_order_acquire);
+    return original ? original(self, cmd, ctx) : YES;
+}
+
+static void HGBubbleShowInGuideQueue(id self, SEL cmd, id queue) {
+    if (HGIsEnabled(HGCouponBubble) &&
+        (HGObjectHasCouponBubblePrompt(self, 0) || HGObjectHasCouponBubblePrompt(queue, 0))) {
+        HGHiddenCouponBubbleView(self);
+        HGAdDecision(self, cmd, NO);
+        return;
+    }
+    void (*original)(id, SEL, id) = (void (*)(id, SEL, id))atomic_load_explicit(
+        &HGBubbleShowInQueueHook.original, memory_order_acquire);
+    if (original) original(self, cmd, queue);
+}
+
+static void HGBubbleShowWithContext(id self, SEL cmd, id ctx) {
+    if (HGIsEnabled(HGCouponBubble) &&
+        (HGObjectHasCouponBubblePrompt(self, 0) || HGObjectHasCouponBubblePrompt(ctx, 0))) {
+        HGHiddenCouponBubbleView(self);
+        HGAdDecision(self, cmd, NO);
+        return;
+    }
+    void (*original)(id, SEL, id) = (void (*)(id, SEL, id))atomic_load_explicit(
+        &HGBubbleShowWithContextHook.original, memory_order_acquire);
+    if (original) original(self, cmd, ctx);
+}
+
+static void HGBubbleSetupWithConfig(id self, SEL cmd, id config) {
+    void (*original)(id, SEL, id) = (void (*)(id, SEL, id))atomic_load_explicit(
+        &HGBubbleSetupConfigHook.original, memory_order_acquire);
+    if (original) original(self, cmd, config);
+    if (HGIsEnabled(HGCouponBubble) &&
+        (HGObjectHasCouponBubblePrompt(self, 0) || HGObjectHasCouponBubblePrompt(config, 0))) {
+        HGHiddenCouponBubbleView(self);
+        HGAdDecision(self, cmd, NO);
+    } else if ([self isKindOfClass:UIView.class]) {
+        objc_setAssociatedObject(self, &HGCouponBubbleSuppressedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+static void HGBubbleDidMoveToWindow(id self, SEL cmd) {
+    void (*original)(id, SEL) = (void (*)(id, SEL))atomic_load_explicit(
+        &HGBubbleDidMoveWindowHook.original, memory_order_acquire);
+    if (original) original(self, cmd);
+    if (![self isKindOfClass:UIView.class] || ![(UIView *)self window]) return;
+    if (HGIsEnabled(HGCouponBubble) &&
+        (objc_getAssociatedObject(self, &HGCouponBubbleSuppressedKey) ||
+         HGObjectHasCouponBubblePrompt(self, 0))) {
+        HGHiddenCouponBubbleView(self);
+        HGAdDecision(self, cmd, NO);
+    }
+}
+
+static void HGInstallCouponBubbleFilter(void) {
+    Class bubble = objc_lookUpClass("SSBubbleView");
+    if (!bubble) return;
+    static const struct {
+        const char *selector;
+        const char *encoding;
+        IMP replacement;
+        HGForwardingAdHook *hook;
+    } hooks[] = {
+        {"shouldDisplay:", "B24@0:8@16", (IMP)HGBubbleShouldDisplay, &HGBubbleShouldDisplayHook},
+        {"showInGuideQueue:", "v24@0:8@16", (IMP)HGBubbleShowInGuideQueue, &HGBubbleShowInQueueHook},
+        {"showWithContext:", "v24@0:8@16", (IMP)HGBubbleShowWithContext, &HGBubbleShowWithContextHook},
+        {"setupWithConfig:", "v24@0:8@16", (IMP)HGBubbleSetupWithConfig, &HGBubbleSetupConfigHook},
+        {"didMoveToWindow", "v16@0:8", (IMP)HGBubbleDidMoveToWindow, &HGBubbleDidMoveWindowHook},
+    };
+    for (NSUInteger i = 0; i < sizeof(hooks) / sizeof(hooks[0]); i++) {
+        SEL sel = sel_registerName(hooks[i].selector);
+        if (HGAdMethodMatches(bubble, sel, hooks[i].encoding)) {
+            HGInstallForwardingAdHook(bubble, sel, hooks[i].encoding, hooks[i].replacement, hooks[i].hook);
+        }
     }
 }
 
@@ -750,11 +1213,12 @@ static void HGInstallNewAdManagerRequestFilter(void) {
 void HGInstallAds(void) {
     HGInstallKeywordFeedFilter();
     HGInstallSidebarLists();
+    HGInstallCouponBubbleFilter();
     BOOL enabled[HGFeatureCount] = {NO};
     for (HGFeature feature = HGSplash; feature < HGFeatureCount; feature++) {
         enabled[feature] = HGIsEnabled(feature);
     }
-    if (enabled[HGFeed]) HGInstallHomepageAdModelFilter();
+    if (enabled[HGFeed] || enabled[HGSurvey]) HGInstallHomepageAdModelFilter();
     if (enabled[HGFeed] || enabled[HGPause] || enabled[HGPatch]) HGInstallNewAdManagerRequestFilter();
 
     NSUInteger installed = 0;
@@ -808,10 +1272,13 @@ void HGInstallAds(void) {
                 @"reason": @"natural ad data method ABI mismatch"});
             continue;
         }
-        HGForwardingAdHook *forwarding = gate->replacement == (IMP)HGForwardPatchPresentation ?
-            &HGPatchPresentationHook : gate->replacement == (IMP)HGDirectGameInit ?
-            &HGDirectGameInitHook : naturalAdInsert ? &HGNaturalAdInsertHook : NULL;
-        if (gate->replacement == (IMP)HGSetSidebarLayout) forwarding = &HGSidebarLayoutHook;
+        HGForwardingAdHook *forwarding = gate->forwarding;
+        if (!forwarding) {
+            forwarding = gate->replacement == (IMP)HGForwardPatchPresentation ?
+                &HGPatchPresentationHook : gate->replacement == (IMP)HGDirectGameInit ?
+                &HGDirectGameInitHook : naturalAdInsert ? &HGNaturalAdInsertHook : NULL;
+            if (gate->replacement == (IMP)HGSetSidebarLayout) forwarding = &HGSidebarLayoutHook;
+        }
         IMP original = forwarding ?
             HGInstallForwardingAdHook(target, selector, gate->encoding, gate->replacement, forwarding) :
             HGInstallVerifiedHook(target, selector, gate->encoding, gate->replacement, @"ads");
@@ -819,7 +1286,7 @@ void HGInstallAds(void) {
             if (directGameDisplay) HGOriginalDirectGameDidDisplay = (void (*)(id, SEL))original;
             if (class_getMethodImplementation(target, selector) == gate->replacement) installed++;
         } else {
-            NSLog(@"[Honggo] 跳过不匹配的入口 %s %s", gate->className, gate->selector);
+            HGConsoleLog(@"[Honggo] 跳过不匹配的入口 %s %s", gate->className, gate->selector);
         }
     }
 
@@ -827,5 +1294,5 @@ void HGInstallAds(void) {
         @"state": selected == 0 ? @"disabled" : installed == selected ? @"installed" : installed ? @"partial" : @"unavailable",
         @"selected": @(selected), @"installed": @(installed),
         @"reason": @"enabled advertisement rules install independently of appearance modules"});
-    NSLog(@"[Honggo] 广告与营销入口 %lu/%lu", (unsigned long)installed, (unsigned long)selected);
+    HGConsoleLog(@"[Honggo] 广告与营销入口 %lu/%lu", (unsigned long)installed, (unsigned long)selected);
 }

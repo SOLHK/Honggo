@@ -19,6 +19,13 @@ static BOOL HGAUsesNativeGlass(NSString *style) {
 @property(nonatomic) CGFloat materialCornerRadius;
 @property(nonatomic,strong) CALayer *gaussianBackdrop;
 @property(nonatomic,strong) CAShapeLayer *contourRimLayer;
+@property(nonatomic,strong) CAShapeLayer *contourShadowClipLayer;
+@property(nonatomic,strong) CAGradientLayer *glassDomeLayer;
+@property(nonatomic,strong) CAShapeLayer *glassDomeMaskLayer;
+@property(nonatomic,strong) CAGradientLayer *glassSpecularLayer;
+@property(nonatomic,strong) CAShapeLayer *glassSpecularMaskLayer;
+@property(nonatomic,strong) CAGradientLayer *glassMeniscusLayer;
+@property(nonatomic,strong) CAShapeLayer *glassMeniscusMaskLayer;
 @property(nonatomic,weak) UIView *flexTouchHost;
 @property(nonatomic,weak) UIView *trackedFlexHost;
 @property(nonatomic,copy) NSSet<UIGestureRecognizer *> *ownedFlexRecognizers;
@@ -46,18 +53,64 @@ static CALayer *HGACreateGaussianBackdrop(void) {
 }
 
 static BOOL HGAHostExplicitDarkMode(UIView *view,BOOL *isDark) {
-    Protocol *adapter=objc_getProtocol("SSAdaptiveUIColorProtocol");
-    id center=adapter ? HGReadObjectGetter(objc_lookUpClass("HTSServiceCenter"),"defaultCenter") : nil;
-    SEL getter=sel_registerName("getProtocolService:");
-    Method method=center ? class_getInstanceMethod(object_getClass(center),getter) : NULL;
-    id themeManager=(method && !strcmp(method_getTypeEncoding(method),"@24@0:8@16")) ?
-        ((id (*)(id,SEL,Protocol *))objc_msgSend)(center,getter,adapter) : nil;
-    BOOL dark=NO;
-    if(HGABoolGetter(themeManager,@"isCurrentDarkMode",&dark)) {
-        if(isDark)*isDark=dark;
-        return YES;
+    static Protocol *adapter;
+    static Class centerCls;
+    static SEL defaultCenterSel,getServiceSel,isDarkModeSel;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        defaultCenterSel=sel_registerName("defaultCenter");
+        getServiceSel=sel_registerName("getProtocolService:");
+        isDarkModeSel=sel_registerName("isCurrentDarkMode");
+    });
+    if(!adapter)adapter=objc_getProtocol("SSAdaptiveUIColorProtocol");
+    if(!centerCls)centerCls=objc_lookUpClass("HTSServiceCenter");
+    id center=nil;
+    if(adapter && centerCls) {
+        static _Thread_local const void *verifiedCenterMeta;
+        static _Thread_local BOOL centerMetaValid;
+        Class meta=object_getClass(centerCls);
+        const void *metaPtr=(__bridge const void *)meta;
+        if(metaPtr!=verifiedCenterMeta) {
+            Method cm=class_getInstanceMethod(meta,defaultCenterSel);
+            centerMetaValid=(cm && !strcmp(method_getTypeEncoding(cm),"@16@0:8"));
+            verifiedCenterMeta=metaPtr;
+        }
+        if(centerMetaValid)center=((id (*)(id,SEL))objc_msgSend)(centerCls,defaultCenterSel);
+    }
+    id themeManager=nil;
+    if(center) {
+        static _Thread_local const void *verifiedServiceCls;
+        static _Thread_local BOOL serviceClsValid;
+        Class cCls=object_getClass(center);
+        const void *cClsPtr=(__bridge const void *)cCls;
+        if(cClsPtr!=verifiedServiceCls) {
+            Method sm=class_getInstanceMethod(cCls,getServiceSel);
+            serviceClsValid=(sm && !strcmp(method_getTypeEncoding(sm),"@24@0:8@16"));
+            verifiedServiceCls=cClsPtr;
+        }
+        if(serviceClsValid)themeManager=((id (*)(id,SEL,Protocol *))objc_msgSend)(center,getServiceSel,adapter);
+    }
+    if(themeManager) {
+        static _Thread_local const void *verifiedThemeCls;
+        static _Thread_local int themeDarkKind; // 0=invalid, 1=BOOL, 2=signed char
+        Class tCls=object_getClass(themeManager);
+        const void *tClsPtr=(__bridge const void *)tCls;
+        if(tClsPtr!=verifiedThemeCls) {
+            Method dm=class_getInstanceMethod(tCls,isDarkModeSel);
+            const char *enc=dm ? method_getTypeEncoding(dm) : NULL;
+            themeDarkKind=!enc ? 0 : (!strcmp(enc,"B16@0:8") ? 1 : (!strcmp(enc,"c16@0:8") ? 2 : 0));
+            verifiedThemeCls=tClsPtr;
+        }
+        if(themeDarkKind) {
+            BOOL dark=(themeDarkKind==2) ?
+                (((signed char (*)(id,SEL))objc_msgSend)(themeManager,isDarkModeSel)!=0) :
+                ((BOOL (*)(id,SEL))objc_msgSend)(themeManager,isDarkModeSel);
+            if(isDark)*isDark=dark;
+            return YES;
+        }
     }
     UIWindow *window=view.window;
+    BOOL dark=NO;
     if(window && HGABoolGetter(window,@"isDark",&dark)) {
         if(isDark)*isDark=dark;
         return YES;
@@ -80,6 +133,7 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     CGRect _lastRimBounds;
     CGFloat _lastRimRadius;
     BOOL _lastRimClips;
+    BOOL _lastRimNative;
 }
 - (void)setMaterialSignature:(NSString *)materialSignature {
     _materialSignature=[materialSignature copy];
@@ -158,7 +212,7 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
 }
 - (void)setLightContourRim:(BOOL)lightContourRim {
     if(_lightContourRim==lightContourRim)return;
-    _lightContourRim=lightContourRim;[self setNeedsLayout];
+    _lightContourRim=lightContourRim;self.materialSignature=nil;[self setNeedsLayout];
 }
 - (void)setOverlayColor:(UIColor *)color {
     if(_overlayColor==color || [_overlayColor isEqual:color])return;
@@ -194,6 +248,7 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     uint64_t effectiveStyle=(uint64_t)(((self.overrideUserInterfaceStyle!=UIUserInterfaceStyleUnspecified ?
         self.overrideUserInterfaceStyle : self.traitCollection.userInterfaceStyle) + 1) & 0xF);
     return (1ULL << 63) | (styleBits << 28) | (opacityBits << 12) | (effectiveStyle << 8) |
+        ((self.lightContourRim ? 1ULL : 0ULL) << 5) |
         ((self.panelSurface ? 1ULL : 0ULL) << 4) |
         ((HGNativeGlassConfigured() ? 1ULL : 0ULL) << 3) |
         ((self.interactiveGlass ? 1ULL : 0ULL) << 2) |
@@ -201,9 +256,11 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
         (self.untintedGlass ? 1ULL : 0ULL);
 }
 - (NSString *)currentMaterialSignature {
-    return [NSString stringWithFormat:@"%@/%d/%d/%ld/%d/%.3f/%d/%d",self.style,
-        HGNativeGlassConfigured(),self.interactiveGlass,(long)self.traitCollection.userInterfaceStyle,
-        UIAccessibilityIsReduceTransparencyEnabled(),self.overlayOpacity,self.untintedGlass,self.panelSurface];
+    NSInteger effectiveStyle=(NSInteger)(self.overrideUserInterfaceStyle!=UIUserInterfaceStyleUnspecified ?
+        self.overrideUserInterfaceStyle : self.traitCollection.userInterfaceStyle);
+    return [NSString stringWithFormat:@"%@/%d/%d/%ld/%d/%.3f/%d/%d/%d",self.style,
+        HGNativeGlassConfigured(),self.interactiveGlass,(long)effectiveStyle,
+        UIAccessibilityIsReduceTransparencyEnabled(),self.overlayOpacity,self.untintedGlass,self.panelSurface,self.lightContourRim];
 }
 - (void)requestMaterialRefresh {
     if(!_materialSignature || [self currentMaterialKey]!=_materialKey)[self setNeedsLayout];
@@ -246,49 +303,173 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
     }
     if (self.gaussianBackdrop && !CGRectEqualToRect(self.gaussianBackdrop.frame,self.bounds))
         self.gaussianBackdrop.frame=self.bounds;
-    BOOL wantsRim=self.lightContourRim && self.traitCollection.userInterfaceStyle!=UIUserInterfaceStyleDark &&
+    UIUserInterfaceStyle effectiveRimStyle=self.overrideUserInterfaceStyle!=UIUserInterfaceStyleUnspecified ?
+        self.overrideUserInterfaceStyle : self.traitCollection.userInterfaceStyle;
+    // On iOS 26+ native Liquid Glass (UIGlassEffect), light page controls promote
+    // UIGlassEffectStyleClear -> UIGlassEffectStyleRegular directly so UIKit's native
+    // Solarium compositor renders authentic 360° dispersion, specular meniscus, and
+    // elevation without artificial CoreAnimation gradient layers covering the glass.
+    BOOL wantsRim=!native && self.lightContourRim && effectiveRimStyle!=UIUserInterfaceStyleDark &&
         !UIAccessibilityIsReduceTransparencyEnabled();
     if(wantsRim) {
-        BOOL created=!self.contourRimLayer;
-        if(created) {
+        BOOL created=!self.contourRimLayer || !self.glassDomeLayer ||
+            !self.glassSpecularLayer || !self.glassMeniscusLayer;
+        if(!self.contourRimLayer) {
             self.contourRimLayer=[CAShapeLayer layer];
-            self.contourRimLayer.zPosition=1000;
+            self.contourRimLayer.zPosition=-16;
+            self.contourShadowClipLayer=[CAShapeLayer layer];
+            self.contourShadowClipLayer.fillRule=kCAFillRuleEvenOdd;
             _lastRimBounds=CGRectNull;
         }
+        if(!self.glassDomeLayer) {
+            self.glassDomeLayer=[CAGradientLayer layer];
+            self.glassDomeLayer.zPosition=997;
+            self.glassDomeLayer.startPoint=CGPointMake(0.32,0.0);
+            self.glassDomeLayer.endPoint=CGPointMake(0.68,1.0);
+            self.glassDomeLayer.colors=@[
+                (id)[UIColor colorWithWhite:1.0 alpha:0.42].CGColor,
+                (id)[UIColor colorWithRed:0.886 green:0.925 blue:0.973 alpha:0.18].CGColor,
+                (id)[UIColor colorWithRed:0.776 green:0.835 blue:0.910 alpha:0.24].CGColor,
+                (id)[UIColor colorWithRed:0.729 green:0.800 blue:0.886 alpha:0.27].CGColor,
+                (id)[UIColor colorWithRed:0.961 green:0.984 blue:1.000 alpha:0.36].CGColor
+            ];
+            self.glassDomeLayer.locations=@[@0.0,@0.24,@0.54,@0.80,@1.0];
+            self.glassDomeMaskLayer=[CAShapeLayer layer];
+            self.glassDomeLayer.mask=self.glassDomeMaskLayer;
+        }
+        if(!self.glassSpecularLayer) {
+            self.glassSpecularLayer=[CAGradientLayer layer];
+            self.glassSpecularLayer.zPosition=998;
+            self.glassSpecularLayer.startPoint=CGPointMake(0.25,0.0);
+            self.glassSpecularLayer.endPoint=CGPointMake(0.75,1.0);
+            self.glassSpecularLayer.colors=@[
+                (id)[UIColor colorWithWhite:1.0 alpha:0.98].CGColor,
+                (id)[UIColor colorWithWhite:1.0 alpha:0.78].CGColor,
+                (id)[UIColor colorWithWhite:1.0 alpha:0.35].CGColor,
+                (id)[UIColor colorWithWhite:1.0 alpha:0.88].CGColor,
+                (id)[UIColor colorWithWhite:1.0 alpha:0.95].CGColor
+            ];
+            self.glassSpecularLayer.locations=@[@0.0,@0.32,@0.56,@0.84,@1.0];
+            self.glassSpecularMaskLayer=[CAShapeLayer layer];
+            self.glassSpecularMaskLayer.fillRule=kCAFillRuleEvenOdd;
+            self.glassSpecularLayer.mask=self.glassSpecularMaskLayer;
+        }
+        if(!self.glassMeniscusLayer) {
+            self.glassMeniscusLayer=[CAGradientLayer layer];
+            self.glassMeniscusLayer.zPosition=999;
+            self.glassMeniscusLayer.startPoint=CGPointMake(0.15,0.0);
+            self.glassMeniscusLayer.endPoint=CGPointMake(0.85,1.0);
+            self.glassMeniscusLayer.colors=@[
+                (id)[UIColor colorWithRed:0.588 green:0.753 blue:0.871 alpha:0.36].CGColor,
+                (id)[UIColor colorWithRed:0.635 green:0.706 blue:0.800 alpha:0.28].CGColor,
+                (id)[UIColor colorWithRed:0.580 green:0.659 blue:0.769 alpha:0.32].CGColor,
+                (id)[UIColor colorWithRed:0.518 green:0.612 blue:0.753 alpha:0.42].CGColor
+            ];
+            self.glassMeniscusLayer.locations=@[@0.0,@0.38,@0.72,@1.0];
+            self.glassMeniscusMaskLayer=[CAShapeLayer layer];
+            self.glassMeniscusMaskLayer.fillRule=kCAFillRuleEvenOdd;
+            self.glassMeniscusLayer.mask=self.glassMeniscusMaskLayer;
+        }
         if(self.contourRimLayer.superlayer!=self.layer)
-            [self.layer addSublayer:self.contourRimLayer];
+            [self.layer insertSublayer:self.contourRimLayer atIndex:0];
+        if(self.glassDomeLayer.superlayer!=self.layer)
+            [self.layer addSublayer:self.glassDomeLayer];
+        if(self.glassSpecularLayer.superlayer!=self.layer)
+            [self.layer addSublayer:self.glassSpecularLayer];
+        if(self.glassMeniscusLayer.superlayer!=self.layer)
+            [self.layer addSublayer:self.glassMeniscusLayer];
         CGRect rimBounds=self.bounds;
+        CGFloat minDim=MIN(rimBounds.size.width,rimBounds.size.height);
         CGFloat rimRadius=self.materialCornerRadius>0 ?
-            MIN(self.materialCornerRadius,MIN(rimBounds.size.width,rimBounds.size.height)*0.5) :
-            MIN(rimBounds.size.width,rimBounds.size.height)*0.5;
+            MIN(self.materialCornerRadius,minDim*0.5) : minDim*0.5;
         if(created || !CGRectEqualToRect(_lastRimBounds,rimBounds) ||
-           fabs(_lastRimRadius-rimRadius)>0.01 || _lastRimClips!=self.clipsToBounds) {
+           fabs(_lastRimRadius-rimRadius)>0.01 || _lastRimClips!=self.clipsToBounds ||
+           _lastRimNative!=native) {
             _lastRimBounds=rimBounds;
             _lastRimRadius=rimRadius;
             _lastRimClips=self.clipsToBounds;
-            CGFloat scale=MAX(1.0,self.traitCollection.displayScale);
-            CGFloat strokeW=MAX(0.85,2.0/scale);
-            CGRect strokeRect=CGRectInset(rimBounds,strokeW*0.5,strokeW*0.5);
-            CGFloat strokeRadius=MAX(0,rimRadius-strokeW*0.5);
-            UIBezierPath *rimPath=[UIBezierPath bezierPathWithRoundedRect:strokeRect cornerRadius:strokeRadius];
-            UIBezierPath *shadowPath=[UIBezierPath bezierPathWithRoundedRect:rimBounds cornerRadius:rimRadius];
+            _lastRimNative=native;
+            // Render colorless 3D Liquid Glass crystal optics on #FFFFFF light pages:
+            // (1) an outer-masked compact cool floating contact shadow without muddy spill,
+            // (2) a low-alpha S-curve refractive glass volume so #FFFFFF highlights have
+            //     real luminance contrast while colorful scrolling content refracts through,
+            // (3) an asymmetric curved #FFFFFF Fresnel inner specular crest + bottom caustic,
+            // (4) a 0.72pt micro-prismatic crystal dispersion contour closing top/bottom edges.
+            const CGFloat shadowPad=14.0;
+            CGRect clipFrame=CGRectInset(rimBounds,-shadowPad,-shadowPad);
+            CGRect clipBounds=CGRectMake(0.0,0.0,CGRectGetWidth(clipFrame),CGRectGetHeight(clipFrame));
+            CGRect cutoutRect=CGRectMake(shadowPad,shadowPad,CGRectGetWidth(rimBounds),CGRectGetHeight(rimBounds));
+            UIBezierPath *capsulePath=[UIBezierPath bezierPathWithRoundedRect:rimBounds cornerRadius:rimRadius];
+            UIBezierPath *outerShadowClip=[UIBezierPath bezierPathWithRect:clipBounds];
+            [outerShadowClip appendPath:[UIBezierPath bezierPathWithRoundedRect:cutoutRect cornerRadius:rimRadius]];
+            outerShadowClip.usesEvenOddFillRule=YES;
+
+            CGFloat specOuterInset=MIN(0.65,minDim*0.08);
+            CGRect specOuterRect=CGRectInset(rimBounds,specOuterInset,specOuterInset);
+            CGFloat specOuterRadius=MAX(0.0,rimRadius-specOuterInset);
+            CGFloat specSideInset=MIN(2.15,minDim*0.24);
+            CGFloat specTopInset=MIN(3.55,minDim*0.32);
+            CGFloat specBottomInset=MIN(2.10,minDim*0.24);
+            CGRect specInnerRect=CGRectMake(rimBounds.origin.x+specSideInset,
+                rimBounds.origin.y+specTopInset,
+                MAX(1.0,rimBounds.size.width-specSideInset*2.0),
+                MAX(1.0,rimBounds.size.height-specTopInset-specBottomInset));
+            CGFloat specInnerRadius=MIN(MAX(0.0,rimRadius-specSideInset),
+                MIN(specInnerRect.size.width,specInnerRect.size.height)*0.5);
+            UIBezierPath *specularRing=[UIBezierPath bezierPathWithRoundedRect:specOuterRect cornerRadius:specOuterRadius];
+            [specularRing appendPath:[UIBezierPath bezierPathWithRoundedRect:specInnerRect cornerRadius:specInnerRadius]];
+            specularRing.usesEvenOddFillRule=YES;
+
+            CGFloat ringWidth=MIN(0.72,minDim*0.14);
+            CGRect innerRect=CGRectInset(rimBounds,ringWidth,ringWidth);
+            CGFloat innerRadius=MAX(0.0,rimRadius-ringWidth);
+            UIBezierPath *meniscusRing=[UIBezierPath bezierPathWithRoundedRect:rimBounds cornerRadius:rimRadius];
+            [meniscusRing appendPath:[UIBezierPath bezierPathWithRoundedRect:innerRect cornerRadius:innerRadius]];
+            meniscusRing.usesEvenOddFillRule=YES;
             [CATransaction begin];[CATransaction setDisableActions:YES];
             self.contourRimLayer.frame=rimBounds;
-            self.contourRimLayer.path=rimPath.CGPath;
-            self.contourRimLayer.lineWidth=strokeW;
-            self.contourRimLayer.strokeColor=[UIColor colorWithWhite:0 alpha:0.22].CGColor;
-            self.contourRimLayer.fillColor=[UIColor colorWithWhite:0 alpha:0.035].CGColor;
-            self.contourRimLayer.shadowColor=UIColor.blackColor.CGColor;
-            self.contourRimLayer.shadowOpacity=self.clipsToBounds ? 0.0f : 0.08f;
-            self.contourRimLayer.shadowRadius=1.6;
-            self.contourRimLayer.shadowOffset=CGSizeMake(0,0.75);
-            self.contourRimLayer.shadowPath=shadowPath.CGPath;
+            self.contourRimLayer.path=capsulePath.CGPath;
+            self.contourRimLayer.lineWidth=0.0;
+            self.contourRimLayer.strokeColor=NULL;
+            self.contourRimLayer.fillColor=(native ? UIColor.clearColor : [UIColor colorWithWhite:1.0 alpha:0.16]).CGColor;
+            self.contourRimLayer.shadowColor=[UIColor colorWithRed:0.07 green:0.13 blue:0.24 alpha:1.0].CGColor;
+            self.contourRimLayer.shadowOpacity=self.clipsToBounds ? 0.0f : (native ? 0.105f : 0.115f);
+            self.contourRimLayer.shadowRadius=native ? 2.6 : 3.0;
+            self.contourRimLayer.shadowOffset=CGSizeMake(0.0,native ? 1.35 : 1.5);
+            self.contourRimLayer.shadowPath=capsulePath.CGPath;
+            self.contourShadowClipLayer.fillColor=UIColor.blackColor.CGColor;
+            self.contourShadowClipLayer.frame=clipFrame;
+            self.contourShadowClipLayer.path=outerShadowClip.CGPath;
+            self.contourRimLayer.mask=self.clipsToBounds ? nil : self.contourShadowClipLayer;
             self.contourRimLayer.hidden=NO;
+            self.glassDomeLayer.frame=rimBounds;
+            self.glassDomeMaskLayer.frame=rimBounds;
+            self.glassDomeMaskLayer.path=capsulePath.CGPath;
+            self.glassDomeLayer.hidden=NO;
+            self.glassSpecularLayer.frame=rimBounds;
+            self.glassSpecularMaskLayer.frame=rimBounds;
+            self.glassSpecularMaskLayer.path=specularRing.CGPath;
+            self.glassSpecularLayer.hidden=NO;
+            self.glassMeniscusLayer.frame=rimBounds;
+            self.glassMeniscusMaskLayer.frame=rimBounds;
+            self.glassMeniscusMaskLayer.path=meniscusRing.CGPath;
+            self.glassMeniscusLayer.hidden=NO;
             [CATransaction commit];
         }
-    } else if(self.contourRimLayer) {
+    } else if(self.contourRimLayer || self.glassDomeLayer ||
+              self.glassSpecularLayer || self.glassMeniscusLayer) {
         [self.contourRimLayer removeFromSuperlayer];
         self.contourRimLayer=nil;
+        self.contourShadowClipLayer=nil;
+        [self.glassDomeLayer removeFromSuperlayer];
+        self.glassDomeLayer=nil;
+        self.glassDomeMaskLayer=nil;
+        [self.glassSpecularLayer removeFromSuperlayer];
+        self.glassSpecularLayer=nil;
+        self.glassSpecularMaskLayer=nil;
+        [self.glassMeniscusLayer removeFromSuperlayer];
+        self.glassMeniscusLayer=nil;
+        self.glassMeniscusMaskLayer=nil;
         _lastRimBounds=CGRectNull;
     }
     uint64_t key=[self currentMaterialKey];
@@ -307,7 +488,10 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
         [self.gaussianBackdrop removeFromSuperlayer];
         self.gaussianBackdrop=nil;
     }
-    UIVisualEffect *effect=self.gaussianBackdrop ? nil : HGAppearanceMaterial(gaussian ? @"blur" : self.style);
+    NSString *effectiveEffectStyle=gaussian ? @"blur" :
+        ((native && self.lightContourRim && effectiveRimStyle!=UIUserInterfaceStyleDark && [self.style isEqual:@"clear"]) ?
+         @"regular" : self.style);
+    UIVisualEffect *effect=self.gaussianBackdrop ? nil : HGAppearanceMaterial(effectiveEffectStyle);
     UIColor *color=native ? UIColor.clearColor : self.overlayColor ?: [UIColor.secondarySystemBackgroundColor colorWithAlphaComponent:
         effect ? self.overlayOpacity : 1];
     if(@available(iOS 26.0,*)) {
@@ -345,8 +529,22 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
 
 static void HGAGateSharedFlexGlassTouches(UIWindow *win,UIEvent *event,BOOL afterSend) {
     if(!win || (!HGASharedFlexMaterials.count && !HGALocalTouchMaterials.count))return;
-    NSSet<UITouch *> *touches=[event touchesForWindow:win];
     if(afterSend) {
+        BOOL anyGatedOrPressed=NO;
+        for(HGAAppearanceMaterial *mat in HGALocalTouchMaterials) {
+            if(mat.window==win && mat.localPressed){anyGatedOrPressed=YES;break;}
+        }
+        if(!anyGatedOrPressed) {
+            for(HGAAppearanceMaterial *mat in HGASharedFlexMaterials) {
+                if(mat.window!=win)continue;
+                for(UIGestureRecognizer *gr in mat.ownedFlexRecognizers) {
+                    if(!gr.enabled){anyGatedOrPressed=YES;break;}
+                }
+                if(anyGatedOrPressed)break;
+            }
+        }
+        if(!anyGatedOrPressed)return;
+        NSSet<UITouch *> *touches=[event touchesForWindow:win];
         BOOL anyActive=NO;
         for(UITouch *t in touches) {
             UITouchPhase ph=t.phase;
@@ -375,9 +573,14 @@ static void HGAGateSharedFlexGlassTouches(UIWindow *win,UIEvent *event,BOOL afte
         }
         return;
     }
-    NSMutableArray<UITouch *> *began=[NSMutableArray array];
-    for(UITouch *t in touches)
-        if(t.phase==UITouchPhaseBegan)[began addObject:t];
+    NSSet<UITouch *> *touches=[event touchesForWindow:win];
+    NSMutableArray<UITouch *> *began=nil;
+    for(UITouch *t in touches) {
+        if(t.phase==UITouchPhaseBegan) {
+            if(!began)began=[NSMutableArray arrayWithCapacity:touches.count];
+            [began addObject:t];
+        }
+    }
     if(!began.count)return;
 
     if(HGALocalTouchMaterials.count) {
@@ -657,7 +860,7 @@ static void HGAApplyAdaptiveControlInk(UIView *view,UIUserInterfaceStyle appeara
     }
     if(!state.adaptiveInk)state.adaptiveInk=[NSMapTable weakToStrongObjectsMapTable];
     NSHashTable<UIView *> *seen=[NSHashTable weakObjectsHashTable];
-    for(UIView *node in HGADescendants(view,28)) {
+    for(UIView *node in HGADescendants(view,64)) {
         if([node isKindOfClass:UILabel.class]) {
             UILabel *label=(UILabel *)node;
             HGAAdaptiveInkEntry *entry=[state.adaptiveInk objectForKey:label];
@@ -1786,41 +1989,201 @@ static NSArray<NSString *> *HGACommentRows(void) {
         @"FQCShortVideoCommentReplyCell",@"FQCShortVideoCommentSectionFooterView",
         @"FQCShortVideoCommentSeriesIntroCell"];
 }
+static void HGAUpdateFictionNotice(UIView *canvas);
 #include "AppearanceShare.inc"
 #include "AppearancePlayerControls.inc"
 #include "AppearancePageChrome.inc"
 #include "AppearanceChromeGeometry.inc"
 #include "AppearanceLandscapeChrome.inc"
 
-// Limit the preference to the separate left-edge disclosure inside a playback
-// canvas. Episode titles, subtitles and the top filing number can also say AI.
+static NSString *HGAReadNoticeText(UIView *node) {
+    if([node isKindOfClass:UILabel.class]) {
+        UILabel *label=(UILabel *)node;
+        return label.attributedText.string ?: label.text;
+    }
+    if([node isKindOfClass:UIButton.class]) {
+        UIButton *button=(UIButton *)node;
+        return button.currentAttributedTitle.string ?: button.currentTitle;
+    }
+    if(HGAIsYYLabel(node)) {
+        NSAttributedString *rich=HGAGetRichText(node);
+        if(rich.length)return rich.string;
+        id raw=HGReadObjectGetter(node,"text");
+        if([raw isKindOfClass:NSString.class])return raw;
+        return nil;
+    }
+    NSString *clsName=NSStringFromClass(node.class);
+    if([clsName containsString:@"Label"]) {
+        id layout=HGReadObjectGetter(node,"textLayout");
+        id lt=layout ? HGReadObjectGetter(layout,"text") : nil;
+        if([lt isKindOfClass:NSAttributedString.class] && [(NSAttributedString *)lt length]>0)
+            return ((NSAttributedString *)lt).string;
+        id attr=HGReadObjectGetter(node,"attributedText");
+        if([attr isKindOfClass:NSAttributedString.class] && [(NSAttributedString *)attr length]>0)
+            return ((NSAttributedString *)attr).string;
+        id raw=HGReadObjectGetter(node,"text");
+        if([raw isKindOfClass:NSString.class] && [(NSString *)raw length]>0)return raw;
+    }
+    return nil;
+}
+
+static NSString *HGANormalizeNoticeText(NSString *raw) {
+    if(!raw.length || raw.length>96)return nil;
+    if(![raw containsString:@"虚"] && ![raw containsString:@"演"] &&
+       ![raw containsString:@"声明"] && ![raw containsString:@"AI"] &&
+       ![raw containsString:@"ai"] && ![raw containsString:@"Ai"] &&
+       ![raw containsString:@"aI"])return nil;
+    return [[raw.lowercaseString componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+        componentsJoinedByString:@""];
+}
+
+static BOOL HGAIsVerticalFictionNoticeText(NSString *norm) {
+    if(norm.length<4 || norm.length>60)return NO;
+    if([norm containsString:@"备字"] || [norm containsString:@"备案"])return NO;
+    BOOL fiction=[norm containsString:@"虚构"] || [norm containsString:@"剧情演绎"] ||
+        [norm containsString:@"ai生成"] || [norm containsString:@"由ai"];
+    return fiction && ([norm containsString:@"剧情"] || [norm containsString:@"ai"] ||
+        [norm containsString:@"声明"] || [norm containsString:@"演绎"]);
+}
+
+static BOOL HGAIsHorizontalAINoticeText(NSString *norm) {
+    if(norm.length<4 || norm.length>60)return NO;
+    if([norm containsString:@"备字"] || [norm containsString:@"备案"])return NO;
+    if([norm containsString:@"作者声明"]) {
+        return [norm containsString:@"ai"] || [norm containsString:@"虚构"] ||
+            [norm containsString:@"演绎"] || [norm containsString:@"生成"] ||
+            [norm containsString:@"娱乐"];
+    }
+    if([norm containsString:@"第"] && [norm containsString:@"集"])return NO;
+    if([norm containsString:@"内容由ai生成"] || [norm containsString:@"由ai生成"] ||
+       [norm containsString:@"ai生成内容"] || [norm containsString:@"包含ai生成"] ||
+       [norm containsString:@"疑似ai生成"] || [norm containsString:@"ai辅助生成"] ||
+       [norm containsString:@"本剧由ai"] || [norm containsString:@"画面由ai"] ||
+       [norm containsString:@"剧情由ai"])return YES;
+    if(([norm containsString:@"虚构演绎"] || [norm containsString:@"纯属虚构"] ||
+        [norm containsString:@"剧情虚构"]) &&
+       ([norm containsString:@"剧情"] || [norm containsString:@"ai"] ||
+        [norm containsString:@"声明"] || [norm containsString:@"娱乐"] ||
+        [norm containsString:@"内容"] || [norm containsString:@"生成"]))return YES;
+    return NO;
+}
+
+static BOOL HGAIsLeftInfoContainerDescendant(UIView *node,UIView *canvas) {
+    Class leftCls=objc_lookUpClass("FQVShortVideoBaseLeftContainerView");
+    Class infoCls=objc_lookUpClass("FQVShortVideoBaseInfoView");
+    Class singleCls=objc_lookUpClass("SSShortVideoSingleSeriesInfoLeftContainerView");
+    Class outterCls=objc_lookUpClass("SSShortVideoOutterSeriesLeftContainerView");
+    for(UIView *cur=node;cur;cur=cur.superview) {
+        if((leftCls && [cur isKindOfClass:leftCls]) ||
+           (infoCls && [cur isKindOfClass:infoCls]) ||
+           (singleCls && [cur isKindOfClass:singleCls]) ||
+           (outterCls && [cur isKindOfClass:outterCls]))return YES;
+        if(cur==canvas)break;
+    }
+    return NO;
+}
+
+static UIView *HGAFindHorizontalNoticeTarget(UIView *textNode,UIView *canvas) {
+    Class leftCls=objc_lookUpClass("FQVShortVideoBaseLeftContainerView");
+    Class infoCls=objc_lookUpClass("FQVShortVideoBaseInfoView");
+    Class ctrlCls=objc_lookUpClass("FQVShortVideoVPlayerControlView");
+    Class cellCls=objc_lookUpClass("FQVShortVideoPlayerCellView");
+    UIView *target=textNode;
+    NSUInteger depth=0;
+    for(UIView *cand=textNode.superview;cand && cand!=canvas && depth<3;cand=cand.superview,depth++) {
+        if(CGRectGetHeight(cand.bounds)>44.0 || CGRectGetHeight(cand.bounds)<=0.5)break;
+        if([cand isKindOfClass:UIScrollView.class] ||
+           [cand isKindOfClass:UICollectionViewCell.class] ||
+           [cand isKindOfClass:UITableViewCell.class] ||
+           (leftCls && [cand isKindOfClass:leftCls]) ||
+           (infoCls && [cand isKindOfClass:infoCls]) ||
+           (ctrlCls && [cand isKindOfClass:ctrlCls]) ||
+           (cellCls && [cand isKindOfClass:cellCls]))break;
+        BOOL hasOtherText=NO;
+        for(UIView *desc in HGADescendants(cand,24)) {
+            if(desc==cand || desc==textNode || [desc isDescendantOfView:textNode] ||
+               [textNode isDescendantOfView:desc])continue;
+            if([desc isKindOfClass:UILabel.class] && [desc.superview isKindOfClass:UIButton.class])continue;
+            NSString *otherRaw=HGAReadNoticeText(desc);
+            if(!otherRaw.length)continue;
+            NSString *trimmed=[otherRaw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if(!trimmed.length)continue;
+            NSString *otherNorm=HGANormalizeNoticeText(trimmed);
+            if(!otherNorm || !HGAIsHorizontalAINoticeText(otherNorm)) {
+                hasOtherText=YES;
+                break;
+            }
+        }
+        if(hasOtherText)break;
+        target=cand;
+    }
+    return target;
+}
+
+// Hide both the vertical left-edge fiction disclosure and the bottom-left
+// horizontal AI author declaration (e.g. "ⓘ 作者声明：内容由AI生成") inside a
+// playback canvas while preserving titles, synopses and top filing numbers.
 static void HGAUpdateFictionNotice(UIView *canvas) {
-    static char hiddenLabelsKey;
-    NSHashTable<UILabel *> *previous=objc_getAssociatedObject(canvas,&hiddenLabelsKey);
+    if(!canvas)return;
+    static char hiddenViewsKey;
+    NSHashTable<UIView *> *previous=objc_getAssociatedObject(canvas,&hiddenViewsKey);
     BOOL enabled=canvas.window && HGAppearanceEnabled() && HGAppearanceFlag(@"player.hideAIFictionNotice");
     if(!previous && !enabled)return;
-    NSHashTable<UILabel *> *matched=nil;
+    NSHashTable<UIView *> *matched=nil;
     if(enabled) {
-        for(UIView *node in HGADescendants(canvas,512)) {
-            if(![node isKindOfClass:UILabel.class])continue;
-            if(CGRectGetHeight(node.bounds)<=CGRectGetWidth(node.bounds))continue;
-            UILabel *label=(UILabel *)node;
-            NSString *text=label.attributedText.string ?: label.text;
-            if(![text containsString:@"虚"] && ![text containsString:@"演"])continue;
-            text=[[text.lowercaseString componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsJoinedByString:@""];
-            BOOL fiction=[text containsString:@"虚构"] || [text containsString:@"剧情演绎"];
-            if(!fiction || (![text containsString:@"剧情"] && ![text containsString:@"ai"]))continue;
-            CGRect rect=[label convertRect:label.bounds toView:canvas];
-            if(CGRectGetMaxX(rect)>CGRectGetMinX(canvas.bounds)+CGRectGetWidth(canvas.bounds)*0.20 ||
-               CGRectGetHeight(rect)<=CGRectGetWidth(rect))continue;
+        for(UIView *node in HGADescendants(canvas,1024)) {
+            BOOL isLabel=[node isKindOfClass:UILabel.class];
+            BOOL isButton=[node isKindOfClass:UIButton.class];
+            BOOL isYY=HGAIsYYLabel(node);
+            BOOL isCustomLabel=(!isLabel && !isButton && !isYY &&
+                [NSStringFromClass(node.class) containsString:@"Label"]);
+            if(!isLabel && !isButton && !isYY && !isCustomLabel)continue;
+            if(isLabel && [node.superview isKindOfClass:UIButton.class])continue;
+            if(CGRectIsEmpty(node.bounds))continue;
+            NSString *norm=HGANormalizeNoticeText(HGAReadNoticeText(node));
+            if(!norm.length)continue;
+            CGRect rect=[node convertRect:node.bounds toView:canvas];
+            if(CGRectIsEmpty(rect))continue;
+            BOOL matchedVertical=(CGRectGetHeight(rect)>CGRectGetWidth(rect) &&
+                CGRectGetMaxX(rect)<=CGRectGetMinX(canvas.bounds)+CGRectGetWidth(canvas.bounds)*0.20 &&
+                HGAIsVerticalFictionNoticeText(norm));
+            BOOL matchedHorizontal=NO;
+            if(!matchedVertical && CGRectGetWidth(rect)>=CGRectGetHeight(rect) &&
+               CGRectGetHeight(rect)<=44.0 && HGAIsHorizontalAINoticeText(norm)) {
+                BOOL inLeftInfo=HGAIsLeftInfoContainerDescendant(node,canvas);
+                BOOL lowerLeft=(CGRectGetMinY(rect)>=CGRectGetMinY(canvas.bounds)+CGRectGetHeight(canvas.bounds)*0.35 &&
+                    CGRectGetMinX(rect)<=CGRectGetMinX(canvas.bounds)+CGRectGetWidth(canvas.bounds)*0.35);
+                matchedHorizontal=(inLeftInfo || lowerLeft);
+            }
+            if(!matchedVertical && !matchedHorizontal)continue;
             if(!matched)matched=[NSHashTable weakObjectsHashTable];
-            [matched addObject:label];
-            HGASetHidden(label,YES);
+            if(matchedVertical) {
+                [matched addObject:node];
+                HGASetHidden(node,YES);
+            } else {
+                UIView *target=HGAFindHorizontalNoticeTarget(node,canvas);
+                [matched addObject:target];
+                HGASetHidden(target,YES);
+                if(target==node && node.superview) {
+                    CGRect nf=node.frame;
+                    for(UIView *sib in node.superview.subviews) {
+                        if(sib==node || HGAOwnView(sib) || ![sib isKindOfClass:UIImageView.class])continue;
+                        CGRect sf=sib.frame;
+                        CGFloat sw=CGRectGetWidth(sf),sh=CGRectGetHeight(sf);
+                        CGFloat gap=CGRectGetMinX(nf)-CGRectGetMaxX(sf);
+                        if(sw>=6.0 && sw<=26.0 && sh>=6.0 && sh<=26.0 &&
+                           gap>=-4.0 && gap<=14.0 && fabs(CGRectGetMidY(sf)-CGRectGetMidY(nf))<=6.0) {
+                            [matched addObject:sib];
+                            HGASetHidden(sib,YES);
+                        }
+                    }
+                }
+            }
         }
     }
-    for(UILabel *label in previous)
-        if(![matched containsObject:label])HGASetHidden(label,NO);
-    if(matched || previous)objc_setAssociatedObject(canvas,&hiddenLabelsKey,matched,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for(UIView *view in previous)
+        if(![matched containsObject:view])HGASetHidden(view,NO);
+    if(matched || previous)objc_setAssociatedObject(canvas,&hiddenViewsKey,matched,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static void HGAPadInvokeVoidIfPresent(id target,const char *selectorName) {
@@ -3047,6 +3410,8 @@ static void HGAPadSyncPlaceholderController(UIViewController *controller) {
     }
 }
 
+#include "PadVideoPaging.h"
+
 static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
     static BOOL reconcilingCellSubtree=NO;
     if(!cellOrCanvas || reconcilingCellSubtree)return NO;
@@ -3065,14 +3430,17 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
     }
     CGRect targetBounds=cell ? cell.bounds : (canvas.superview ? canvas.superview.bounds : CGRectZero);
     CGFloat targetW=CGRectGetWidth(targetBounds),targetH=CGRectGetHeight(targetBounds);
-    if(targetW<600.0 || targetH<500.0 || fabs(targetW-targetH)<=2.0)return NO;
-    if(inRotation) {
-        UIWindow *win=cellOrCanvas.window;
-        CGSize ws=win ? win.bounds.size : CGSizeZero;
-        if(MIN(ws.width,ws.height)<600.0 || fabs(ws.width-ws.height)<=2.0 ||
-           (targetW>targetH)!=(ws.width>ws.height) || fabs(targetW-ws.width)>2.0 ||
-           ws.height-targetH<-2.0 || ws.height-targetH>160.0)
-            return NO;
+    UIWindow *win=cellOrCanvas.window;
+    CGSize ws=win ? win.bounds.size : CGSizeZero;
+    if(!HGAPadRootViewportMatchesWindow(targetW,targetH,ws.width,ws.height))return NO;
+    static char HGAPadCellBurstKey;
+    UIView *burstTarget=canvas ?: (UIView *)cell;
+    NSMutableDictionary *burst=objc_getAssociatedObject(burstTarget,&HGAPadCellBurstKey);
+    CFTimeInterval now=CACurrentMediaTime();
+    NSString *sizeTag=[NSString stringWithFormat:@"%.0fx%.0f",round(targetW),round(targetH)];
+    if(burst && [burst[@"size"] isEqual:sizeTag] && now-[burst[@"start"] doubleValue]<0.18 &&
+       [burst[@"count"] unsignedIntegerValue]>=6) {
+        return NO;
     }
     __block BOOL changed=NO;
     void (^reconcileBlock)(void) = ^{
@@ -3083,7 +3451,8 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
         NSArray<UIView *> *candidates=canvas ? @[canvas] : HGADescendants(cell,12);
         for(UIView *sub in candidates) {
             if(![sub isKindOfClass:cellViewCls])continue;
-            if(fabs(sub.frame.origin.x)<1.0 && fabs(sub.frame.origin.y)<1.0 && CGRectGetWidth(sub.frame)>=600.0 &&
+            if(fabs(sub.frame.origin.x)<1.0 && fabs(sub.frame.origin.y)<1.0 &&
+               CGRectGetWidth(sub.frame)>=600.0 && CGRectGetHeight(sub.frame)>=200.0 &&
                (fabs(CGRectGetWidth(sub.frame)-targetW)>2.0 || fabs(CGRectGetHeight(sub.frame)-targetH)>2.0)) {
                 sub.frame=CGRectMake(0,0,targetW,targetH);
                 changed=YES;
@@ -3117,31 +3486,33 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                 BOOL isPlainWrapper=(child.class==UIView.class);
                 if(!(isControl || isPlayer || isPlainWrapper))continue;
                 if(!splitVisible &&
-                   fabs(child.frame.origin.x)<1.0 && fabs(child.frame.origin.y)<1.0 && CGRectGetWidth(child.frame)>=600.0 &&
+                   fabs(child.frame.origin.x)<1.0 && fabs(child.frame.origin.y)<1.0 &&
+                   CGRectGetWidth(child.frame)>=600.0 && CGRectGetHeight(child.frame)>=200.0 &&
                    (fabs(CGRectGetWidth(child.frame)-CGRectGetWidth(cvBounds))>2.0 ||
                     fabs(CGRectGetHeight(child.frame)-CGRectGetHeight(cvBounds))>2.0)) {
                     if(!inRotation)HGAStripLayerGeometryAnimations(child.layer);
                     child.frame=cvBounds;
                     [child setNeedsLayout];
-                    if(isControl)[child layoutIfNeeded];
+                    if(isControl && !HGALayoutReceiver)[child layoutIfNeeded];
                     cellChildrenChanged=YES;
                 } else if(isControl && enteredPortraitFromLandscape && !splitVisible) {
                     [child setNeedsLayout];
-                    [child layoutIfNeeded];
+                    if(!HGALayoutReceiver)[child layoutIfNeeded];
                 }
                 if(isPlayer) {
                     if(cellChildrenChanged) {
                         HGAPadInvokeVoidIfPresent(child,"updatePlayerLayout");
                         HGAPadInvokeVoidIfPresent(child,"refreshPlayerViewLayout");
                         [child setNeedsLayout];
-                        [child layoutIfNeeded];
+                        if(!HGALayoutReceiver)[child layoutIfNeeded];
                     }
                     HGAPadRepairMountedMedia(child,keepSplitFull);
                 } else if(isPlainWrapper && playerCls) {
                     for(UIView *grand in child.subviews) {
                         if(![grand isKindOfClass:playerCls])continue;
                         if(!splitVisible &&
-                           fabs(grand.frame.origin.x)<1.0 && fabs(grand.frame.origin.y)<1.0 && CGRectGetWidth(grand.frame)>=600.0 &&
+                           fabs(grand.frame.origin.x)<1.0 && fabs(grand.frame.origin.y)<1.0 &&
+                           CGRectGetWidth(grand.frame)>=600.0 && CGRectGetHeight(grand.frame)>=200.0 &&
                            (fabs(CGRectGetWidth(grand.frame)-CGRectGetWidth(cvBounds))>2.0 ||
                             fabs(CGRectGetHeight(grand.frame)-CGRectGetHeight(cvBounds))>2.0)) {
                             if(!inRotation)HGAStripLayerGeometryAnimations(grand.layer);
@@ -3149,7 +3520,7 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                             HGAPadInvokeVoidIfPresent(grand,"updatePlayerLayout");
                             HGAPadInvokeVoidIfPresent(grand,"refreshPlayerViewLayout");
                             [grand setNeedsLayout];
-                            [grand layoutIfNeeded];
+                            if(!HGALayoutReceiver)[grand layoutIfNeeded];
                             cellChildrenChanged=YES;
                         }
                         HGAPadRepairMountedMedia(grand,keepSplitFull);
@@ -3191,7 +3562,7 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                         if([NSStringFromClass(node.class) isEqual:@"TTPlayerView"] && !HGAppearancePlayerIsTransferring(node))
                             HGAApplyFullScreen(node);
                 }
-                [sub setNeedsLayout];
+                if(HGALayoutReceiver!=sub)[sub setNeedsLayout];
                 changed=YES;
             }
         }
@@ -3211,10 +3582,16 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
     } @finally {
         reconcilingCellSubtree=NO;
     }
+    if(changed && burstTarget) {
+        if(!burst || ![burst[@"size"] isEqual:sizeTag] || now-[burst[@"start"] doubleValue]>=0.18) {
+            burst=[@{@"size":sizeTag,@"start":@(now),@"count":@1} mutableCopy];
+            objc_setAssociatedObject(burstTarget,&HGAPadCellBurstKey,burst,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        } else {
+            burst[@"count"]=@([burst[@"count"] unsignedIntegerValue]+1);
+        }
+    }
     return changed;
 }
-
-#include "PadVideoPaging.h"
 
 // The first cell may be detached when the host caches a video frame. The
 // owning list already knows its scene and the page height reserved for tabs.
@@ -3371,36 +3748,166 @@ static CGSize HGAPadVideoSize(id component, SEL selector) {
     if(![owner isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")] ||
        HGAPadNativeListRotation(owner))return native;
     UIView *root=owner.viewIfLoaded;
-    CGSize size=root.bounds.size;
-    if(!root.window || !CGSizeEqualToSize(root.window.bounds.size,size) || MIN(size.width,size.height)<600 ||
-       (fabs(native.width-size.width)>2 && fabs(native.width-size.height)>2))return native;
-    CGFloat height=HGAPadPageHeight(size.width,size.height,native.height);
+    UIWindow *win=root.window;
+    if(!win || HGAPadWindowHasNativeRotation(win))return native;
+    CGSize size=root.bounds.size,winSize=win.bounds.size;
+    if(!HGAPadRootViewportMatchesWindow(size.width,size.height,winSize.width,winSize.height) ||
+       (fabs(native.width-size.width)>2 && fabs(native.width-size.height)>2 &&
+        fabs(native.width-winSize.height)>2))return native;
+    CGFloat height=HGAPadResolvedPageHeight(size.width,size.height,winSize.width,winSize.height,native.height);
     // The native scroll component also uses videoSize to calculate its
     // proposed offset by episode index. Keep that stride in step with UIKit.
     if(fabs(height-native.height)>2 ||
-       (fabs(native.width-size.width)>2 && size.height-height>=-2 && size.height-height<=120))
+       (fabs(native.width-size.width)>2 && winSize.height-height>=-2 && winSize.height-height<=120))
         return CGSizeMake(size.width,height);
     return native;
+}
+
+static void HGAPadReconcileOuterCategoryPager(UIView *pager) {
+    if(!pager || !pager.window || HGAPadWindowHasNativeRotation(pager.window))return;
+    UIViewController *pagerOwner=HGAOwner(pager);
+    if(pagerOwner.transitionCoordinator!=nil)return;
+    CGSize winSize=pager.window.bounds.size;
+    if(MIN(winSize.width,winSize.height)<600.0 || fabs(winSize.width-winSize.height)<=2.0)return;
+    UIView *pagerSuper=pager.superview;
+    if(pagerSuper && fabs(pager.frame.origin.x)<1.0 && fabs(pager.frame.origin.y)<1.0) {
+        CGFloat psW=CGRectGetWidth(pagerSuper.bounds),psH=CGRectGetHeight(pagerSuper.bounds);
+        CGFloat pgW=CGRectGetWidth(pager.frame),pgH=CGRectGetHeight(pager.frame);
+        if(fabs(psW-winSize.width)<=2.0 && psH>=500.0 && winSize.height-psH>=-2.0 && winSize.height-psH<=160.0 &&
+           pgW>=600.0 && pgH>=500.0) {
+            CGFloat targetPgH=HGAPadResolvedPageHeight(psW,psH,winSize.width,winSize.height,pgH);
+            if(fabs(pgW-psW)>2.0 || fabs(pgH-targetPgH)>2.0) {
+                [UIView performWithoutAnimation:^{ pager.frame=CGRectMake(0,0,psW,targetPgH); }];
+            }
+        }
+    }
+    CGFloat pagerW=CGRectGetWidth(pager.bounds),pagerH=CGRectGetHeight(pager.bounds);
+    if(!HGAPadRootViewportMatchesWindow(pagerW,pagerH,winSize.width,winSize.height))return;
+    UIScrollView *sv=(id)(HGAViewGetter(pager,"contentScrollView",pager) ?: HGAViewGetter(pager,"scrollView",pager));
+    if(![sv isKindOfClass:UIScrollView.class] || !sv.pagingEnabled || sv.dragging || sv.decelerating || sv.tracking)return;
+    CGFloat oldSvW=CGRectGetWidth(sv.frame);
+    [UIView performWithoutAnimation:^{
+        if(sv.superview && sv.superview!=pager &&
+           fabs(sv.superview.frame.origin.x)<1.0 && fabs(sv.superview.frame.origin.y)<1.0 &&
+           !CGRectEqualToRect(sv.superview.frame,pager.bounds)) {
+            sv.superview.frame=pager.bounds;
+        }
+        if(fabs(sv.frame.origin.x)<1.0 && fabs(sv.frame.origin.y)<1.0 &&
+           !CGRectEqualToRect(sv.frame,pager.bounds)) {
+            sv.frame=pager.bounds;
+        }
+    }];
+    CGFloat svW=CGRectGetWidth(sv.bounds),svH=CGRectGetHeight(sv.bounds);
+    if(svW<600.0 || svH<500.0)return;
+    NSInteger currentIdx=-1;
+    SEL idxSel=sel_registerName("currentIndex");
+    Method im=class_getInstanceMethod(object_getClass(pager),idxSel);
+    if(im && !strcmp(method_getTypeEncoding(im),"q16@0:8"))
+        currentIdx=((NSInteger(*)(id,SEL))objc_msgSend)(pager,idxSel);
+    NSDictionary *validDict=HGReadObjectGetter(pager,"validListDict");
+    if(![validDict isKindOfClass:NSDictionary.class])validDict=nil;
+    [UIView performWithoutAnimation:^{
+        CGFloat contentW=sv.contentSize.width;
+        if(oldSvW>=600.0 && fabs(oldSvW-svW)>2.0 && contentW>=oldSvW-1.0 && fabs(remainder(contentW,oldSvW))<=2.0) {
+            contentW=fmax(1.0,round(contentW/oldSvW))*svW;
+            sv.contentSize=CGSizeMake(contentW,svH);
+        }
+        for(UIView *slot in sv.subviews) {
+            CGFloat slotW=CGRectGetWidth(slot.frame),slotH=CGRectGetHeight(slot.frame);
+            if(slotW<600.0 || slotH<500.0 || fabs(slot.frame.origin.y)>=1.0)continue;
+            long long authIdx=-1;
+            if(validDict) {
+                for(id key in validDict) {
+                    if(![key respondsToSelector:@selector(longLongValue)])continue;
+                    id item=validDict[key];
+                    UIView *itemView=HGAViewGetter(item,"listView",nil) ?:
+                        ([item isKindOfClass:UIViewController.class] ? ((UIViewController *)item).viewIfLoaded :
+                         ([item isKindOfClass:UIView.class] ? (UIView *)item : nil));
+                    if(itemView && (itemView==slot || [itemView isDescendantOfView:slot])) {
+                        authIdx=[key longLongValue];
+                        break;
+                    }
+                }
+            }
+            double nextX=HGAPadResolveHorizontalPageOriginX(slot.frame.origin.x,slotW,svW,authIdx);
+            if(nextX<0)continue;
+            if(fabs(slotW-svW)>2.0 && contentW>=slotW-1.0 && fabs(remainder(contentW,slotW))<=2.0) {
+                CGFloat pages=fmax(round(nextX/svW)+1.0,round(contentW/slotW));
+                contentW=pages*svW;
+                sv.contentSize=CGSizeMake(contentW,svH);
+            }
+            if(contentW>=nextX+svW-1.0) {
+                CGRect targetSlot=CGRectMake(nextX,0,svW,svH);
+                if(!CGRectEqualToRect(slot.frame,targetSlot))slot.frame=targetSlot;
+                for(UIView *inner in slot.subviews) {
+                    if([inner.nextResponder isKindOfClass:UIViewController.class] &&
+                       fabs(inner.frame.origin.x)<1.0 && fabs(inner.frame.origin.y)<1.0 &&
+                       CGRectGetWidth(inner.frame)>=600.0 && CGRectGetHeight(inner.frame)>=500.0 &&
+                       (fabs(CGRectGetWidth(inner.frame)-svW)>2.0 || fabs(CGRectGetHeight(inner.frame)-svH)>2.0)) {
+                        inner.frame=slot.bounds;
+                    }
+                }
+            }
+        }
+        if(currentIdx>=0) {
+            CGFloat expectedX=(CGFloat)currentIdx*svW;
+            if(sv.contentSize.width>=expectedX+svW-1.0 && fabs(sv.contentOffset.x-expectedX)>2.0) {
+                [sv setContentOffset:CGPointMake(expectedX,0) animated:NO];
+            }
+        }
+    }];
 }
 
 static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, UICollectionView *mountedFeed) {
     UIView *listRoot=controller.viewIfLoaded;
     // The host owns the collection geometry and center model until its native
     // orientation animation has restored player and offset updates.
-    if(!listRoot || HGAPadNativeListRotation(controller))return;
+    if(!listRoot || HGAPadNativeListRotation(controller) ||
+       (listRoot.window && HGAPadWindowHasNativeRotation(listRoot.window)))return;
+    Class pagerCls=objc_lookUpClass("FQRJXCategoryListContainerView");
+    if(pagerCls) {
+        for(UIView *anc=listRoot.superview;anc;anc=anc.superview) {
+            if([anc isKindOfClass:pagerCls]) {
+                HGAPadReconcileOuterCategoryPager(anc);
+                break;
+            }
+        }
+    }
+    CGSize winSize=listRoot.window ? listRoot.window.bounds.size : CGSizeZero;
     UIView *rootParent=listRoot.superview;
     if(rootParent) {
         CGFloat supW=CGRectGetWidth(rootParent.bounds),supH=CGRectGetHeight(rootParent.bounds);
+        CGFloat curX=CGRectGetMinX(listRoot.frame),curY=CGRectGetMinY(listRoot.frame);
         CGFloat curW=CGRectGetWidth(listRoot.frame),curH=CGRectGetHeight(listRoot.frame);
-        if(MIN(supW,supH)>=600.0 && fabs(supW-supH)>2.0 &&
-           fabs(listRoot.frame.origin.x)<1.0 && fabs(listRoot.frame.origin.y)<1.0 &&
-           curW>=600.0 && curH>=500.0 &&
-           (fabs(curW-supH)<2.0 || (fabs(curH-supW)<2.0 && fabs(supH-supW)>2.0))) {
-            [UIView performWithoutAnimation:^{ listRoot.frame=rootParent.bounds; }];
+        BOOL parentMatchesWindow=HGAPadRootViewportMatchesWindow(supW,supH,winSize.width,winSize.height);
+        BOOL staleWidth=fabs(curW-supH)<=122.0 || (winSize.height>=600.0 && fabs(curW-winSize.height)<=2.0);
+        BOOL staleHeight=fabs(curH-supW)<=122.0 || (winSize.width>=600.0 && fabs(curH-winSize.width)<=122.0) ||
+            (fabs(curW-supW)<=2.0 && fabs(curH-supH)>2.0 && fabs(curH-supH)<=420.0);
+        if(parentMatchesWindow && fabs(curY)<1.0 && curW>=600.0 && curH>=500.0 &&
+           (staleWidth || staleHeight) && (fabs(curW-supW)>2.0 || fabs(curH-supH)>2.0)) {
+            if([rootParent isKindOfClass:UIScrollView.class]) {
+                UIScrollView *sv=(UIScrollView *)rootParent;
+                if(!sv.dragging && !sv.decelerating && !sv.tracking) {
+                    double nextX=HGAPadResolveHorizontalPageOriginX(curX,curW,supW,-1);
+                    if(nextX>=0 && sv.contentSize.width>=nextX+supW-1.0) {
+                        [UIView performWithoutAnimation:^{
+                            listRoot.frame=CGRectMake(nextX,0,supW,supH);
+                        }];
+                    }
+                }
+            } else if(fabs(curX)<1.0) {
+                [UIView performWithoutAnimation:^{
+                    listRoot.frame=CGRectMake(0,0,supW,supH);
+                }];
+            }
         }
     }
     CGFloat targetW=CGRectGetWidth(listRoot.bounds),targetRootH=CGRectGetHeight(listRoot.bounds);
-    if(MIN(targetW,targetRootH)<600.0 || fabs(targetW-targetRootH)<=2.0)return;
+    if(!HGAPadRootViewportMatchesWindow(targetW,targetRootH,winSize.width,winSize.height))return;
+    BOOL useWinHeight=winSize.width>=600.0 && winSize.height>=500.0 &&
+        fabs(winSize.width-targetW)<=2.0 &&
+        winSize.height-targetRootH>=-2.0 && winSize.height-targetRootH<=120.0;
+    CGFloat refH=useWinHeight ? winSize.height : targetRootH;
     Class colCls=objc_lookUpClass("FQVCollectionView");
     Class touchIgnoreCls=objc_lookUpClass("FQVTouchIgoringView");
     Class navBarCls=objc_lookUpClass("FQVNavigationBar");
@@ -3417,11 +3924,16 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
             if(touchIgnoreCls && [direct isKindOfClass:touchIgnoreCls] &&
                fabs(direct.frame.origin.x)<1.0 && fabs(direct.frame.origin.y)<1.0 &&
                CGRectGetWidth(direct.frame)>=600.0 && CGRectGetHeight(direct.frame)>=500.0 &&
-               (fabs(CGRectGetWidth(direct.frame)-targetRootH)<2.0 ||
-                fabs(CGRectGetHeight(direct.frame)-targetW)<2.0)) {
+               (fabs(CGRectGetWidth(direct.frame)-targetW)>2.0 || fabs(CGRectGetHeight(direct.frame)-targetRootH)>2.0) &&
+               (fabs(CGRectGetWidth(direct.frame)-targetRootH)<=122.0 ||
+                fabs(CGRectGetWidth(direct.frame)-refH)<=2.0 ||
+                fabs(CGRectGetHeight(direct.frame)-targetW)<=122.0)) {
                 direct.frame=listRoot.bounds;
             } else if(navBarCls && [direct isKindOfClass:navBarCls] &&
-                      fabs(direct.frame.origin.x)<1.0 && fabs(CGRectGetWidth(direct.frame)-targetRootH)<2.0) {
+                      fabs(direct.frame.origin.x)<1.0 &&
+                      fabs(CGRectGetWidth(direct.frame)-targetW)>2.0 &&
+                      (fabs(CGRectGetWidth(direct.frame)-targetRootH)<=122.0 ||
+                       fabs(CGRectGetWidth(direct.frame)-refH)<=2.0)) {
                 CGRect nf=direct.frame;nf.size.width=targetW;direct.frame=nf;
             }
         }
@@ -3431,7 +3943,7 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
             if(HGAOwner(col)!=controller)continue;
             CGFloat oldW=CGRectGetWidth(col.frame),oldH=CGRectGetHeight(col.frame);
             if(fabs(col.frame.origin.x)>=1.0 || fabs(col.frame.origin.y)>=1.0 || oldW<600.0 || oldH<500.0)continue;
-            CGFloat targetH=HGAPadPageHeight(targetW,targetRootH,oldH);
+            CGFloat targetH=HGAPadResolvedPageHeight(targetW,targetRootH,winSize.width,winSize.height,oldH);
             CGFloat oldStride=oldH;
             CGPoint oldOffset=col.contentOffset;
             UICollectionViewLayout *layout=col.collectionViewLayout;
@@ -3456,8 +3968,8 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
             if(updateFlow && fabs(oldH-targetH)<=2)oldStride=flow.itemSize.height;
             BOOL mutated=updateFlow || resize;
             if(newViewport && lastSize && fabs(oldStride-targetH)<=2 &&
-               fabs(lastSize.CGSizeValue.width-targetRootH)<=2 &&
-               fabs(HGAPadPageHeight(targetW,targetRootH,lastSize.CGSizeValue.height)-targetH)<=2)
+               fabs(lastSize.CGSizeValue.width-refH)<=2 &&
+               fabs(HGAPadResolvedPageHeight(targetW,targetRootH,winSize.width,winSize.height,lastSize.CGSizeValue.height)-targetH)<=2)
                 oldStride=lastSize.CGSizeValue.height;
             if(newViewport)objc_setAssociatedObject(col,&lastPageSizeKey,[NSValue valueWithCGSize:targetSize],
                                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -3468,7 +3980,7 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
                 NSIndexPath *first=[NSIndexPath indexPathForItem:0 inSection:0];
                 CGSize cached=[layout layoutAttributesForItemAtIndexPath:first].size;
                 if(cached.width>=600 && cached.height>=500 && fabs(cached.height-targetH)>2 &&
-                   fabs(HGAPadPageHeight(targetW,targetRootH,cached.height)-targetH)<=2) {
+                   fabs(HGAPadResolvedPageHeight(targetW,targetRootH,winSize.width,winSize.height,cached.height)-targetH)<=2) {
                     oldStride=cached.height;
                     mutated=YES;
                 }
@@ -3561,7 +4073,7 @@ static void HGAPadReconcileShortVideoListGeometry(UIViewController *controller, 
             for(UIView *sub in col.subviews) {
                 if(![sub isKindOfClass:UICollectionViewCell.class])continue;
                 UICollectionViewCell *cell=(UICollectionViewCell *)sub;
-                if(CGRectGetWidth(cell.frame)>=600.0 &&
+                if(CGRectGetWidth(cell.frame)>=600.0 && CGRectGetHeight(cell.frame)>=200.0 &&
                    (fabs(CGRectGetWidth(cell.frame)-targetW)>2.0 || fabs(CGRectGetHeight(cell.frame)-targetH)>2.0)) {
                     CGRect cellFrame=cell.frame;
                     NSIndexPath *path=[col indexPathForCell:cell];
@@ -3727,9 +4239,12 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
                             if(g && !CGRectEqualToRect(g.frame,epFrame))g.frame=epFrame;
                         }
                     }
-                    HGAEpisodeRestoreRichTextBeforeTypography(parent);
-                    HGAApplyTypography(parent);
-                    HGAApplyEpisodeLabels(parent,HGAEpisodeGlassFrame(parent),epStyled);
+                    CGRect epGlassFrame=HGAEpisodeGlassFrame(parent);
+                    if(!epStyled || !HGAEpisodeLabelsFastMatch(parent,epGlassFrame)) {
+                        HGAEpisodeRestoreRichTextBeforeTypography(parent);
+                        HGAApplyTypography(parent);
+                        HGAApplyEpisodeLabels(parent,epGlassFrame,epStyled);
+                    }
                     break;
                 }
             }
@@ -3740,10 +4255,12 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
             return;
         }
         if([view isKindOfClass:objc_lookUpClass("FQVShortVideoVPlayerSingleSeriesControlView")]) {
+            HGAUpdateFictionNotice(HGAPlayerCanvas(view) ?: view);
             HGAApplyTypography(view);
             HGRefreshVideoBackdropForPlayer(view);return;
         }
         if([view isKindOfClass:objc_lookUpClass("FQVShortVideoBaseInfoView")]) {
+            HGAUpdateFictionNotice(HGAPlayerCanvas(view) ?: view);
             HGAApplyTypography(view);
         }
         if(HGIsAlbumDetailControl(view)) HGRefreshVideoBackdropForPlayer(view);
@@ -3887,9 +4404,15 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
             HGARemoveGlass(view);
             if(episode && outer)HGALogEpisodeGlassState(view,nil,!view.window ? @"detached" : (!glass ? @"disabled" : @"hidden"));
         }
-        if(episode && outer)HGAEpisodeRestoreRichTextBeforeTypography(view);
-        HGAApplyTypography(view);
-        if(episode && outer)HGAApplyEpisodeLabels(view,episodeFrame,episodeStyled);
+        if(episode && outer) {
+            if(!episodeStyled || !HGAEpisodeLabelsFastMatch(view,episodeFrame)) {
+                HGAEpisodeRestoreRichTextBeforeTypography(view);
+                HGAApplyTypography(view);
+                HGAApplyEpisodeLabels(view,episodeFrame,episodeStyled);
+            }
+        } else {
+            HGAApplyTypography(view);
+        }
     }@finally {
         @try {
             HGAUpdateBottomLayoutForView(view);
@@ -3935,21 +4458,13 @@ void HGAppearanceProcessController(UIViewController *controller) {
         if([controller isKindOfClass:objc_lookUpClass("SSVideoSeriesFeedViewController")]) {
             UIView *feedView=controller.viewIfLoaded;
             CGFloat feedW=CGRectGetWidth(feedView.bounds);
-            if(feedW>=600.0) {
+            BOOL rotating=controller.transitionCoordinator!=nil ||
+                (feedView.window && HGAPadWindowHasNativeRotation(feedView.window));
+            if(feedW>=600.0 && !rotating) {
                 Class pagerCls=objc_lookUpClass("FQRJXCategoryListContainerView");
                 for(UIView *node in HGADescendants(feedView,16)) {
                     if(pagerCls && [node isKindOfClass:pagerCls]) {
-                        UIScrollView *sv=(id)HGAViewGetter(node,"scrollView",node);
-                        NSInteger idx=0;
-                        SEL idxSel=sel_registerName("currentIndex");
-                        Method im=class_getInstanceMethod(object_getClass(node),idxSel);
-                        if([sv isKindOfClass:UIScrollView.class] && sv.pagingEnabled && CGRectGetWidth(sv.bounds)>=600.0 &&
-                           im && !strcmp(method_getTypeEncoding(im),"q16@0:8")) {
-                            idx=((NSInteger(*)(id,SEL))objc_msgSend)(node,idxSel);
-                            CGFloat expectedX=(CGFloat)MAX(0,idx)*CGRectGetWidth(sv.bounds);
-                            if(!sv.dragging && !sv.decelerating && fabs(sv.contentOffset.x-expectedX)>2.0)
-                                [sv setContentOffset:CGPointMake(expectedX,0) animated:NO];
-                        }
+                        HGAPadReconcileOuterCategoryPager(node);
                     }
                 }
             }
@@ -3963,6 +4478,9 @@ void HGAppearanceProcessController(UIViewController *controller) {
         }
         if(HGAIsFinderController(controller)){HGAApplyFinderChrome(controller);return;}
         if(HGAIsMineKMPController(controller)){HGAApplyMineKMPChrome(controller);return;}
+        if([controller isKindOfClass:objc_lookUpClass("SSMineWorksKMPSubViewController")]) {
+            HGAApplyMineWorksGlass(controller);return;
+        }
         if([controller isKindOfClass:objc_lookUpClass("FQVSplitSecondaryViewController")]) {
             NSMutableArray<UIViewController *> *queue=[controller.childViewControllers mutableCopy];
             NSUInteger visited=0;

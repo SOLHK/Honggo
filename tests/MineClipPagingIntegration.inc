@@ -126,6 +126,7 @@
         lists[1].clipsToBounds && lists[1].layer.mask == nil && outer.layer.mask &&
         bottomExt != nil && !bottomExt.hidden && !bottomExt.userInteractionEnabled &&
         extIdx < outerIdx && fabs(CGRectGetMaxY(bottomExt.frame) - h) < 1.0 &&
+        bottomExt.layer.mask != nil &&
         [bottomExt.backgroundColor isEqual:tabs.backgroundColor]
         name:@"replacing a Mine list restores the removed ancestor path while extending the tab surface below outer to the screen bottom"];
     tabs.frame = CGRectMake(0, 310, w, h - 175);

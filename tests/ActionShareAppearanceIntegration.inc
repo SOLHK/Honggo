@@ -177,10 +177,30 @@
 @implementation FQCShortVideoCommentListCollectionView @end
 @interface FQCShortVideoCommentSearchEntranceView : UIView @end
 @implementation FQCShortVideoCommentSearchEntranceView @end
-@interface FQCShortVideoBottomToolBar : UIView @end
+@interface FQCShortVideoCommentTopSectionPlugin : NSObject
+- (BOOL)shouldShowRankActivity;
+@end
+@implementation FQCShortVideoCommentTopSectionPlugin
+- (BOOL)shouldShowRankActivity { return YES; }
+@end
+@interface FQCShortVideoBottomToolBar : UIView
+@property(nonatomic,strong) UIView *contentLabel;
+@end
 @implementation FQCShortVideoBottomToolBar @end
-@interface FQCShortVideoNewEditorView : UIView @end
+@interface FQCShortVideoNewEditorView : UIView
+@property(nonatomic,strong) UIView *funcView,*sendButton;
+@end
 @implementation FQCShortVideoNewEditorView @end
+@interface FQCWTextView : UITextView
+@property(nonatomic,strong) UIColor *placeholderColor;
+@end
+@implementation FQCWTextView @end
+@interface FQCShortVideoNewEditorInputInnerRightView : UIView @end
+@implementation FQCShortVideoNewEditorInputInnerRightView @end
+@interface FQCShortVideoNewEditorGradientButton : UIButton @end
+@implementation FQCShortVideoNewEditorGradientButton @end
+@interface FQCCommunitySubEmojiPanelView : UIView @end
+@implementation FQCCommunitySubEmojiPanelView @end
 @interface HGATestYYTextLayout : NSObject
 @property(nonatomic,copy) NSAttributedString *text;
 @end
@@ -595,13 +615,13 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     [root addSubview:popupEditor];Layout(popupEditor);
     UIVisualEffectView *detachedCardGlass=(id)Find(inputCard,@"honggo.appearance.comment.editor");
     Check(detachedCardGlass && fabs(CGRectGetMinX(detachedCardGlass.frame)-12)<0.01 &&
-        fabs(CGRectGetMinY(detachedCardGlass.frame)+8)<0.01 &&
-        fabs(CGRectGetWidth(detachedCardGlass.frame)-(width-24))<0.01 && fabs(CGRectGetHeight(detachedCardGlass.frame)-172)<0.01 &&
+        fabs(CGRectGetMinY(detachedCardGlass.frame))<0.01 &&
+        fabs(CGRectGetWidth(detachedCardGlass.frame)-(width-24))<0.01 && fabs(CGRectGetHeight(detachedCardGlass.frame)-164)<0.01 &&
         fabs(inputCard.transform.ty+16)<0.01 && fabs(textBox.transform.ty-4)<0.01 &&
         !popupEditor.clipsToBounds && !slidingBox.clipsToBounds && !inputCard.clipsToBounds &&
         [slidingBox.backgroundColor isEqual:UIColor.clearColor] && [inputCard.backgroundColor isEqual:UIColor.clearColor] &&
         [textBox.backgroundColor isEqual:UIColor.clearColor] && [editorScrim.backgroundColor isEqual:UIColor.clearColor],
-        @"popup comment editor detaches unclipped with 8pt top glass headroom and 16pt keyboard separation");
+        @"popup comment editor detaches unclipped inside inputCard bounds with 16pt keyboard separation");
     HGAppearanceSet(@"panels.commentInputMaterial",@"blur",nil);Layout(popupEditor);Layout(detachedCardGlass);
     Check([[detachedCardGlass valueForKey:@"style"] isEqual:expectedBarBlurStyle],
         @"detached popup comment editor switches between liquid glass and frosted glass");
@@ -630,8 +650,8 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     [root addSubview:directEditor];Layout(directEditor);
     UIVisualEffectView *directGlass=(id)Find(directCard,@"honggo.appearance.comment.editor");
     Check(directGlass && fabs(CGRectGetMinX(directGlass.frame)-12)<0.01 &&
-        fabs(CGRectGetMinY(directGlass.frame)+4)<0.01 &&
-        fabs(CGRectGetWidth(directGlass.frame)-(width-24))<0.01 && fabs(CGRectGetHeight(directGlass.frame)-64)<0.01 &&
+        fabs(CGRectGetMinY(directGlass.frame))<0.01 &&
+        fabs(CGRectGetWidth(directGlass.frame)-(width-24))<0.01 && fabs(CGRectGetHeight(directGlass.frame)-60)<0.01 &&
         fabs(directCard.transform.ty+16)<0.01 && [directCard.backgroundColor isEqual:UIColor.clearColor] &&
         [textWrap.backgroundColor isEqual:UIColor.clearColor] && [directText.backgroundColor isEqual:UIColor.clearColor],
         @"7.4.7 detached comment editor anchored on UITextView floats 16pt above keyboard even when inputCard is 60pt");
@@ -693,6 +713,167 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
         @"comment child surface layout attaches sheet material and clears opaque modal nav wrapper even when controller layout did not rerun");
     [lateComment.view removeFromSuperview];[lateComment removeFromParentViewController];
     [lateTransition removeFromSuperview];
+
+    // 1.8.2 regression (real 7.4.7.32 / iOS 27.3 detached comment composer):
+    // Sibling FQCShortVideoNewEditorView over Dark comment sheet with CAShapeLayer top-corner
+    // mask on slidingBox (tucked 16pt behind keyboard), Light system appearance, and lifted
+    // hit-testing above slidingBox.bounds.
+    CGFloat rootH=CGRectGetHeight(root.bounds);
+    CGFloat kbH=348.0,kbTop=rootH-kbH;
+    FQVTransitionView *sibTransition=[[FQVTransitionView alloc] initWithFrame:root.bounds];
+    UIView *sibContainer=[[UIView alloc] initWithFrame:CGRectMake(0,382,width,rootH-382)];
+    [sibTransition addSubview:sibContainer];[root addSubview:sibTransition];
+    FQCShortVideoCommentListViewController *sibComment=[FQCShortVideoCommentListViewController_hmd_subfix_ new];
+    [host addChildViewController:sibComment];[sibComment loadViewIfNeeded];
+    sibComment.view.frame=sibContainer.bounds;sibComment.view.backgroundColor=UIColor.blackColor;
+    sibComment.view.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    FQCShortVideoBottomToolBar *sibBar=[[FQCShortVideoBottomToolBar alloc] initWithFrame:CGRectMake(0,sibContainer.bounds.size.height-90,width,90)];
+    [sibComment.view addSubview:sibBar];
+    [sibContainer addSubview:sibComment.view];[sibComment didMoveToParentViewController:host];
+    Layout(sibComment.view);Layout(sibBar);
+
+    FQCShortVideoNewEditorView *sibEditor=[[FQCShortVideoNewEditorView alloc] initWithFrame:root.bounds];
+    UIView *sibScrim=[[UIView alloc] initWithFrame:sibEditor.bounds];
+    sibScrim.backgroundColor=[UIColor colorWithWhite:0 alpha:0.35];[sibEditor addSubview:sibScrim];
+    UIView *sibSliding=[[UIView alloc] initWithFrame:CGRectMake(0,kbTop-148.0,width,rootH-(kbTop-148.0))];
+    sibSliding.backgroundColor=UIColor.whiteColor;sibSliding.clipsToBounds=YES;
+    CAShapeLayer *hostTopCornerMask=[CAShapeLayer layer];
+    hostTopCornerMask.path=[UIBezierPath bezierPathWithRoundedRect:sibSliding.bounds
+        byRoundingCorners:UIRectCornerTopLeft|UIRectCornerTopRight cornerRadii:CGSizeMake(12,12)].CGPath;
+    sibSliding.layer.mask=hostTopCornerMask;
+    [sibEditor addSubview:sibSliding];
+    UIView *sibCard=[[UIView alloc] initWithFrame:CGRectMake(0,0,width,164)];
+    sibCard.backgroundColor=UIColor.whiteColor;sibCard.clipsToBounds=YES;
+    CAShapeLayer *hostCardMask=[CAShapeLayer layer];
+    hostCardMask.path=[UIBezierPath bezierPathWithRect:sibCard.bounds].CGPath;
+    sibCard.layer.mask=hostCardMask;
+    [sibSliding addSubview:sibCard];
+    FQCWTextView *sibText=[[FQCWTextView alloc] initWithFrame:CGRectMake(16,12,width-32,56)];
+    sibText.backgroundColor=UIColor.whiteColor;sibText.textColor=UIColor.blackColor;
+    sibText.placeholderColor=UIColor.darkGrayColor;
+    UILabel *sibPlaceholder=[[UILabel alloc] initWithFrame:CGRectMake(8,8,width-48,20)];
+    sibPlaceholder.text=@"有趣评论千千万，不如你也来一条？";
+    sibPlaceholder.textColor=[UIColor colorWithWhite:0.35 alpha:1.0];
+    [sibText addSubview:sibPlaceholder];
+    [sibCard addSubview:sibText];
+    FQCShortVideoNewEditorInputInnerRightView *sibInnerRight=[[FQCShortVideoNewEditorInputInnerRightView alloc] initWithFrame:CGRectMake(8,78,156,28)];
+    UIImageView *sibIcon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"photo"]];
+    sibIcon.frame=CGRectMake(4,2,24,24);sibIcon.tintColor=UIColor.blackColor;
+    UIView *actionRow=[[UIView alloc] initWithFrame:CGRectMake(0,72,width,40)];
+    [sibCard addSubview:actionRow];
+    sibInnerRight.frame=CGRectMake(8,6,156,28);
+    [sibInnerRight addSubview:sibIcon];[actionRow addSubview:sibInnerRight];sibEditor.funcView=sibInnerRight;
+    FQCShortVideoNewEditorGradientButton *sibSendBtn=[[FQCShortVideoNewEditorGradientButton alloc] initWithFrame:CGRectMake(width-64,78,56,28)];
+    sibSendBtn.frame=CGRectMake(width-64,6,56,28);[actionRow addSubview:sibSendBtn];sibEditor.sendButton=sibSendBtn;
+    FQCCommunitySubEmojiPanelView *sibEmojiStrip=[[FQCCommunitySubEmojiPanelView alloc] initWithFrame:CGRectMake(0,116,width,48)];
+    sibEmojiStrip.backgroundColor=UIColor.whiteColor;
+    UIView *sibHairline=[[UIView alloc] initWithFrame:CGRectMake(0,0,width,0.5)];
+    sibHairline.backgroundColor=UIColor.separatorColor;[sibEmojiStrip addSubview:sibHairline];
+    [sibCard addSubview:sibEmojiStrip];
+    [root addSubview:sibEditor];Layout(sibEditor);
+    CGRect kbScreen=[root.window convertRect:CGRectMake(0,kbTop,width,kbH) toWindow:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillShowNotification object:nil
+        userInfo:@{UIKeyboardFrameEndUserInfoKey:[NSValue valueWithCGRect:kbScreen]}];
+    UIVisualEffectView *sibEditorGlass=(id)Find(sibCard,@"honggo.appearance.comment.editor");
+    CGRect sibCardWin=[sibCard convertRect:sibCard.bounds toView:root.window];
+    CGFloat phWhite=0,phAlpha=0;
+    BOOL phBright=[sibPlaceholder.textColor getWhite:&phWhite alpha:&phAlpha] && phWhite>=0.75;
+    BOOL sibInitialClean=sibEditorGlass && sibSliding.layer.mask==nil && sibCard.layer.mask==nil &&
+        !sibSliding.layer.masksToBounds && !sibCard.layer.masksToBounds && sibHairline.hidden &&
+        sibEditorGlass.overrideUserInterfaceStyle==UIUserInterfaceStyleDark &&
+        [sibText.textColor isEqual:UIColor.whiteColor] &&
+        [sibText.placeholderColor isEqual:[UIColor colorWithWhite:1.0 alpha:0.60]] &&
+        phBright && [sibIcon.tintColor isEqual:UIColor.whiteColor] &&
+        fabs(CGRectGetMinY(sibEditorGlass.frame))<0.01 &&
+        fabs(CGRectGetHeight(sibEditorGlass.frame)-164.0)<0.01 &&
+        fabs(CGRectGetMaxY(sibCardWin)-(kbTop-16.0))<0.5 &&
+        CGRectGetMinX(sibInnerRight.frame)>=29.5 &&
+        CGRectGetMaxX(sibSendBtn.frame)<=width-29.5 &&
+        CGRectGetMinX(sibEmojiStrip.frame)>=12.0 &&
+        CGRectGetMaxX(sibEmojiStrip.frame)<=width-12.0;
+    UIView *hitTopText=[sibEditor hitTest:CGPointMake(width*0.5,kbTop-156.0) withEvent:nil];
+    UIView *hitHeadroom=[sibEditor hitTest:CGPointMake(width*0.5,kbTop-176.0) withEvent:nil];
+    UIView *hitOutside=[sibEditor hitTest:CGPointMake(width*0.5,120.0) withEvent:nil];
+    UIView *hitKbGap=[sibEditor hitTest:CGPointMake(width*0.5,kbTop-8.0) withEvent:nil];
+    BOOL sibHitTestClean=(hitTopText==sibText || [hitTopText isDescendantOfView:sibText]) &&
+        hitHeadroom==sibCard && hitOutside==sibScrim && hitKbGap==sibSliding;
+    // Simulate host keyboard animation re-applying btd_addCorner: mask and resetting child frames.
+    sibSliding.layer.mask=hostTopCornerMask;
+    sibInnerRight.frame=CGRectMake(16,6,156,28);
+    sibSendBtn.frame=CGRectMake(width-72,6,56,28);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillChangeFrameNotification object:nil
+        userInfo:@{UIKeyboardFrameEndUserInfoKey:[NSValue valueWithCGRect:kbScreen]}];
+    CGRect sibCardWinAfter=[sibCard convertRect:sibCard.bounds toView:root.window];
+    BOOL sibAfterKeyboardClean=sibSliding.layer.mask==nil &&
+        sibEditorGlass.overrideUserInterfaceStyle==UIUserInterfaceStyleDark &&
+        fabs(CGRectGetMaxY(sibCardWinAfter)-(kbTop-16.0))<0.5 &&
+        CGRectGetMinX(sibInnerRight.frame)>=29.5 &&
+        CGRectGetMaxX(sibSendBtn.frame)<=width-29.5 &&
+        CGRectGetMinX(sibEmojiStrip.frame)>=12.0 &&
+        CGRectGetMaxX(sibEmojiStrip.frame)<=width-12.0;
+    // 1.9.3/1.9.4 regression: typing makes the host re-layout the composer (card
+    // transform reset, btd_addCorner: mask re-applied on slidingBox) via either
+    // UITextViewTextDidChangeNotification or FQCWTextView subview layout without
+    // any keyboard notification.
+    sibSliding.layer.mask=hostTopCornerMask;
+    sibCard.transform=CGAffineTransformIdentity;
+    sibText.text=@"123";
+    [NSNotificationCenter.defaultCenter postNotificationName:UITextViewTextDidChangeNotification object:sibText];
+    CGRect sibCardWinTyped=[sibCard convertRect:sibCard.bounds toView:root.window];
+    BOOL sibTypingClean=sibSliding.layer.mask==nil && !sibSliding.layer.masksToBounds &&
+        fabs(CGRectGetMinY(sibEditorGlass.frame))<0.01 &&
+        fabs(CGRectGetMaxY(sibCardWinTyped)-(kbTop-16.0))<0.5;
+    // Also verify FQCWTextView subview layout alone restores unclipped lift.
+    sibSliding.layer.mask=hostTopCornerMask;
+    sibCard.transform=CGAffineTransformIdentity;
+    [sibText setNeedsLayout];[sibText layoutIfNeeded];
+    CGRect sibCardWinRelayout=[sibCard convertRect:sibCard.bounds toView:root.window];
+    sibTypingClean &= sibSliding.layer.mask==nil && !sibSliding.layer.masksToBounds &&
+        fabs(CGRectGetMaxY(sibCardWinRelayout)-(kbTop-16.0))<0.5;
+    if(!sibTypingClean)NSLog(@"COMMENT_TYPING mask=%@ card=%@ relayout=%@ kbTop=%.1f",sibSliding.layer.mask,
+        NSStringFromCGRect(sibCardWinTyped),NSStringFromCGRect(sibCardWinRelayout),kbTop);
+    sibAfterKeyboardClean &= sibTypingClean;
+    HGAppearanceSet(@"panels.commentDetachedInput",@NO,nil);Layout(sibEditor);
+    CGFloat phRestoredWhite=0,phRestoredAlpha=0;
+    BOOL phRestored=[sibPlaceholder.textColor getWhite:&phRestoredWhite alpha:&phRestoredAlpha] && fabs(phRestoredWhite-0.35)<0.02;
+    BOOL sibRestored=(sibSliding.layer.mask==hostTopCornerMask) && (sibCard.layer.mask==hostCardMask) &&
+        CGAffineTransformIsIdentity(sibCard.transform) &&
+        CGAffineTransformIsIdentity(sibEmojiStrip.transform) && !sibHairline.hidden &&
+        [sibText.textColor isEqual:UIColor.blackColor] &&
+        [sibText.placeholderColor isEqual:UIColor.darkGrayColor] &&
+        phRestored && [sibIcon.tintColor isEqual:UIColor.blackColor];
+    HGAppearanceSet(@"panels.commentDetachedInput",@YES,nil);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardDidHideNotification object:nil];
+    [sibEditor removeFromSuperview];
+    [sibComment.view removeFromSuperview];[sibComment removeFromParentViewController];
+    [sibTransition removeFromSuperview];
+    Check(sibInitialClean && sibHitTestClean && sibAfterKeyboardClean && sibRestored,
+        @"sibling detached comment editor strips host CAShapeLayer masks, maintains 16pt keyboard clearance, routes lifted hit-tests to UITextView, inherits Dark sheet ink/icons, and restores cleanly");
+
+    // 1.9.4 regression: detached editor mounted inside a clipped sticky-top comment
+    // container (>420pt tall) below the shrunk video unclips that ancestor when the
+    // lifted glass card crosses its top edge and restores clipsToBounds when disabled.
+    UIView *stickyHost=[[UIView alloc] initWithFrame:CGRectMake(0,kbTop-148.0,width,rootH-(kbTop-148.0))];
+    stickyHost.clipsToBounds=YES;
+    FQCShortVideoNewEditorView *stickyEditor=[[FQCShortVideoNewEditorView alloc] initWithFrame:stickyHost.bounds];
+    UIView *stickyCard=[[UIView alloc] initWithFrame:CGRectMake(0,0,width,164)];
+    stickyCard.clipsToBounds=YES;
+    FQCWTextView *stickyText=[[FQCWTextView alloc] initWithFrame:CGRectMake(16,12,width-32,56)];
+    [stickyCard addSubview:stickyText];[stickyEditor addSubview:stickyCard];
+    [stickyHost addSubview:stickyEditor];[root addSubview:stickyHost];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillShowNotification object:nil
+        userInfo:@{UIKeyboardFrameEndUserInfoKey:[NSValue valueWithCGRect:kbScreen]}];
+    Layout(stickyEditor);
+    BOOL stickyUnclipped=!stickyHost.clipsToBounds && !stickyHost.layer.masksToBounds &&
+        !stickyCard.clipsToBounds && Find(stickyCard,@"honggo.appearance.comment.editor")!=nil;
+    HGAppearanceSet(@"panels.commentDetachedInput",@NO,nil);Layout(stickyEditor);
+    BOOL stickyRestored=stickyHost.clipsToBounds && stickyCard.clipsToBounds &&
+        Find(stickyCard,@"honggo.appearance.comment.editor")==nil;
+    HGAppearanceSet(@"panels.commentDetachedInput",@YES,nil);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardDidHideNotification object:nil];
+    [stickyHost removeFromSuperview];
+    Check(stickyUnclipped && stickyRestored,
+        @"detached comment editor unclips tall sticky-top ancestor containers when lifted above their top edge and restores clipping cleanly");
 
     // iPad landscape split-view comment panel ([790, 0, 390, 820] inside 1180x820 window,
     // hosted by FQVSplitViewBackgroundViewController -> FQVSplitSecondaryViewController without FQVTransitionView):
@@ -1687,6 +1868,84 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         Check(allCyclesHarmonized && poolRestored,
             @"comment panel keeps 14pt/12.5pt typography and unclipped line height across repeated open/close cycles, 15 pooled hidden cells, YYLabel setTextLayout:/ignoreCommonProperties, CTFontRef runs, and reply cells");
 
+        // === 1.8.7 regression: Half-screen comment panel 34pt G2 continuous-curvature top corners ===
+        HGAppearanceApply(@{@"enabled":@YES,@"panels.comment":@YES,@"panels.material":@"clear"},nil);
+        FQVTransitionView *curveTrans=[[FQVTransitionView alloc] initWithFrame:root.bounds];
+        curveTrans.backgroundColor=UIColor.blackColor;
+        [root addSubview:curveTrans];
+        UIView *modalWrap=[[UIView alloc] initWithFrame:CGRectMake(0,root.bounds.size.height-520,root.bounds.size.width,520)];
+        modalWrap.clipsToBounds=YES;
+        modalWrap.layer.cornerRadius=12.0;
+        modalWrap.layer.cornerCurve=kCACornerCurveCircular;
+        CAShapeLayer *wrapMask12=[CAShapeLayer layer];
+        wrapMask12.path=[UIBezierPath bezierPathWithRoundedRect:modalWrap.bounds
+            byRoundingCorners:UIRectCornerTopLeft|UIRectCornerTopRight cornerRadii:CGSizeMake(12,12)].CGPath;
+        modalWrap.layer.mask=wrapMask12;
+        [curveTrans addSubview:modalWrap];
+
+        FQCShortVideoCommentListViewController *curvePanel=[FQCShortVideoCommentListViewController_hmd_subfix_ new];
+        [host addChildViewController:curvePanel];[curvePanel loadViewIfNeeded];
+        curvePanel.view.frame=modalWrap.bounds;
+        curvePanel.view.backgroundColor=UIColor.whiteColor;
+        curvePanel.view.clipsToBounds=NO;
+        curvePanel.view.layer.cornerRadius=12.0;
+        curvePanel.view.layer.cornerCurve=kCACornerCurveCircular;
+        CAShapeLayer *panelMask12=[CAShapeLayer layer];
+        panelMask12.path=wrapMask12.path;
+        curvePanel.view.layer.mask=panelMask12;
+        FQReadingNavigationBar *curveNav=[[FQReadingNavigationBar alloc] initWithFrame:CGRectMake(0,0,modalWrap.bounds.size.width,48)];
+        curveNav.clipsToBounds=YES;
+        curveNav.layer.cornerRadius=8.0;
+        curveNav.layer.cornerCurve=kCACornerCurveCircular;
+        [curvePanel.view addSubview:curveNav];
+        [modalWrap addSubview:curvePanel.view];[curvePanel didMoveToParentViewController:host];
+        [curvePanel viewDidLayoutSubviews];
+        UIVisualEffectView *curveGlass=(id)Find(curvePanel.view,@"honggo.appearance.material");
+        Layout(curveGlass);
+        // Simulate host FQVTransitionView re-imposing a 12pt circular mask during transition layout:
+        curvePanel.view.layer.mask=panelMask12;
+        [curveTrans layout];
+        CACornerMask topTwo=(kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner);
+        BOOL curveCornersOK=curveGlass!=nil &&
+            modalWrap.layer.mask==nil && curvePanel.view.layer.mask==nil &&
+            curvePanel.view.clipsToBounds &&
+            fabs(curvePanel.view.layer.cornerRadius-34.0)<0.01 &&
+            [curvePanel.view.layer.cornerCurve isEqual:kCACornerCurveContinuous] &&
+            curvePanel.view.layer.maskedCorners==topTwo &&
+            fabs(modalWrap.layer.cornerRadius-34.0)<0.01 &&
+            [modalWrap.layer.cornerCurve isEqual:kCACornerCurveContinuous] &&
+            modalWrap.layer.maskedCorners==topTwo &&
+            fabs(curveNav.layer.cornerRadius-34.0)<0.01 &&
+            [curveNav.layer.cornerCurve isEqual:kCACornerCurveContinuous] &&
+            curveNav.layer.maskedCorners==topTwo;
+        if(@available(iOS 26.0,*)) {
+            if(nativeGlass) {
+                curveCornersOK &= fabs([curveGlass effectiveRadiusForCorner:UIRectCornerTopLeft]-34.0)<0.01 &&
+                    fabs([curveGlass effectiveRadiusForCorner:UIRectCornerTopRight]-34.0)<0.01 &&
+                    fabs([curveGlass effectiveRadiusForCorner:UIRectCornerBottomLeft]-0.0)<0.01 &&
+                    fabs([curveGlass effectiveRadiusForCorner:UIRectCornerBottomRight]-0.0)<0.01;
+            }
+        }
+        HGAppearanceSet(@"panels.comment",@NO,nil);
+        [curvePanel viewDidLayoutSubviews];
+        BOOL curveRestored=modalWrap.layer.mask==wrapMask12 &&
+            curvePanel.view.layer.mask==panelMask12 &&
+            !curvePanel.view.clipsToBounds &&
+            fabs(curvePanel.view.layer.cornerRadius-12.0)<0.01 &&
+            [curvePanel.view.layer.cornerCurve isEqual:kCACornerCurveCircular] &&
+            fabs(modalWrap.layer.cornerRadius-12.0)<0.01 &&
+            fabs(curveNav.layer.cornerRadius-8.0)<0.01;
+        if(!(curveCornersOK && curveRestored)) {
+            NSLog(@"COMMENT_CURVE_187 ok=%d rest=%d wrapMask=%d panelMask=%d clips=%d pR=%.2f wR=%.2f nR=%.2f",
+                curveCornersOK,curveRestored,modalWrap.layer.mask!=nil,curvePanel.view.layer.mask!=nil,
+                curvePanel.view.clipsToBounds,curvePanel.view.layer.cornerRadius,
+                modalWrap.layer.cornerRadius,curveNav.layer.cornerRadius);
+        }
+        [curvePanel.view removeFromSuperview];[curvePanel removeFromParentViewController];
+        [curveTrans removeFromSuperview];
+        Check(curveCornersOK && curveRestored,
+            @"comment panel strips host 12pt circular masks across wrapper/sheet/header, enforces 34pt G2 continuous top-only curvature with flat bottom corners, survives transition relayout, and restores losslessly");
+
         // === 1.6.1beta5 regression: iPad long-press popup typography harmonization ===
         HGAppearanceApply(@{@"enabled":@YES,@"fonts.enabled":@NO,@"fonts.scale":@1.0,@"panels.longpress":@YES,@"panels.material":@"clear"},nil);
         UIWindow *padLPWin=[[UIWindow alloc] initWithWindowScene:root.window.windowScene];
@@ -1842,6 +2101,79 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
         Check(padLPHarmonized && padLPScaled && phoneLPUnchanged && padLPRestored,
             [NSString stringWithFormat:@"iPad long-press popup harmonizes titles/options/info/share typography to unified iOS proportions alongside dark-glass ink and custom scale while preserving iPhone native sizes and lossless restore (harm=%d scale=%d phone=%d rest=%d)",
              padLPHarmonized,padLPScaled,phoneLPUnchanged,padLPRestored]);
+
+        // Comment sheet element visibility toggles (collapse button, hot search + top inset,
+        // placeholder-only hide keeping input box & typed drafts; works with panels.comment OFF too).
+        HGAppearanceApply(@{@"enabled":@YES,@"panels.comment":@NO,
+            @"panels.commentHideCloseButton":@NO,@"panels.commentHideHotSearch":@NO,@"panels.commentHideInputPlaceholder":@NO},nil);
+        FQCShortVideoCommentListViewController *commentVC=[FQCShortVideoCommentListViewController new];
+        [host addChildViewController:commentVC];
+        commentVC.view.frame=CGRectMake(0,root.bounds.size.height-520,root.bounds.size.width,520);
+        [root addSubview:commentVC.view];
+        [commentVC didMoveToParentViewController:host];
+        UIButton *collapseBtn=[UIButton buttonWithType:UIButtonTypeCustom];
+        collapseBtn.frame=CGRectMake(16,12,24,24);
+        [collapseBtn addTarget:commentVC action:sel_registerName("backBtnClick:") forControlEvents:UIControlEventTouchUpInside];
+        [commentVC.view addSubview:collapseBtn];
+        UICollectionViewFlowLayout *cLayout=[UICollectionViewFlowLayout new];
+        FQCShortVideoCommentListCollectionView *cList=[[FQCShortVideoCommentListCollectionView alloc]
+            initWithFrame:CGRectMake(0,50,root.bounds.size.width,380) collectionViewLayout:cLayout];
+        cList.contentInset=UIEdgeInsetsMake(34,0,0,0);
+        cList.contentOffset=CGPointMake(0,-34);
+        FQCShortVideoCommentContentLabel *hotSearch=[[FQCShortVideoCommentContentLabel alloc]
+            initWithFrame:CGRectMake(16,-28,root.bounds.size.width-32,20)];
+        hotSearch.text=@"大家都在搜：凡人修仙";
+        [cList addSubview:hotSearch];
+        [commentVC.view addSubview:cList];
+        FQCShortVideoBottomToolBar *cBar=[[FQCShortVideoBottomToolBar alloc]
+            initWithFrame:CGRectMake(0,430,root.bounds.size.width,90)];
+        UIView *cInputBox=[[UIView alloc] initWithFrame:CGRectMake(16,10,root.bounds.size.width-112,36)];
+        UILabel *cPlaceholder=[[UILabel alloc] initWithFrame:CGRectMake(12,8,260,20)];
+        cPlaceholder.text=@"有趣评论千千万，不如你也来一条?";
+        FQCShortVideoCommentContentLabel *cDraft=[[FQCShortVideoCommentContentLabel alloc]
+            initWithFrame:CGRectMake(12,8,260,20)];
+        cDraft.text=@"已输入的草稿内容";
+        cBar.contentLabel=cDraft;
+        [cInputBox addSubview:cPlaceholder];
+        [cInputBox addSubview:cDraft];
+        [cBar addSubview:cInputBox];
+        UIButton *cEmoji=[UIButton buttonWithType:UIButtonTypeCustom];
+        cEmoji.frame=CGRectMake(root.bounds.size.width-44,14,28,28);
+        [cBar addSubview:cEmoji];
+        [commentVC.view addSubview:cBar];
+        HGAppearanceProcessController(commentVC);
+        BOOL defaultAllShown=!collapseBtn.hidden && !hotSearch.hidden && fabs(cList.contentInset.top-34.0)<0.5 &&
+            !cPlaceholder.hidden && !cInputBox.hidden && !cDraft.hidden && !cEmoji.hidden;
+        HGAppearanceApply(@{@"panels.commentHideCloseButton":@YES,@"panels.commentHideHotSearch":@YES,
+            @"panels.commentHideInputPlaceholder":@YES},nil);
+        HGAppearanceProcessController(commentVC);
+        FQCShortVideoCommentTopSectionPlugin *activity=[FQCShortVideoCommentTopSectionPlugin new];
+        BOOL activityVisible=[activity shouldShowRankActivity];
+        HGAppearanceSet(@"panels.commentHideActivity",@YES,nil);
+        BOOL activityOff=![activity shouldShowRankActivity];
+        cDraft.text=@"有趣评论千千万，不如你也来一条？";
+        HGAppearanceProcessController(commentVC);
+        BOOL sharedHintHidden=cDraft.hidden;
+        cDraft.text=@"已输入的草稿内容";
+        HGAppearanceProcessController(commentVC);
+        HGAppearanceSet(@"panels.commentHideActivity",@NO,nil);
+        Check(activityVisible && activityOff && [activity shouldShowRankActivity] && sharedHintHidden && !cDraft.hidden,
+            @"rank activity can be disabled independently and reused hint label becomes visible for a draft");
+        BOOL hiddenWithoutGlass=collapseBtn.hidden && hotSearch.hidden && fabs(cList.contentInset.top)<0.5 &&
+            fabs(cList.contentOffset.y)<0.5 && cPlaceholder.hidden &&
+            !cInputBox.hidden && !cDraft.hidden && !cEmoji.hidden;
+        HGAppearanceSet(@"panels.comment",@YES,nil);
+        HGAppearanceProcessController(commentVC);
+        BOOL hiddenWithGlass=collapseBtn.hidden && hotSearch.hidden && cPlaceholder.hidden &&
+            !cInputBox.hidden && !cDraft.hidden && !cEmoji.hidden;
+        HGAppearanceApply(@{@"panels.commentHideCloseButton":@NO,@"panels.commentHideHotSearch":@NO,
+            @"panels.commentHideInputPlaceholder":@NO},nil);
+        HGAppearanceProcessController(commentVC);
+        BOOL restoredAll=!collapseBtn.hidden && !hotSearch.hidden && fabs(cList.contentInset.top-34.0)<0.5 &&
+            !cPlaceholder.hidden && !cInputBox.hidden && !cDraft.hidden && !cEmoji.hidden;
+        [commentVC willMoveToParentViewController:nil];[commentVC.view removeFromSuperview];[commentVC removeFromParentViewController];
+        Check(defaultAllShown && hiddenWithoutGlass && hiddenWithGlass && restoredAll,
+            @"comment sheet toggles independently hide collapse button, hot search (+ inset), and placeholder text only without hiding the input box or draft");
     }@finally {
         [panel.view removeFromSuperview];[panel removeFromParentViewController];
         [transition removeFromSuperview];

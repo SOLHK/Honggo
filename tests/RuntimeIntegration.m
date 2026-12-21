@@ -86,6 +86,7 @@ static NSDictionary *HGCapability(NSString *identifier) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults removePersistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
 
+    HGSetDiagnosticsEnabled(YES);
     HGRunPlaybackDiagnosticsChecks(^(BOOL passed, NSString *name) {
         [self check:passed name:name];
     });

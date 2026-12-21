@@ -755,6 +755,183 @@ static void RunEpisodeGlassChecks(UIView *root) {
         [symEntry removeFromSuperview];
         Check(symClean && symRestored,
             @"narrow overflowing episode pill shows whole characters with no half-cut glyphs, keeps equal left and right margins, and restores full text on disable");
+
+        // AutoLayout outer-feed episode capsule burst & fast-path regression:
+        // Alternating HGAApplyEpisodeInset (282pt) and HGAEpisodeEnsureAutoLayoutWidth (child reqW)
+        // under host full-width resets must bound layout mutations per view instead of resetting
+        // mutationCount to 0 on every width alternation, and must cleanly survive 6+ iPad rotations.
+        id savedOscDockEnabled=HGAppearanceValue(@"dock.enabled");
+        id savedOscDockW=HGAppearanceValue(@"dock.width");
+        id savedOscExtra=HGAppearanceValue(@"dock.extra");
+        id savedOscHideHome=HGAppearanceValue(@"dock.hide.home");
+        id savedOscHideTheater=HGAppearanceValue(@"dock.hide.theater");
+        id savedOscHideStore=HGAppearanceValue(@"dock.hide.store");
+        id savedOscHideMine=HGAppearanceValue(@"dock.hide.mine");
+        id savedOscMatch=HGAppearanceValue(@"player.episodeDockWidth");
+        BOOL oscApplied=HGAppearanceApply(@{
+            @"dock.enabled":@YES,
+            @"dock.width":@0.55,
+            @"dock.extra":@NO,
+            @"dock.hide.home":@NO,
+            @"dock.hide.theater":@NO,
+            @"dock.hide.store":@YES,
+            @"dock.hide.mine":@NO,
+            @"player.episodeDockWidth":@YES,
+            @"player.episodeGlass":@YES
+        },nil);
+        UIWindow *oscWin=[[UIWindow alloc] initWithWindowScene:root.window.windowScene];
+        oscWin.frame=CGRectMake(0,0,820,1180);
+        SSTabBarController *oscTab=[SSTabBarController new];
+        oscWin.rootViewController=oscTab;oscWin.hidden=NO;
+        [oscTab loadViewIfNeeded];oscTab.view.frame=oscWin.bounds;
+        SSTabBar *oscBar=oscTab.customTabBar;
+        oscBar.frame=CGRectMake(0,1126,820,54);
+        oscBar.contentView.frame=oscBar.bounds;
+        HGAppearanceLayoutDock(oscBar,oscTab);Layout(oscBar);
+        FQVShortVideoBaseInsertView *oscWrap=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(0,1050,820,62)];
+        SSShortVideoBottomDistributionView *oscEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:oscWrap.bounds];
+        SSShortVideoDistributionContentView *oscContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:oscEntry.bounds];
+        UIStackView *oscStack=[UIStackView new];
+        oscStack.axis=UILayoutConstraintAxisHorizontal;
+        oscStack.alignment=UIStackViewAlignmentCenter;
+        oscStack.spacing=6.0;
+        oscStack.translatesAutoresizingMaskIntoConstraints=NO;
+        UIImageView *oscIcon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"play.rectangle.fill"]];
+        oscIcon.translatesAutoresizingMaskIntoConstraints=NO;
+        SSShortVideoBottomDistributionTextView *oscTitleWrap=[SSShortVideoBottomDistributionTextView new];
+        oscTitleWrap.translatesAutoresizingMaskIntoConstraints=NO;
+        oscTitleWrap.clipsToBounds=YES;
+        UILabel *oscLabel=[UILabel new];
+        oscLabel.translatesAutoresizingMaskIntoConstraints=NO;
+        oscLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        NSString *oscFull=@"别人末世我重生 · 观看完整短剧 · 全212集";
+        oscLabel.attributedText=[[NSAttributedString alloc] initWithString:oscFull
+            attributes:@{NSFontAttributeName:oscLabel.font,NSForegroundColorAttributeName:UIColor.whiteColor}];
+        [oscTitleWrap addSubview:oscLabel];
+        oscTitleWrap.textLabel=oscLabel;
+        [oscStack addArrangedSubview:oscIcon];
+        [oscStack addArrangedSubview:oscTitleWrap];
+        [oscContent addSubview:oscStack];
+        oscContent.imageView=oscIcon;oscContent.centerStackView=oscStack;oscContent.titleView=oscTitleWrap;
+        oscEntry.defaultContentView=oscContent;
+        [oscEntry addSubview:oscContent];[oscWrap addSubview:oscEntry];[oscTab.view insertSubview:oscWrap belowSubview:oscBar];
+        [NSLayoutConstraint activateConstraints:@[
+            [oscIcon.widthAnchor constraintEqualToConstant:18],
+            [oscIcon.heightAnchor constraintEqualToConstant:18],
+            [oscLabel.leadingAnchor constraintEqualToAnchor:oscTitleWrap.leadingAnchor],
+            [oscLabel.trailingAnchor constraintEqualToAnchor:oscTitleWrap.trailingAnchor],
+            [oscLabel.topAnchor constraintEqualToAnchor:oscTitleWrap.topAnchor],
+            [oscLabel.bottomAnchor constraintEqualToAnchor:oscTitleWrap.bottomAnchor],
+            [oscTitleWrap.widthAnchor constraintLessThanOrEqualToConstant:160],
+            [oscStack.centerXAnchor constraintEqualToAnchor:oscContent.centerXAnchor],
+            [oscStack.centerYAnchor constraintEqualToAnchor:oscContent.centerYAnchor],
+        ]];
+        // Settle initial AutoLayout constraint widening, then verify the next unchanged pass
+        // hits HGAEpisodeLabelsFastMatch without re-attributing text:
+        for(NSUInteger settle=0;settle<3;settle++){Layout(oscContent);Layout(oscEntry);}
+        NSAttributedString *settledAttr=oscLabel.attributedText;
+        Layout(oscContent);Layout(oscEntry);
+        BOOL fastPathPreservedAttr=(oscLabel.attributedText==settledAttr);
+        // Simulate 24 conflicting host resets within a single viewport: burst cap must bound mutations cleanly:
+        for(NSUInteger spin=0;spin<24;spin++) {
+            oscEntry.frame=oscWrap.bounds;
+            oscContent.frame=oscEntry.bounds;
+            Layout(oscContent);Layout(oscEntry);
+        }
+        // Now rotate across 6 consecutive Portrait <-> Landscape transitions (simulating 5+ videos rotated):
+        BOOL multiRotCapsuleValid=YES;
+        CGFloat lastOscCapW=0,lastOscCenterX=0,lastOscMidX=0;
+        for(NSUInteger rot=0;rot<6;rot++) {
+            BOOL land=(rot%2==0);
+            oscWin.frame=land ? CGRectMake(0,0,1180,820) : CGRectMake(0,0,820,1180);
+            oscTab.view.frame=oscWin.bounds;
+            oscBar.frame=CGRectMake(0,land ? 766 : 1126,land ? 1180 : 820,54);
+            oscBar.contentView.frame=oscBar.bounds;
+            HGAppearanceLayoutDock(oscBar,oscTab);Layout(oscBar);
+            oscWrap.frame=CGRectMake(0,land ? 690 : 1050,land ? 1180 : 820,62);
+            oscEntry.frame=oscWrap.bounds;
+            oscContent.frame=oscEntry.bounds;
+            for(NSUInteger settle=0;settle<3;settle++){Layout(oscContent);Layout(oscEntry);}
+            lastOscCapW=CGRectGetWidth(oscEntry.bounds);
+            lastOscCenterX=oscEntry.center.x;
+            lastOscMidX=CGRectGetMidX(oscWrap.bounds);
+            multiRotCapsuleValid &= (lastOscCapW>=200.0 && lastOscCapW<=560.0 &&
+                fabs(lastOscCenterX-lastOscMidX)<=1.0 &&
+                oscLabel.attributedText.string.length>0);
+        }
+        if(!(oscApplied && fastPathPreservedAttr && multiRotCapsuleValid)) {
+            NSLog(@"OSC_DIAG applied=%d fast=%d rot=%d capW=%.1f cx=%.1f mid=%.1f textLen=%lu",
+                oscApplied,fastPathPreservedAttr,multiRotCapsuleValid,lastOscCapW,lastOscCenterX,lastOscMidX,
+                (unsigned long)oscLabel.attributedText.string.length);
+        }
+        [oscWrap removeFromSuperview];
+        oscWin.hidden=YES;oscWin.rootViewController=nil;oscWin.windowScene=nil;
+        HGAppearanceApply(@{
+            @"dock.enabled":savedOscDockEnabled ?: @YES,
+            @"dock.width":savedOscDockW ?: @(HGADockDefaultWidth),
+            @"dock.extra":savedOscExtra ?: @NO,
+            @"dock.hide.home":savedOscHideHome ?: @NO,
+            @"dock.hide.theater":savedOscHideTheater ?: @NO,
+            @"dock.hide.store":savedOscHideStore ?: @NO,
+            @"dock.hide.mine":savedOscHideMine ?: @NO,
+            @"player.episodeDockWidth":savedOscMatch ?: @NO
+        },nil);
+        if([root.nextResponder isKindOfClass:SSTabBarController.class]) {
+            SSTabBarController *tabHost=(SSTabBarController *)root.nextResponder;
+            HGAppearanceLayoutDock(tabHost.customTabBar,tabHost);
+        }
+        Check(oscApplied && fastPathPreservedAttr && multiRotCapsuleValid,
+            @"outer-feed AutoLayout episode capsule fast-matches unchanged passes, bounds conflicting host resets, and survives 6+ consecutive iPad rotations centered without oscillation");
+
+        // 7.4.9.32 decorated trailing pill badge ("观看完整漫剧 · 全144集" + reddish "爆剧" pill):
+        // The pill wrapper must move intact with its label instead of detaching the label left
+        // and stranding an empty pill on the right, and must hide the wrapper on narrow overflow.
+        HGAppearanceApply(@{@"enabled":@YES,@"player.episodeGlass":@YES,@"fonts.enabled":@NO},nil);
+        UIView *badgeWrap=[[UIView alloc] initWithFrame:CGRectMake(22,640,396,44)];
+        [root addSubview:badgeWrap];
+        SSShortVideoBottomDistributionView *badgeEntry=[[SSShortVideoBottomDistributionView alloc] initWithFrame:badgeWrap.bounds];
+        SSShortVideoDistributionContentView *badgeContent=[[SSShortVideoDistributionContentView alloc] initWithFrame:badgeEntry.bounds];
+        UIImageView *badgeIcon=[[UIImageView alloc] initWithFrame:CGRectMake(14,13,18,18)];
+        badgeIcon.image=[UIImage systemImageNamed:@"play.rectangle.fill"];
+        UILabel *badgeMain=[[UILabel alloc] initWithFrame:CGRectMake(38,11,180,22)];
+        badgeMain.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+        badgeMain.text=@"观看完整漫剧 · 全144集";
+        UIView *hotPill=[[UIView alloc] initWithFrame:CGRectMake(328,13,34,18)];
+        hotPill.backgroundColor=UIColor.systemRedColor;
+        hotPill.layer.cornerRadius=4.0;
+        UILabel *hotText=[[UILabel alloc] initWithFrame:CGRectMake(4,1,26,16)];
+        hotText.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+        hotText.textColor=UIColor.whiteColor;
+        hotText.text=@"爆剧";
+        [hotPill addSubview:hotText];
+        [badgeContent addSubview:badgeIcon];
+        [badgeContent addSubview:badgeMain];
+        [badgeContent addSubview:hotPill];
+        badgeContent.imageView=badgeIcon;
+        badgeEntry.defaultContentView=badgeContent;
+        [badgeEntry addSubview:badgeContent];
+        [badgeWrap addSubview:badgeEntry];
+        Layout(badgeContent);Layout(badgeEntry);
+        CGRect mainInEntry=[badgeMain convertRect:badgeMain.bounds toView:badgeEntry];
+        CGRect pillInEntry=[hotPill convertRect:hotPill.bounds toView:badgeEntry];
+        CGRect hotInPill=[hotText convertRect:hotText.bounds toView:hotPill];
+        BOOL pillAligned=!hotPill.hidden && !hotText.hidden &&
+            CGRectContainsRect(CGRectInset(hotPill.bounds,-1.0,-1.0),hotInPill) &&
+            CGRectGetMinX(pillInEntry)>=CGRectGetMaxX(mainInEntry)-1.0 &&
+            CGRectGetMinX(pillInEntry)<CGRectGetMaxX(mainInEntry)+24.0;
+        // Narrow capsule overflow must hide BOTH the label AND its reddish pill wrapper (no empty pill left behind).
+        badgeWrap.frame=CGRectMake(22,640,210,44);
+        badgeEntry.frame=badgeWrap.bounds;
+        badgeContent.frame=badgeEntry.bounds;
+        Layout(badgeContent);Layout(badgeEntry);
+        BOOL pillHiddenOnOverflow=hotPill.hidden && hotText.hidden;
+        // Disabling episodeGlass restores native pill position and visibility.
+        HGAppearanceSet(@"player.episodeGlass",@NO,nil);
+        Layout(badgeEntry);
+        BOOL pillRestored=!hotPill.hidden && !hotText.hidden && fabs(CGRectGetMinX(hotPill.frame)-328.0)<0.5;
+        [badgeWrap removeFromSuperview];
+        Check(pillAligned && pillHiddenOnOverflow && pillRestored,
+            @"decorated episode pill badges (爆剧) move intact with their label, hide their wrapper cleanly on overflow, and restore when disabled");
     }@finally {
         [entry removeFromSuperview];[wrapper removeFromSuperview];
         HGAppearanceSet(@"player.episodeGlass",@YES,nil);

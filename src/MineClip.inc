@@ -1,3 +1,4 @@
+static char HGMineLeafVisibleExtraKey;
 // Follow only the current list's ancestor chain, never scan cells or resize
 // host content. Both expanded and pinned headers must reveal the glass area.
 @interface HGMineClipRecord : NSObject
@@ -24,7 +25,30 @@
         else { self.bottom = edge; self.bottomHidden = hidden; }
     }
 }
+- (void)refreshLazyEdges:(UIView *)view {
+    if (!self.top || !self.bottom) {
+        SEL isHiddenSel = sel_registerName("isHidden");
+        if (!self.top) {
+            id topEdge = HGObject(view, "topEdgeEffect");
+            if ([topEdge respondsToSelector:@selector(setHidden:)] && [topEdge respondsToSelector:isHiddenSel]) {
+                self.top = topEdge;
+                self.topHidden = ((BOOL (*)(id, SEL))objc_msgSend)(topEdge, isHiddenSel);
+            }
+        }
+        if (!self.bottom) {
+            id botEdge = HGObject(view, "bottomEdgeEffect");
+            if ([botEdge respondsToSelector:@selector(setHidden:)] && [botEdge respondsToSelector:isHiddenSel]) {
+                self.bottom = botEdge;
+                self.bottomHidden = ((BOOL (*)(id, SEL))objc_msgSend)(botEdge, isHiddenSel);
+            }
+        }
+    }
+}
 - (void)restore:(UIView *)view {
+    if (objc_getAssociatedObject(view, &HGMineLeafVisibleExtraKey)) {
+        objc_setAssociatedObject(view, &HGMineLeafVisibleExtraKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [view setNeedsLayout];
+    }
     if (view.layer.mask == self.mask) view.layer.mask = nil;
     if (view.clipsToBounds != self.clips) view.clipsToBounds = self.clips;
     if (self.top) ((void (*)(id, SEL, BOOL))objc_msgSend)(self.top, @selector(setHidden:), self.topHidden);
@@ -32,6 +56,7 @@
 }
 - (void)apply:(UIView *)view height:(CGFloat)height movingViewport:(BOOL)movingViewport {
     [self captureIfNeeded:view];
+    [self refreshLazyEdges:view];
     if (movingViewport) {
         // History/Collection taps animate a horizontal pager's bounds without
         // calling the outer Mine scroll delegate. A mask in those moving
@@ -65,6 +90,7 @@
 @end
 static char HGMineClipKey;
 static char HGMineBottomExtensionKey;
+static char HGMineBottomExtensionMaskKey;
 static UIColor *HGMineOpaqueSurfaceColor(UIView *view) {
     if (!view || view.hidden || view.alpha < 0.9) return nil;
     UIColor *color = view.backgroundColor;
@@ -108,7 +134,7 @@ static void HGUpdateMineBottomExtension(UIScrollView *scroll, UIView *root, UIVi
     CGFloat rootMaxY = CGRectGetMaxY(root.bounds);
     CGFloat rootW = CGRectGetWidth(root.bounds);
     if (CGRectGetMinY(tabsInRoot) >= rootMaxY - 2.0 || rootW < 100.0) {
-        if (ext) ext.hidden = YES;
+        if (ext && !ext.hidden) ext.hidden = YES;
         return;
     }
     // Paint a non-interactive surface extension on root right below scroll
@@ -120,7 +146,7 @@ static void HGUpdateMineBottomExtension(UIScrollView *scroll, UIView *root, UIVi
         MIN(CGRectGetMaxY(tabsInRoot), CGRectGetMaxY(scroll.frame)) - 2.0);
     CGFloat extH = rootMaxY - extTop;
     if (extH <= 1.0) {
-        if (ext) ext.hidden = YES;
+        if (ext && !ext.hidden) ext.hidden = YES;
         return;
     }
     if (!ext) {
@@ -130,9 +156,25 @@ static void HGUpdateMineBottomExtension(UIScrollView *scroll, UIView *root, UIVi
         ext.accessibilityElementsHidden = YES;
         objc_setAssociatedObject(scroll, &HGMineBottomExtensionKey, ext, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    ext.hidden = NO;
-    CGRect frame = CGRectMake(0, extTop, rootW, extH);
+    CGRect frame = CGRectMake(0, 0, rootW, rootMaxY);
     if (!CGRectEqualToRect(ext.frame, frame)) ext.frame = frame;
+    CAShapeLayer *extMask = objc_getAssociatedObject(ext, &HGMineBottomExtensionMaskKey);
+    if (!extMask) {
+        extMask = [CAShapeLayer layer];
+        extMask.fillColor = UIColor.blackColor.CGColor;
+        objc_setAssociatedObject(ext, &HGMineBottomExtensionMaskKey, extMask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGRect maskRect = CGRectMake(0, extTop, rootW, extH);
+    if (!CGRectEqualToRect(extMask.frame, maskRect)) {
+        BOOL resize = !CGSizeEqualToSize(extMask.bounds.size, maskRect.size) || !extMask.path;
+        extMask.frame = maskRect;
+        if (resize) {
+            CGPathRef path = CGPathCreateWithRect((CGRect){CGPointZero, maskRect.size}, NULL);
+            extMask.path = path; CGPathRelease(path);
+        }
+    }
+    if (ext.layer.mask != extMask) ext.layer.mask = extMask;
+    if (ext.hidden) ext.hidden = NO;
     UIColor *surfaceColor = HGMineTabSurfaceColor(tabs, leaf);
     if (![ext.backgroundColor isEqual:surfaceColor]) ext.backgroundColor = surfaceColor;
     if (ext.superview != root) [root insertSubview:ext belowSubview:scroll];
@@ -170,7 +212,8 @@ static void HGMineCollectHorizontalChildren(UIView *root, NSMutableArray<UIView 
     }
 }
 static UIScrollView *HGMineOuterScrollForView(UIView *view) {
-    Class outerCls = objc_lookUpClass("SSMyUser637NestedContainerScrollView");
+    static Class outerCls;
+    if (!outerCls) outerCls = objc_lookUpClass("SSMyUser637NestedContainerScrollView");
     if (!outerCls) return nil;
     for (UIView *node = view.superview; node; node = node.superview) {
         if ([node isKindOfClass:outerCls]) return (UIScrollView *)node;
@@ -179,9 +222,15 @@ static UIScrollView *HGMineOuterScrollForView(UIView *view) {
 }
 static void HGApplyMineClip(UIScrollView *scroll) {
     if (!scroll) return;
+    static _Thread_local const void *activeScroll;
+    const void *scrollPtr = (__bridge const void *)scroll;
+    if (activeScroll == scrollPtr) return;
+    activeScroll = scrollPtr;
+    @try {
     NSMapTable<UIView *, HGMineClipRecord *> *records = objc_getAssociatedObject(scroll, &HGMineClipKey);
     UIView *root = scroll.superview;
-    Class rootClass = objc_lookUpClass("SSMine737KMPRootView");
+    static Class rootClass;
+    if (!rootClass) rootClass = objc_lookUpClass("SSMine737KMPRootView");
     BOOL eligible = (HGTabBarGlassActive() || HGAppearanceDockEnabled()) &&
         scroll.window && rootClass && [root isKindOfClass:rootClass] &&
         CGAffineTransformIsIdentity(scroll.transform) && HGNear(scroll.frame.origin.x, 0) &&
@@ -250,7 +299,10 @@ static void HGApplyMineClip(UIScrollView *scroll) {
             // resizing the inner list triggers nested scroll/KVO feedback in
             // SSMine737KMPViewController and locks/oscillates header pull-down.
             // Instead, place the stationary screen-bottom mask on its non-scroll
-            // subVC.view wrapper (bounds.origin = {0,0}) and unclip the list.
+            // subVC.view wrapper (bounds.origin = {0,0}), unclip the list, and
+            // extend -[UICollectionView _visibleBounds] so UIKit mounts and keeps
+            // cells visible across the 69-84pt bottom Dock region during up/down
+            // scrolling without exposing a white cutoff band.
             UIView *wrapper = view.superview;
             if (wrapper && wrapper != scroll && [seen containsObject:wrapper] &&
                 ![wrapper isKindOfClass:UIScrollView.class] &&
@@ -272,10 +324,38 @@ static void HGApplyMineClip(UIScrollView *scroll) {
                     moving = YES;
                 }
             }
+            CGFloat outerBottomDeficit = MAX(0.0, rootMaxY - CGRectGetMaxY(scroll.frame));
+            CGFloat liveBottomDeficit = MAX(0.0, height - CGRectGetHeight(view.bounds));
+            CGFloat wantedExtra = MIN(160.0, MAX(outerBottomDeficit + 16.0, liveBottomDeficit));
+            NSNumber *prevExtra = objc_getAssociatedObject(view, &HGMineLeafVisibleExtraKey);
+            BOOL needsInitialVisibilityPass = NO;
+            if (wantedExtra > 0.5) {
+                if (!prevExtra || fabs(prevExtra.doubleValue - wantedExtra) > 2.0) {
+                    needsInitialVisibilityPass = (prevExtra == nil);
+                    objc_setAssociatedObject(view, &HGMineLeafVisibleExtraKey, @(wantedExtra),
+                        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    [view setNeedsLayout];
+                }
+            } else if (prevExtra) {
+                objc_setAssociatedObject(view, &HGMineLeafVisibleExtraKey, nil,
+                    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                [view setNeedsLayout];
+            }
+            if (!record) {
+                record = [HGMineClipRecord new];
+                [records setObject:record forKey:view];
+            }
+            [active addObject:view];
+            [record apply:view height:height movingViewport:moving];
+            if (needsInitialVisibilityPass && !scroll.dragging && !scroll.decelerating) {
+                [view layoutIfNeeded];
+            }
+            continue;
         }
         if (!record) {
-            // A non-clipping wrapper needs no material or geometry mutation.
-            if (!view.clipsToBounds) continue;
+            // Non-clipping plain wrappers need no mutation, whereas every UIScrollView
+            // must still be tracked to suppress bottomEdgeEffect.
+            if (!view.clipsToBounds && ![view isKindOfClass:UIScrollView.class]) continue;
             record = [HGMineClipRecord new]; [records setObject:record forKey:view];
         }
         [active addObject:view];
@@ -285,14 +365,46 @@ static void HGApplyMineClip(UIScrollView *scroll) {
         if (![active containsObject:view]) { [[records objectForKey:view] restore:view]; [records removeObjectForKey:view]; }
     }
     HGUpdateMineBottomExtension(scroll, root, mineTabs, mineLeaf, eligible);
-    if (mineOwner) {
+    if (mineOwner && !scroll.dragging && !scroll.decelerating) {
         UIView *bar = HGView(HGContainingTabController(mineOwner), "customTabBar");
         if ([bar isKindOfClass:HGTabBarClass] && bar.window && !bar.hidden && (bar.layer.mask || bar.clipsToBounds))
             HGRefreshBar(bar);
     }
     [CATransaction commit];
+    } @finally {
+        activeScroll = nil;
+    }
+}
+static void HGInstallMineLeafVisibleBoundsHook(void) {
+    SEL vbSel = sel_registerName("_visibleBounds");
+    NSMutableSet<Class> *hookedOwners = [NSMutableSet set];
+    for (Class listCls in @[UICollectionView.class, UITableView.class]) {
+        Method m = class_getInstanceMethod(listCls, vbSel);
+        if (!m) continue;
+        const char *enc = method_getTypeEncoding(m);
+        if (!enc || strncmp(enc, "{CGRect=", 8) != 0) continue;
+        Class definingCls = listCls;
+        Class sup = class_getSuperclass(listCls);
+        while (sup && class_getInstanceMethod(sup, vbSel) == m) {
+            definingCls = sup;
+            sup = class_getSuperclass(sup);
+        }
+        if ([hookedOwners containsObject:definingCls]) continue;
+        [hookedOwners addObject:definingCls];
+        CGRect (*origVisibleBounds)(id, SEL) = (CGRect (*)(id, SEL))method_getImplementation(m);
+        HGReplaceMethod(definingCls, vbSel, enc, imp_implementationWithBlock(^CGRect(UIScrollView *list) {
+            CGRect r = origVisibleBounds(list, vbSel);
+            NSNumber *extraObj = objc_getAssociatedObject(list, &HGMineLeafVisibleExtraKey);
+            if (extraObj && !list.clipsToBounds && list.window) {
+                CGFloat extra = extraObj.doubleValue;
+                if (extra > 0.5 && isfinite(extra)) r.size.height += extra;
+            }
+            return r;
+        }));
+    }
 }
 static void HGInstallMineClip(void) {
+    HGInstallMineLeafVisibleBoundsHook();
     Class cls = objc_lookUpClass("SSMyUser637NestedContainerScrollView");
     for (NSString *name in @[@"layoutSubviews", @"didMoveToWindow"]) {
         SEL sel = NSSelectorFromString(name); Method m = class_getInstanceMethod(cls, sel);

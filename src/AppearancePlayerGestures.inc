@@ -144,6 +144,7 @@ static void HGAEndCleanPlayback(UIWindow *window) {
     HGACleanPlayback *state=[HGACleanPages objectForKey:window];
     for(UIView *target in state.targets.keyEnumerator.allObjects)HGACleanRestore(state,target);
     if(window)[HGACleanPages removeObjectForKey:window];
+    if(state)HGAUpdateScopedStatusBar(window);
 }
 static BOOL HGAIsProgressFloatView(UIView *view) {
     if(!view)return NO;
@@ -289,6 +290,7 @@ static void HGABeginCleanPlayback(UIView *player,BOOL automatic) {
     HGACleanPlayback *state=[HGACleanPlayback new];
     state.page=page;state.automatic=automatic;state.targets=[NSMapTable weakToStrongObjectsMapTable];
     [HGACleanPages setObject:state forKey:window];
+    HGAUpdateScopedStatusBar(window);
     for(UIView *node in HGAManaged.allObjects)if(node.window==window)HGAApplyCleanView(node);
     for(UIView *node in HGADescendants(player,300))HGAApplyCleanView(node);
     if(page!=player) {
@@ -586,7 +588,10 @@ static id HGALandscapeEpisodeRoute(UIView *player) {
     if(!start || start!=HGReadObjectGetter(self.player,"videoDataModel") ||
        travel.x>-48 || -travel.x<=fabs(travel.y)*1.4 || HGAHomePagerCanPageLeft(self.player))return;
     id manager=HGALandscapeEpisodeRoute(self.player);
-    if(manager)((void(*)(id,SEL))objc_msgSend)(manager,sel_registerName("distributionViewDidClick"));
+    if(manager) {
+        HGACapturePendingNavEpisodeTitle(self.player,HGReadObjectGetter(manager,"videoDataModel") ?: start,nil);
+        ((void(*)(id,SEL))objc_msgSend)(manager,sel_registerName("distributionViewDidClick"));
+    }
 }
 @end
 

@@ -36,6 +36,7 @@ static _Atomic(IMP) HGOriginalDropFrameConfigEnable;
 static _Atomic(IMP) HGOriginalUpdateDropFrameStrategy;
 static _Atomic(IMP) HGOriginalPlayerPrepareToPlay;
 static _Atomic(IMP) HGOriginalPlayerDidFinishError;
+static _Atomic(IMP) HGOriginalPlayerDidFinishException;
 static const NSInteger HGDropFrameEngineOptions[] = {
     0x9c6e, // enableHWDropFrameWhenVOIsInDropState
     0x9c6f, // enableHWDropFrameWhenAVOut
@@ -225,15 +226,31 @@ static void HGPlayerPrepareToPlay(id object, SEL selector) {
 }
 
 static void HGPlayerDidFinishError(id object, SEL selector, id engine, id error) {
-    if (error && HGEnhancedDiagnostics()) {
-        NSError *err = [error isKindOfClass:NSError.class] ? (NSError *)error : nil;
-        HGLog(@"playback.engine-error", @{
-            @"domain": err.domain ?: @"",
-            @"code": @(err ? err.code : 0),
-        });
+    if (error) {
+        HGARecordPlaybackResolutionFailure(object, engine, error);
+        if (HGEnhancedDiagnostics()) {
+            NSError *err = [error isKindOfClass:NSError.class] ? (NSError *)error : nil;
+            HGLog(@"playback.engine-error", @{
+                @"domain": err.domain ?: @"",
+                @"code": @(err ? err.code : 0),
+            });
+        }
     }
     IMP original = atomic_load_explicit(&HGOriginalPlayerDidFinishError, memory_order_acquire);
     if (original) ((void (*)(id, SEL, id, id))original)(object, selector, engine, error);
+}
+
+static void HGPlayerDidFinishException(id object, SEL selector, id engine, NSInteger status) {
+    if (status != 0) {
+        HGARecordPlaybackResolutionFailure(object, engine, nil);
+        if (HGEnhancedDiagnostics()) {
+            HGLog(@"playback.engine-exception", @{
+                @"status": @(status),
+            });
+        }
+    }
+    IMP original = atomic_load_explicit(&HGOriginalPlayerDidFinishException, memory_order_acquire);
+    if (original) ((void (*)(id, SEL, id, NSInteger))original)(object, selector, engine, status);
 }
 
 static void HGInstallDropFrameRepair(void) {
@@ -269,6 +286,23 @@ static void HGInstallDropFrameRepair(void) {
                 if (orig && orig != (IMP)HGPlayerDidFinishError) {
                     atomic_store_explicit(&HGOriginalPlayerDidFinishError, orig, memory_order_release);
                     errCaptured = YES;
+                }
+            }
+            SEL excSel = sel_registerName("videoEngineDidFinish:videoStatusException:");
+            Method xm = class_getInstanceMethod(fqvPlayer, excSel);
+            const char *xenc = xm ? method_getTypeEncoding(xm) : NULL;
+            if (xenc && strcmp(xenc, "v32@0:8@16q24") == 0) {
+                static BOOL excCaptured;
+                if (!excCaptured) {
+                    IMP cur = method_getImplementation(xm);
+                    if (cur && cur != (IMP)HGPlayerDidFinishException)
+                        atomic_store_explicit(&HGOriginalPlayerDidFinishException, cur, memory_order_release);
+                }
+                IMP orig = HGInstallVerifiedHook(fqvPlayer, excSel, "v32@0:8@16q24",
+                    (IMP)HGPlayerDidFinishException, @"playback");
+                if (orig && orig != (IMP)HGPlayerDidFinishException) {
+                    atomic_store_explicit(&HGOriginalPlayerDidFinishException, orig, memory_order_release);
+                    excCaptured = YES;
                 }
             }
         }

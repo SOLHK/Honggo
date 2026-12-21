@@ -57,7 +57,7 @@ int main(void) {
             BOOL expected=f!=HGGlass && f!=HGGlassControls;
             matches &= HGIsEnabled(f)==expected && [initial[HGFeatureIdentifier(f)] isEqual:@(expected)];
         }
-        HGCheck(matches,@"all sixteen ad switches start enabled in runtime and backup while the two glass switches stay off");
+        HGCheck(matches,@"all seventeen ad switches start enabled in runtime and backup while the two glass switches stay off");
         HGSetEnabled(HGGlass, YES);
         HGSetEnabled(HGSplash, NO);
         HGSetEnabled(HGRedPacket, NO);
@@ -70,7 +70,7 @@ int main(void) {
 
         NSArray<NSString *> *shipped = @[@"glass", @"splash", @"topview", @"feed", @"comment",
             @"pause", @"patch", @"commerce", @"marketing", @"redPacket", @"bookstoreAd",
-            @"couponPendant", @"miniGamePendant", @"welfareGuide", @"survey", @"glassControls", @"sidebarGameCenter", @"screenshotShopping"];
+            @"couponPendant", @"miniGamePendant", @"welfareGuide", @"survey", @"glassControls", @"sidebarGameCenter", @"screenshotShopping", @"couponBubble"];
         BOOL stable = shipped.count == HGFeatureCount;
         for (HGFeature feature = 0; feature < MIN(shipped.count, HGFeatureCount); feature++) {
             stable &= [HGFeatureIdentifier(feature) isEqual:shipped[feature]] &&

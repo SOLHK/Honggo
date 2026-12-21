@@ -1190,7 +1190,7 @@ static BOOL HGContainsVisibleVerticalPager(UIView *branch, UIView *root) {
             self.lastDiagnostic = now;
         }
         if (!self.logged) {
-            NSLog(@"[Honggo] 版本 %@；底栏：%@；主包兼容模式=%@；减少透明度=%d；增强对比度=%d；背景已按宿主层级处理",
+            HGConsoleLog(@"[Honggo] 版本 %@；底栏：%@；主包兼容模式=%@；减少透明度=%d；增强对比度=%d；背景已按宿主层级处理",
                 HG_PLUGIN_VERSION, self.nativeGlass ? (self.glass.clearGlass ? @"UIGlassEffect Clear" : @"UIGlassEffect Regular") : @"UIBlurEffect fallback",
                 [NSBundle.mainBundle objectForInfoDictionaryKey:@"UIDesignRequiresCompatibility"] ?: @"未明确配置",
                 UIAccessibilityIsReduceTransparencyEnabled(), UIAccessibilityDarkerSystemColorsEnabled());

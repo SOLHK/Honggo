@@ -410,6 +410,37 @@ static void HGRunStatusBarChecks(SSTabBarController *host) {
         feed.prefersStatusBarHidden && fullscreen.prefersStatusBarHidden && navigation.prefersStatusBarHidden &&
         child.prefersStatusBarHidden==stockUnrelated,
         @"the persisted switch requests an immediate status bar update for home, playback and settings independently of appearance");
+    NSArray *scopes=@[@"chrome.statusBarCleanOnly",@"chrome.statusBarShowPaused",@"chrome.statusBarShowElsewhere"];
+    for(NSString *scope in scopes) {
+        NSIndexPath *row=HGMenuPath(menu,scope);
+        UISwitch *option=(id)[[menu tableView:menu.tableView cellForRowAtIndexPath:row] accessoryView];
+        Check(row && [option isKindOfClass:UISwitch.class] && !option.on,@"status-bar scope switch is reachable and defaults off");
+    }
+    UIWindow *sample=[[UIWindow alloc] initWithWindowScene:host.view.window.windowScene];
+    SSRootViewController *samplePage=[SSRootViewController new];
+    sample.rootViewController=samplePage;
+    sample.hidden=NO;
+    HGAAutoCleanCellFixture *canvas=[[HGAAutoCleanCellFixture alloc] initWithFrame:sample.bounds];
+    HGAGesturePlayerFixture *hud=[[HGAGesturePlayerFixture alloc] initWithFrame:canvas.bounds];
+    [samplePage.view addSubview:canvas];
+    [canvas addSubview:hud];canvas.vPlayerControlView=hud;
+    HGAppearanceProcessView(canvas);
+    BOOL decisions=YES;
+    for(NSUInteger mask=0;mask<8;mask++) {
+        BOOL configured=HGAppearanceApply(@{scopes[0]:(mask&1 ? @YES : @NO),scopes[1]:(mask&2 ? @YES : @NO),
+            scopes[2]:(mask&4 ? @YES : @NO)},nil);
+        Check(configured,[NSString stringWithFormat:@"status-bar scope combination %lu saves",(unsigned long)mask]);
+        canvas.hidden=YES;
+        decisions &= samplePage.prefersStatusBarHidden==(!(mask&1) && !(mask&4));
+        canvas.hidden=NO;
+        for(NSUInteger state=0;state<4;state++) {
+            hud.isCleanMode=(state&1)!=0;canvas.isPlaying=(state&2)!=0;
+            decisions &= samplePage.prefersStatusBarHidden==((!(mask&1) || hud.isCleanMode) && (!(mask&2) || canvas.isPlaying));
+        }
+    }
+    Check(decisions,@"each scope and their combinations follow playback, clean, pause and other-page state");
+    sample.hidden=YES;
+    HGAppearanceApply(@{scopes[0]:@NO,scopes[1]:@NO,scopes[2]:@NO},nil);
     before=host.statusBarUpdates;
     toggle.on=NO;
     [toggle sendActionsForControlEvents:UIControlEventValueChanged];
@@ -760,6 +791,64 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
 @property(nonatomic,strong) UIWindow *window;
 @property(nonatomic,strong) SSTabBarController *host;
 @end
+static void HGRunRecordingSwitchChecks(UIViewController *host) {
+    HGDiagnosticsStart(nil,@{});
+    BOOL defaultOff=!HGDiagnosticsEnabled() && !HGEnhancedDiagnostics();
+    HGLog(@"test.beforeEnable",nil);
+    HGLogCritical(@"test.beforeCritical",nil);
+    HGStoreMaskScene(@{@"reason":@"user.screenshot",@"nodes":@[]});
+    UITableViewController *page=[(UITableViewController *)[NSClassFromString(@"HGDiagnosticSessionsController") alloc]
+        initWithStyle:UITableViewStyleInsetGrouped];
+    [host addChildViewController:page];page.view.frame=host.view.bounds;
+    [host.view addSubview:page.view];[page didMoveToParentViewController:host];
+    Layout(page.view);
+    NSIndexPath *first=[NSIndexPath indexPathForRow:0 inSection:0];
+    UISwitch *toggle=(id)[page.tableView cellForRowAtIndexPath:first].accessoryView;
+    Check(defaultOff && [toggle isKindOfClass:UISwitch.class] && !toggle.on && toggle.window &&
+        [toggle.accessibilityIdentifier isEqual:@"honggo.diagnostics.recording"] &&
+        CGRectContainsRect(page.tableView.bounds,[toggle convertRect:toggle.bounds toView:page.tableView]),
+        @"diagnostic recording defaults off and is reachable above export on the first screen");
+    __block NSArray *sessions=nil;
+    HGListDiagnosticSessions(^(NSArray *items,NSError *err){sessions=items;});
+    CFTimeInterval until=CACurrentMediaTime()+3;
+    while(!sessions && CACurrentMediaTime()<until)CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
+    Check(sessions && !sessions.count,@"disabled startup, critical events and screenshots create no diagnostic session");
+    Layout(page.view);
+    toggle=(id)[page.tableView cellForRowAtIndexPath:first].accessoryView;
+    toggle.on=YES;[toggle sendActionsForControlEvents:UIControlEventValueChanged];
+    BOOL live=HGEnhancedDiagnostics() && [NSUserDefaults.standardUserDefaults boolForKey:@"Honggo.diagnostics.recording"];
+    HGLog(@"test.duringRecording",nil);
+    HGLogCritical(@"test.criticalDuring",nil);
+    sessions=nil;
+    HGListDiagnosticSessions(^(NSArray *items,NSError *err){sessions=items;});
+    until=CACurrentMediaTime()+3;
+    while(!sessions && CACurrentMediaTime()<until)CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
+    Layout(page.view);
+    toggle=(id)[page.tableView cellForRowAtIndexPath:first].accessoryView;
+    live &= toggle.on && sessions.count==1;
+    HGStoreMaskScene(@{@"reason":@"user.screenshot",@"nodes":@[]});
+    toggle.on=NO;[toggle sendActionsForControlEvents:UIControlEventValueChanged];
+    HGLog(@"test.afterDisable",nil);
+    HGLogCritical(@"test.afterCritical",nil);
+    HGStoreMaskScene(@{@"reason":@"user.screenshot",@"nodes":@[]});
+    __block BOOL ready=NO;
+    __block NSDictionary *report=nil;
+    HGExportDiagnostics(@{@"enabled":@YES},^(NSURL *url,NSError *err) {
+        if(url)report=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:url] options:0 error:nil];
+        ready=YES;
+    });
+    until=CACurrentMediaTime()+3;
+    while(!ready && CACurrentMediaTime()<until)CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
+    NSArray *events=[report[@"events"] valueForKey:@"event"];
+    Check(live && ready && !HGDiagnosticsEnabled() && !HGEnhancedDiagnostics() &&
+        ![NSUserDefaults.standardUserDefaults boolForKey:@"Honggo.diagnostics.recording"] &&
+        [events containsObject:@"test.duringRecording"] && [events containsObject:@"test.criticalDuring"] &&
+        ![events containsObject:@"test.beforeEnable"] && ![events containsObject:@"test.beforeCritical"] &&
+        ![events containsObject:@"test.afterDisable"] && ![events containsObject:@"test.afterCritical"] &&
+        [report[@"maskScenes"] count]==1 && ![report[@"snapshot"] count],
+        @"only enabled events and scenes survive off/on/off, and existing logs export without a fresh snapshot");
+    [page willMoveToParentViewController:nil];[page.view removeFromSuperview];[page removeFromParentViewController];
+}
 @implementation HGAAppearanceTests
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     checks=[NSMutableArray array];HGAppearanceReset();
@@ -1023,14 +1112,18 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
     UIVisualEffect *existingEffect=dockMaterial.effect;
     NSUInteger effectWrites=HGMaterialEffectSetterCount(dockMaterial);
     for(NSUInteger pass=0;pass<3;pass++){HGAppearanceLayoutDock(self.host.customTabBar,self.host);Layout(dockMaterial);}
-    Check(HGMaterialEffectSetterCount(dockMaterial)==effectWrites &&
-        (!existingEffect ? !dockMaterial.effect : [dockMaterial.effect isEqual:existingEffect]),
+    BOOL sameEffect=!existingEffect ? !dockMaterial.effect :
+        ([existingEffect isKindOfClass:NSClassFromString(@"UIGlassEffect")] ?
+            [dockMaterial.effect isKindOfClass:existingEffect.class] :
+            [dockMaterial.effect isEqual:existingEffect]);
+    Check(HGMaterialEffectSetterCount(dockMaterial)==effectWrites && sameEffect,
         @"stable dock layouts keep the same native glass effect");
     RunEpisodeGlassChecks(root);
     RunEpisodeSpacingChecks(root);
     RunPlayerChromeChecks(self.host);
     RunPlayerGestureChecks(self.host.view);
     RunPlaybackQualityChecks();
+    RunDetailNavTitlePrimingChecks(self.host);
     RunAutoEnterSeriesChecks();
     RunEpisodeMediaChecks();
     RunCommentMovementChecks();
@@ -1053,15 +1146,51 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
     fiction.text=@"剧情内容纯属\nAI\n虚构生成";[canvas addSubview:fiction];
     UILabel *filing=[[UILabel alloc] initWithFrame:CGRectMake(10,0,200,20)];
     filing.text=@"Ai（番茄）微短剧备字";[canvas addSubview:filing];
-    HGAppearanceSet(@"player.hideAIFictionNotice",@YES,nil);Layout(canvas);
-    Check(fiction.hidden && !filing.hidden,@"only the separate left edge fiction notice is hidden");
-    fiction.text=@"其他文字";Layout(canvas);
-    Check(!fiction.hidden,@"a reused label with ordinary text regains native visibility");
-    fiction.text=@"剧情内容纯属AI虚构生成";Layout(canvas);
-    HGAppearanceSet(@"player.hideAIFictionNotice",@NO,nil);Layout(canvas);
-    Check(!fiction.hidden && CGRectEqualToRect(fiction.frame,CGRectMake(-9,20,16,180)),
-        @"disabling the fiction notice preference restores the label without changing video framing");
-    [fiction removeFromSuperview];[filing removeFromSuperview];
+    SSShortVideoSingleSeriesInfoLeftContainerView *leftInfo=[[SSShortVideoSingleSeriesInfoLeftContainerView alloc] initWithFrame:CGRectMake(12,180,260,120)];
+    [canvas addSubview:leftInfo];
+    UILabel *dramaName=[[UILabel alloc] initWithFrame:CGRectMake(0,4,220,22)];
+    dramaName.text=@"独居者，极寒降临";[leftInfo addSubview:dramaName];
+    UILabel *epDesc=[[UILabel alloc] initWithFrame:CGRectMake(0,30,240,20)];
+    epDesc.text=@"第1集 | 我的AI男友觉醒了";[leftInfo addSubview:epDesc];
+    // 1.9.4 regression: bottom-left horizontal AI author declaration row ("ⓘ 作者声明：内容由AI生成")
+    UIView *aiRow=[[UIView alloc] initWithFrame:CGRectMake(0,56,220,20)];
+    UIImageView *aiIcon=[[UIImageView alloc] initWithFrame:CGRectMake(0,3,14,14)];
+    UILabel *aiDeclare=[[UILabel alloc] initWithFrame:CGRectMake(18,0,200,20)];
+    aiDeclare.text=@"作者声明：内容由AI生成";
+    [aiRow addSubview:aiIcon];[aiRow addSubview:aiDeclare];[leftInfo addSubview:aiRow];
+    // Sibling icon + label without wrapper container inside leftInfo.
+    UIImageView *sibAiIcon=[[UIImageView alloc] initWithFrame:CGRectMake(0,83,14,14)];
+    UILabel *sibAiLabel=[[UILabel alloc] initWithFrame:CGRectMake(18,80,140,20)];
+    sibAiLabel.text=@"内容由AI生成";
+    [leftInfo addSubview:sibAiIcon];[leftInfo addSubview:sibAiLabel];
+    // YYLabel using ignoreCommonProperties + textLayout (common in host left info area).
+    YYLabel *yyAi=[[YYLabel alloc] initWithFrame:CGRectMake(0,102,200,18)];
+    yyAi.ignoreCommonProperties=YES;
+    HGATestYYTextLayout *yyAiLayout=[HGATestYYTextLayout new];
+    yyAiLayout.text=[[NSAttributedString alloc] initWithString:@"作者声明：内容由AI生成"];
+    yyAi.textLayout=yyAiLayout;
+    [leftInfo addSubview:yyAi];
+    HGAppearanceSet(@"player.hideAIFictionNotice",@YES,nil);Layout(canvas);Layout(leftInfo);
+    Check(fiction.hidden && aiRow.hidden && sibAiLabel.hidden && sibAiIcon.hidden && yyAi.hidden &&
+        !filing.hidden && !dramaName.hidden && !epDesc.hidden,
+        @"hiding AI fiction notice hides vertical edge fiction text and bottom-left horizontal UILabel/YYLabel AI author declarations while keeping titles, synopses and filing numbers");
+    fiction.text=@"其他文字";aiDeclare.text=@"正常说明文字";sibAiLabel.text=@"正常副标题";
+    HGATestYYTextLayout *yyPlainLayout=[HGATestYYTextLayout new];
+    yyPlainLayout.text=[[NSAttributedString alloc] initWithString:@"普通角标说明"];
+    yyAi.textLayout=yyPlainLayout;
+    Layout(canvas);Layout(leftInfo);
+    Check(!fiction.hidden && !aiRow.hidden && !sibAiLabel.hidden && !sibAiIcon.hidden && !yyAi.hidden,
+        @"reused vertical and horizontal notice views with ordinary text regain native visibility");
+    fiction.text=@"剧情内容纯属AI虚构生成";aiDeclare.text=@"作者声明：内容由AI生成";sibAiLabel.text=@"内容由AI生成";
+    yyAi.textLayout=yyAiLayout;
+    Layout(canvas);Layout(leftInfo);
+    Check(fiction.hidden && aiRow.hidden && sibAiLabel.hidden && sibAiIcon.hidden && yyAi.hidden,
+        @"re-populating AI notice text hides the vertical and horizontal declarations again");
+    HGAppearanceSet(@"player.hideAIFictionNotice",@NO,nil);Layout(canvas);Layout(leftInfo);
+    Check(!fiction.hidden && !aiRow.hidden && !sibAiLabel.hidden && !sibAiIcon.hidden && !yyAi.hidden &&
+        CGRectEqualToRect(fiction.frame,CGRectMake(-9,20,16,180)),
+        @"disabling the fiction notice preference restores all vertical and horizontal notice views without changing video framing");
+    [fiction removeFromSuperview];[filing removeFromSuperview];[leftInfo removeFromSuperview];
     TTPlayerView *render=[[TTPlayerView alloc] initWithFrame:CGRectMake(50,0,200,300)];[canvas addSubview:render];
     UIView *hud=[[UIView alloc] initWithFrame:CGRectMake(250,100,44,44)];[canvas addSubview:hud];CGRect hudFrame=hud.frame;
     HGAppearanceSet(@"player.fullscreen",@YES,nil);Layout(render);
@@ -1231,6 +1360,7 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
     HGRunRightButtonSizeChecks(self.window,settings);
     [UIView setAnimationsEnabled:wasAnimating];
     HGAppearanceReset();
+    HGRunRecordingSwitchChecks(self.host);
 }
 - (void)finish {
     NSUInteger failed=0;for(NSDictionary *c in checks)failed+=![c[@"passed"] boolValue];

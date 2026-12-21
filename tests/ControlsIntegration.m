@@ -22,8 +22,10 @@
 - (void)tap:(id)sender { self.taps++; }
 - (void)layoutSubviews {
     [super layoutSubviews];
-    self.sortButton.frame = CGRectMake(0, 0, 70, 36);
-    self.managementButton.frame = CGRectMake(80, 0, 70, 36);
+    if (CGRectGetWidth(self.bounds) >= 150.0) {
+        self.sortButton.frame = CGRectMake(0, 0, 70, 36);
+        self.managementButton.frame = CGRectMake(80, 0, 70, 36);
+    }
 }
 @end
 
@@ -94,6 +96,52 @@ NSArray<NSDictionary *> *HGRunControlTests(UIView *root) {
     check(glass.superview == nil && [button.backgroundColor isEqual:UIColor.redColor], @"disabling custom glass restores host button fill");
     HGSetEnabled(HGGlassControls, YES);
     check(glass.superview == button, @"enabling the master immediately restores glass on the same mounted button");
+
+    // 7.4.9.32 device geometry: SSMineHistoryActionControlsView (84x40) mounts a 28x40
+    // icon-only sortButton, a 1x12 divider, and a 36x40 "管理" managementButton.
+    SSMineHistoryActionControlsView *compactHistory = [[SSMineHistoryActionControlsView alloc] initWithFrame:CGRectMake(340, 2, 84, 40)];
+    compactHistory.clipsToBounds = YES;
+    [root addSubview:compactHistory];
+    UIButton *iconSort = [UIButton buttonWithType:UIButtonTypeCustom];
+    iconSort.frame = CGRectMake(0, 0, 28, 40);
+    iconSort.clipsToBounds = YES;
+    [iconSort setImage:[UIImage systemImageNamed:@"arrow.up.arrow.down"] forState:UIControlStateNormal];
+    [iconSort layoutIfNeeded];
+    iconSort.imageView.frame = CGRectMake(2, 8, 24, 24);
+    UIView *divider = [[UIView alloc] initWithFrame:CGRectMake(39, 14, 1, 12)];
+    divider.backgroundColor = [UIColor colorWithWhite:0 alpha:0.08];
+    UIButton *manageBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    manageBtn.frame = CGRectMake(48, 0, 36, 40);
+    manageBtn.clipsToBounds = YES;
+    [manageBtn setTitle:@"管理" forState:UIControlStateNormal];
+    [manageBtn setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
+    [manageBtn layoutIfNeeded];
+    manageBtn.titleLabel.frame = CGRectMake(4, 10, 28, 20);
+    [compactHistory.sortButton removeFromSuperview];
+    [compactHistory.managementButton removeFromSuperview];
+    compactHistory.sortButton = iconSort;
+    compactHistory.managementButton = manageBtn;
+    [compactHistory addSubview:iconSort];
+    [compactHistory addSubview:divider];
+    [compactHistory addSubview:manageBtn];
+    [compactHistory layoutSubviews];
+    UIVisualEffectView *sortPlatter = (UIVisualEffectView *)iconSort.subviews.firstObject;
+    UIVisualEffectView *managePlatter = (UIVisualEffectView *)manageBtn.subviews.firstObject;
+    CGRect sortInOwner = [sortPlatter convertRect:sortPlatter.bounds toView:compactHistory];
+    CGRect manageInOwner = [managePlatter convertRect:managePlatter.bounds toView:compactHistory];
+    check(fabs(CGRectGetWidth(sortPlatter.frame) - 30.0) < 0.01 &&
+        fabs(CGRectGetHeight(sortPlatter.frame) - 30.0) < 0.01 &&
+        CGRectGetWidth(managePlatter.frame) >= 50.0 &&
+        fabs(CGRectGetHeight(managePlatter.frame) - 30.0) < 0.01 &&
+        CGRectGetWidth(managePlatter.frame) > CGRectGetHeight(managePlatter.frame) + 18.0 &&
+        CGRectGetMinX(manageInOwner) >= CGRectGetMaxX(sortInOwner) + 8.0 &&
+        divider.hidden && !iconSort.clipsToBounds && !manageBtn.clipsToBounds && !compactHistory.clipsToBounds,
+        @"28x40 sort icon and 36x40 manage text reshape into a 30x30 circle and horizontal 30pt capsule with hidden divider");
+    HGSetEnabled(HGGlassControls, NO);
+    check(!divider.hidden && iconSort.clipsToBounds && manageBtn.clipsToBounds && compactHistory.clipsToBounds,
+        @"disabling control glass restores narrow history button clipping and divider visibility");
+    [compactHistory removeFromSuperview];
+
     HGSetEnabled(HGGlassControls, saved);
     [owner removeFromSuperview];
     return results;

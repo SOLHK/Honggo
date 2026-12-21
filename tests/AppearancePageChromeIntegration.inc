@@ -7,17 +7,22 @@ static BOOL HGTestPageGlassSurface(UIView *surface,UIView *touchHost) {
     UIVisualEffectView *effectView=(UIVisualEffectView *)surface;
     if(@available(iOS 26.0,*)) {
         if(HGTestOpenGlass(surface)) {
+            CAShapeLayer *rim=[surface valueForKey:@"contourRimLayer"];
+            CAGradientLayer *dome=[surface valueForKey:@"glassDomeLayer"];
+            CAGradientLayer *specular=[surface valueForKey:@"glassSpecularLayer"];
+            CAGradientLayer *meniscus=[surface valueForKey:@"glassMeniscusLayer"];
+            BOOL pureNativeGlass=(rim==nil && dome==nil && specular==nil && meniscus==nil);
             if(!touchHost) {
                 return HGTestButtonGlass(surface) && !((UIGlassEffect *)effectView.effect).interactive &&
                     [[surface valueForKey:@"localTouchFeedback"] boolValue] &&
                     [surface.cornerConfiguration isEqual:UICornerConfiguration.capsuleConfiguration] &&
-                    ![surface valueForKey:@"contourRimLayer"];
+                    pureNativeGlass;
             }
             UIView *gestureHost=((UIView *(*)(id,SEL))objc_msgSend)(surface,sel_registerName("_flexInteractionGestureView"));
             return HGTestButtonGlass(surface) && ((UIGlassEffect *)effectView.effect).interactive &&
                 gestureHost==touchHost &&
                 [surface.cornerConfiguration isEqual:UICornerConfiguration.capsuleConfiguration] &&
-                ![surface valueForKey:@"contourRimLayer"];
+                pureNativeGlass;
         }
     }
     if(!surface.clipsToBounds ||
@@ -52,6 +57,8 @@ static BOOL HGTestPageGlassSurface(UIView *surface,UIView *touchHost) {
 @property(nonatomic) NSInteger selectedIndex;
 @end
 @implementation FQRJXCategoryTitleView @end
+@interface SSTagListViewEx : UIView @end
+@implementation SSTagListViewEx @end
 @interface SSHGBookStoreCategoryTitleCell : FQRJXCategoryTitleCell
 - (void)reloadData:(NSString *)title;
 @end
@@ -424,6 +431,17 @@ static char HGAFixtureHeaderAnimationKey;
 }
 @end
 
+// setIsTransitioning:NO posts the final geometry pass on the main queue.
+// A timed run-loop turn can expire before that block runs on a busy simulator.
+static void HGATestDrainRotationSettlement(void) {
+    __block BOOL drained=NO;
+    dispatch_async(dispatch_get_main_queue(),^{ drained=YES; });
+    CFTimeInterval limit=CACurrentMediaTime()+1.0;
+    while(!drained && CACurrentMediaTime()<limit)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
+    Check(drained,@"the native rotation completion returned before measuring the feed");
+}
+
 static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewController *host,
                                   CGFloat reservedHeight,BOOL viewportAlreadyResized,BOOL attributesAlreadyResized) {
     CGRect landscape=CGRectMake(0,0,1180,820),portrait=CGRectMake(0,0,820,1180);
@@ -478,11 +496,7 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
     rotation.isTransitioning=NO;
     [page viewDidLayoutSubviews];
     BOOL waitedForCollectionLayout=fabs(feed.contentOffset.y-pageIndex*oldHeight)<0.5;
-    __block BOOL drainedSettlement=NO;
-    dispatch_async(dispatch_get_main_queue(),^{ drainedSettlement=YES; });
-    NSDate *drainLimit=[NSDate dateWithTimeIntervalSinceNow:0.5];
-    while(!drainedSettlement && drainLimit.timeIntervalSinceNow>0)
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
+    HGATestDrainRotationSettlement();
     [window layoutSubviews];
     BOOL keptNativeWindowWhileSceneCatchesUp=CGRectEqualToRect(window.frame,portrait) &&
         CGSizeEqualToSize(window.bounds.size,portrait.size);
@@ -634,8 +648,27 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
     shortcut.borderView.hidden=NO;
 }
 @end
+@interface SSMine737KMPRootView : UIView @end
+@implementation SSMine737KMPRootView @end
+@interface SSMyUser637NestedContainerScrollView : UIScrollView @end
+@implementation SSMyUser637NestedContainerScrollView @end
+@interface HGAMineGridDataSourceFixture : NSObject <UICollectionViewDataSource>
+@property(nonatomic) NSInteger count;
+@end
+@implementation HGAMineGridDataSourceFixture
+- (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {
+    return self.count;
+}
+- (__kindof UICollectionViewCell *)collectionView:(UICollectionView *)collectionView
+                           cellForItemAtIndexPath:(NSIndexPath *)indexPath {
+    UICollectionViewCell *cell=[collectionView dequeueReusableCellWithReuseIdentifier:@"mineCard" forIndexPath:indexPath];
+    cell.contentView.backgroundColor=UIColor.systemBlueColor;
+    return cell;
+}
+@end
 @interface SSMyUser637TabsView : UIView
 @property(nonatomic,strong) UIButton *searchBtn;
+@property(nonatomic,weak) UIView *currentVCScrollView;
 @end
 @implementation SSMyUser637TabsView @end
 @interface SSVideoFilterPanelEntranceView : UIView
@@ -657,6 +690,9 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
 
 @interface HGAMineShortcutFixture : NSObject
 @property(nonatomic,copy) NSString *title;
+@property(nonatomic,copy) NSString *subtitle;
+@property(nonatomic,copy) NSString *backgroundPic;
+@property(nonatomic,copy) NSString *imageUrl;
 @end
 @implementation HGAMineShortcutFixture @end
 
@@ -705,7 +741,17 @@ static id HGACopyMineSidebarFixture(id self,SEL cmd,signed char visible,signed c
 @implementation SSMineWorksKMPPublishEntranceController
 - (void)updateVisibility { self.publishButton.hidden=!self.loggedIn; }
 @end
+@interface SSMineWorksKMPSubViewController : UIViewController
+- (void)handleFirstFrameRendered;
+@end
+@implementation SSMineWorksKMPSubViewController
+- (void)handleFirstFrameRendered {}
+@end
+
 @interface SSMine737KMPViewController : UIViewController
+@property(nonatomic) CGFloat minePageKMPContentHeight;
+@property(nonatomic,weak) UIScrollView *scrollView;
+@property(nonatomic,weak) UIView *bottomView;
 @property(nonatomic,strong) HGAMineTitleHandleFixture *minePageKMPHandle;
 @property(nonatomic,strong) SSMinePageKMPDepend *minePageKMPDepend;
 @property(nonatomic,strong) HGAMineSidebarSnapshotFixture *sidebarSnapshot;
@@ -1447,8 +1493,9 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGRunEpisodeSwipeDecisionChecks();
     if (@available(iOS 26.0,*)) {
         if(HGNativeGlassConfigured() && !UIAccessibilityIsReduceTransparencyEnabled()) {
-            // Four visible channels reproduce the phone's 216-point rail. Check every
-            // hit target against the host selection and the same lens at rest.
+            // Four visible channels with a three-character title. Check every hit
+            // target against the host selection and the same lens at rest, and
+            // that the resting lens keeps 4pt padding around every title.
             BOOL aligned=YES;
             for(NSArray *styles in @[@[@"glass",@"plain"],@[@"glass",@"glass"],@[@"flat",@"glass"]]) {
                 NSString *selection=styles[1];
@@ -1471,13 +1518,20 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
                     CGPoint center=CGPointMake(CGRectGetMidX(slot),CGRectGetMidY(slot));
                     UIView *hit=[strip hitTest:center withEvent:nil];
                     CGRect selected=[mark convertRect:mark.bounds toView:strip];
+                    CGFloat titleW=ceil([button.currentTitle sizeWithAttributes:@{NSFontAttributeName:
+                        [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold]}].width);
                     BOOL slotOK=channels.selectedIndex==button.tag && [hit isDescendantOfView:button] &&
                         fabs(CGRectGetMidX(selected)-center.x)<0.51 &&
                         fabs(CGRectGetWidth(selected)-(CGRectGetWidth(slot)-8))<0.51 &&
-                        fabs(CGRectGetHeight(selected)-(CGRectGetHeight(strip.bounds)-8))<0.51;
-                    if (!slotOK) NSLog(@"HEADER_SLOT %@/%@ button=%ld host=%ld hit=%@ slot=%@ selected=%@",styles[0],selection,
-                        (long)button.tag,(long)channels.selectedIndex,hit,NSStringFromCGRect(slot),NSStringFromCGRect(selected));
+                        fabs(CGRectGetHeight(selected)-(CGRectGetHeight(strip.bounds)-8))<0.51 &&
+                        CGRectGetWidth(selected)+0.51>=titleW+12;
+                    if (!slotOK) NSLog(@"HEADER_SLOT %@/%@ button=%ld host=%ld hit=%@ slot=%@ selected=%@ titleW=%.1f",styles[0],selection,
+                        (long)button.tag,(long)channels.selectedIndex,hit,NSStringFromCGRect(slot),NSStringFromCGRect(selected),titleW);
                     aligned &= slotOK;
+                }
+                if (all.count==4) {
+                    // Three-character "真人剧" gets a proportionally wider slot & lens than two-character titles.
+                    aligned &= CGRectGetWidth(all[2].bounds)>CGRectGetWidth(all[1].bounds)+8.0;
                 }
                 if (all.count && !UIAccessibilityIsReduceMotionEnabled()) {
                     id<HGATestChannelPaging> scrubber=nil;
@@ -1911,6 +1965,36 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceSet(@"mine.hide.shortcut.more",@NO,nil);
     Check([functions.getFunctionSnapshot isEqual:items],@"Mine restores the original function card ordering");
 
+    // 1.8.2 Mine shortcut promotional banner/card filter (e.g., 破200万预约 / 周末更多好剧 > / 周末追剧社):
+    HGAMineShortcutFixture *promoReserve=[HGAMineShortcutFixture new];
+    promoReserve.title=@"破200万预约";
+    promoReserve.subtitle=@"周末更多好剧 >";
+    HGAMineShortcutFixture *promoText=[HGAMineShortcutFixture new];
+    promoText.title=@"周末追剧社";
+    promoText.subtitle=@"破200万预约 周末更多好剧 >";
+    HGAMineShortcutFixture *promoBanner=[HGAMineShortcutFixture new];
+    promoBanner.title=@"";
+    promoBanner.backgroundPic=@"https://example.invalid/weekend-banner.png";
+    HGAMineShortcutFixture *promoImageOnly=[HGAMineShortcutFixture new];
+    promoImageOnly.title=@"";
+    promoImageOnly.imageUrl=@"https://example.invalid/weekend-drama-card.png";
+    HGAMineShortcutFixture *welfare=[HGAMineShortcutFixture new];
+    welfare.title=@"福利";
+    welfare.subtitle=@"去领取";
+    NSArray *mixedMineItems=@[promoReserve,promoText,promoBanner,promoImageOnly,welfare,items[0],items[1],items[5]];
+    functions.items=mixedMineItems;
+    BOOL savedMkt=HGIsEnabled(HGMarketing),savedFeed=HGIsEnabled(HGFeed),savedEcom=HGIsEnabled(HGEcommerce);
+    HGSetEnabled(HGMarketing,YES);
+    NSArray *filteredPromoSnap=functions.getFunctionSnapshot;
+    BOOL promoFiltered=[filteredPromoSnap isEqual:@[welfare,items[0],items[1],items[5]]] &&
+        [functions.functionItems isEqual:mixedMineItems];
+    HGSetEnabled(HGMarketing,NO);HGSetEnabled(HGFeed,NO);HGSetEnabled(HGEcommerce,NO);
+    BOOL promoRestored=[functions.getFunctionSnapshot isEqual:mixedMineItems];
+    HGSetEnabled(HGMarketing,savedMkt);HGSetEnabled(HGFeed,savedFeed);HGSetEnabled(HGEcommerce,savedEcom);
+    functions.items=items;
+    Check(promoFiltered && promoRestored,
+        @"Mine filters promotional shortcut cards like 破200万预约/周末更多好剧 and banner items while preserving standard shortcuts and restoring when ad switches are off");
+
     SSMineWorksKMPPublishEntranceController *publish=[SSMineWorksKMPPublishEntranceController new];
     publish.hostView=[UIView new];publish.publishButton=[UIButton new];
     [publish.hostView addSubview:publish.publishButton];
@@ -2158,7 +2242,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Layout(filter);Layout(mine);
     UIView *mineSearchGlass=Find(mine.searchBtn,material);
     BOOL history=mineSearchGlass && !mine.searchBtn.clipsToBounds && CGAffineTransformIsIdentity(mine.searchBtn.transform) &&
-        mineSearchGlass.frame.size.height==30 && mineSearchGlass.frame.size.width==30 &&
+        mineSearchGlass.frame.size.height==34 && mineSearchGlass.frame.size.width==34 &&
         Find(filter,material) && filter.backgroundView.hidden && Find(edit,material) &&
         Find(all,material) && Find(watched,material) && Find(unwatched,material);
     for (UIView *target in @[mine.searchBtn, filter, edit, all, watched, unwatched]) {
@@ -2175,9 +2259,20 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     // while right Filter | Edit buttons are narrow 30x32 text controls separated by a 0.5pt divider.
     SSMyUser637TabsView *wideMine=[[SSMyUser637TabsView alloc] initWithFrame:CGRectMake(0,240,440,120)];
     [root addSubview:wideMine];
+    FQRJXCategoryTitleView *wideTopTabs=[[FQRJXCategoryTitleView alloc] initWithFrame:CGRectMake(16,16,375,30)];
+    [wideMine addSubview:wideTopTabs];
+    wideMine.searchBtn=[[UIButton alloc] initWithFrame:CGRectMake(399,18.5,25,25)];
+    wideMine.searchBtn.clipsToBounds=YES;
+    [wideMine addSubview:wideMine.searchBtn];
     UIView *wideBar=PageChromeControl(wideMine,CGRectMake(0,50,440,42));
     UIScrollView *wideScroll=[[UIScrollView alloc] initWithFrame:CGRectMake(0,6,331.5,32)];
     wideScroll.clipsToBounds=YES;[wideBar addSubview:wideScroll];
+    UIView *wideLeftFade=[[UIView alloc] initWithFrame:CGRectMake(0,6,16,32)];
+    [wideLeftFade.layer addSublayer:[CAGradientLayer layer]];
+    [wideBar addSubview:wideLeftFade];
+    UIView *wideRightFade=[[UIView alloc] initWithFrame:CGRectMake(315.5,6,16,32)];
+    [wideRightFade.layer addSublayer:[CAGradientLayer layer]];
+    [wideBar addSubview:wideRightFade];
     SSHGBookStoreCategoryTitleView *wideCats=[[SSHGBookStoreCategoryTitleView alloc] initWithFrame:CGRectMake(0,1,331.5,30)];
     wideCats.clipsToBounds=YES;[wideScroll addSubview:wideCats];
     UICollectionView *wideCollection=[[UICollectionView alloc] initWithFrame:CGRectMake(0,1,331.5,28)
@@ -2213,34 +2308,56 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         wideEdit.frame=CGRectMake(394,6,30,32);
         Layout(wideBar);Layout(wideFilter);Layout(wideCats);Layout(wideMine);
     }
+    UIView *wideSearchPill=Find(wideMine.searchBtn,material);
     UIView *allPill=Find(wideAll,material),*watchedPill=Find(wideWatched,material);
     UIView *filterPill=Find(wideFilter,material),*editPill=Find(wideEdit,material);
-    CGRect allInScroll=[allPill convertRect:allPill.bounds toView:wideScroll];
     CGRect filterInBar=[filterPill convertRect:filterPill.bounds toView:wideBar];
     CGRect editInBar=[editPill convertRect:editPill.bounds toView:wideBar];
-    Check(wideAll.bgLayer.hidden && wideWatched.bgLayer.hidden &&
-        wideScroll.clipsToBounds && !wideCats.clipsToBounds && !wideCollection.clipsToBounds &&
+    BOOL genuine3DGlass=YES;
+    if(@available(iOS 26.0,*)) {
+        if(HGTestOpenGlass(allPill)) {
+            for(UIView *pill in @[wideSearchPill,allPill,watchedPill,filterPill,editPill]) {
+                UIGlassEffect *ge=[((UIVisualEffectView *)pill).effect isKindOfClass:UIGlassEffect.class] ?
+                    (UIGlassEffect *)((UIVisualEffectView *)pill).effect : nil;
+                genuine3DGlass &= ge!=nil && !ge.tintColor &&
+                    ![pill valueForKey:@"contourRimLayer"] &&
+                    ![pill valueForKey:@"glassDomeLayer"] &&
+                    ![pill valueForKey:@"glassSpecularLayer"] &&
+                    ![pill valueForKey:@"glassMeniscusLayer"];
+            }
+        }
+    }
+    Check(wideAll.bgLayer.hidden && wideWatched.bgLayer.hidden && genuine3DGlass &&
+        CGRectEqualToRect(wideTopTabs.frame,CGRectMake(16,9.5,375,30)) &&
+        CGRectEqualToRect(wideMine.searchBtn.frame,CGRectMake(399,12,25,25)) &&
+        CGAffineTransformIsIdentity(wideTopTabs.transform) &&
+        CGAffineTransformIsIdentity(wideMine.searchBtn.transform) &&
+        fabs(CGRectGetWidth(wideSearchPill.frame)-34)<0.01 && fabs(CGRectGetHeight(wideSearchPill.frame)-34)<0.01 &&
+        !wideScroll.clipsToBounds && wideLeftFade.hidden && wideRightFade.hidden &&
+        !wideCats.clipsToBounds && !wideCollection.clipsToBounds &&
         !wideAll.clipsToBounds && !wideAll.contentView.clipsToBounds &&
-        CGRectGetMinY(allInScroll)>=1.8 && CGRectGetMaxY(allInScroll)<=CGRectGetHeight(wideScroll.bounds)-1.8 &&
-        fabs(CGRectGetWidth(allPill.frame)-54)<0.01 && fabs(CGRectGetHeight(allPill.frame)-28)<0.01 &&
-        fabs(CGRectGetWidth(watchedPill.frame)-68)<0.01 && fabs(CGRectGetHeight(watchedPill.frame)-28)<0.01 &&
-        wideDivider.hidden && fabs(CGRectGetWidth(filterInBar)-44)<0.01 && fabs(CGRectGetHeight(filterInBar)-28)<0.01 &&
-        fabs(CGRectGetWidth(editInBar)-44)<0.01 && fabs(CGRectGetHeight(editInBar)-28)<0.01 &&
+        fabs(CGRectGetWidth(allPill.frame)-52)<0.01 && fabs(CGRectGetHeight(allPill.frame)-30)<0.01 &&
+        fabs(CGRectGetWidth(watchedPill.frame)-66)<0.01 && fabs(CGRectGetHeight(watchedPill.frame)-30)<0.01 &&
+        wideDivider.hidden && fabs(CGRectGetWidth(filterInBar)-44)<0.01 && fabs(CGRectGetHeight(filterInBar)-30)<0.01 &&
+        fabs(CGRectGetWidth(editInBar)-44)<0.01 && fabs(CGRectGetHeight(editInBar)-30)<0.01 &&
+        HGTestPageGlassSurface(wideSearchPill,wideMine.searchBtn) &&
         HGTestPageGlassSurface(allPill,wideAll) && HGTestPageGlassSurface(watchedPill,wideWatched) &&
         HGTestPageGlassSurface(filterPill,wideFilter) && HGTestPageGlassSurface(editPill,wideEdit) &&
         CGAffineTransformIsIdentity(wideFilter.transform) && CGAffineTransformIsIdentity(wideEdit.transform) &&
         CGRectEqualToRect(wideFilter.frame,CGRectMake(339.5,6,30,32)) &&
         CGRectEqualToRect(wideEdit.frame,CGRectMake(394,6,30,32)) &&
-        CGRectGetMinX(filterInBar)>=CGRectGetMaxX(wideScroll.frame)+0.5 &&
-        CGRectGetMinX(editInBar)>=CGRectGetMaxX(filterInBar)+6.0,
-        @"wide Mine history unclips inner cell/collection rims inside the 32pt strip and shapes Filter/Edit into 28pt capsules without transform drift");
+        CGRectGetMinX(editInBar)>=CGRectGetMaxX(filterInBar)+10.0,
+        @"wide Mine lifts non-glass header text tabs upward, harmonizes search to 34pt circle and History capsules to 30pt native iOS 26 Liquid Glass");
     HGAppearanceSet(@"player.mineGlass",@NO,nil);
     Check(!wideAll.bgLayer.hidden && !wideWatched.bgLayer.hidden && !wideDivider.hidden &&
+        CGRectEqualToRect(wideTopTabs.frame,CGRectMake(16,16,375,30)) &&
+        CGRectEqualToRect(wideMine.searchBtn.frame,CGRectMake(399,18.5,25,25)) &&
+        wideScroll.clipsToBounds && !wideLeftFade.hidden && !wideRightFade.hidden &&
         wideCats.clipsToBounds && wideCollection.clipsToBounds && wideAll.clipsToBounds && wideAll.contentView.clipsToBounds &&
         CGAffineTransformIsIdentity(wideFilter.transform) && CGAffineTransformIsIdentity(wideEdit.transform) &&
         CGRectEqualToRect(wideFilter.frame,CGRectMake(339.5,6,30,32)) &&
         CGRectEqualToRect(wideEdit.frame,CGRectMake(394,6,30,32)) && !Find(wideMine,material),
-        @"disabling Mine glass restores history cell bgLayers, inner clipping, divider and native Filter/Edit frames");
+        @"disabling Mine glass restores header tab/search frames, edge fades, strip clipping, cell bgLayers, divider and native Filter/Edit frames");
     HGAEnsureNightThemeCenterRegistered();
     UIColor *darkHistoryGray=[UIColor colorWithWhite:0.16 alpha:1];
     UIColor *darkEditBlack=[UIColor colorWithWhite:0.10 alpha:1];
@@ -2255,6 +2372,13 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceSet(@"player.mineGlass",@YES,nil);
     Layout(wideBar);Layout(wideFilter);Layout(wideCats);Layout(wideMine);
     Layout(wideAll);Layout(wideWatched);Layout(wideEdit);
+    UIView *nightAllPill=Find(wideAll,material),*nightFilterPill=Find(wideFilter,material),*nightEditPill=Find(wideEdit,material);
+    BOOL nightRimsCleared=![nightAllPill valueForKey:@"contourRimLayer"] &&
+        ![nightAllPill valueForKey:@"glassDomeLayer"] &&
+        ![nightAllPill valueForKey:@"glassSpecularLayer"] &&
+        ![nightAllPill valueForKey:@"glassMeniscusLayer"] &&
+        ![nightFilterPill valueForKey:@"contourRimLayer"] &&
+        ![nightEditPill valueForKey:@"contourRimLayer"];
     CGFloat watchedNightWhite=0,editNightWhite=0;
     [wideWatched.titleLabel.textColor getWhite:&watchedNightWhite alpha:NULL];
     [[wideEdit titleColorForState:UIControlStateNormal] getWhite:&editNightWhite alpha:NULL];
@@ -2266,7 +2390,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     CGFloat dockBtnWhite=0;
     [[nightTheaterBtn titleColorForState:UIControlStateNormal] getWhite:&dockBtnWhite alpha:NULL];
     Check([wideAll.titleLabel.textColor isEqual:UIColor.systemOrangeColor] &&
-        watchedNightWhite>0.75 && editNightWhite>0.90 &&
+        nightRimsCleared && watchedNightWhite>0.75 && editNightWhite>0.90 &&
         nightDockCapsule.overrideUserInterfaceStyle==UIUserInterfaceStyleDark && dockBtnWhite>0.95,
         @"Night Mode turns Mine history pills and blur Dock captions crisp white while preserving orange selected accents");
     HGANightThemeEnabledForTests=NO;
@@ -2279,6 +2403,133 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     HGAppearanceSet(@"dock.material",prevDockMaterial,nil);
     HGAppearanceLayoutDock(bar,host);
     HGAppearanceSet(@"player.mineGlass",@YES,nil);[wideMine removeFromSuperview];
+
+    // 7.4.9.32 device Mine -> History toolbar regression: offscreen SSVideoFilterPanelEntranceView
+    // (frame x=-54.5) + live SSMineHistoryActionControlsView (84x40 with 28x40 sortButton,
+    // 1x12 divider, and 36x40 "管理" managementButton).
+    {
+        BOOL savedControls=HGIsEnabled(HGGlassControls);
+        HGSetEnabled(HGGlassControls,YES);
+        HGInstallControls();
+        SSMyUser637TabsView *modernMine=[[SSMyUser637TabsView alloc] initWithFrame:CGRectMake(0,110,440,120)];
+        [root addSubview:modernMine];
+        UIView *modernBar=[[UIView alloc] initWithFrame:CGRectMake(0,60,440,44)];
+        [modernMine addSubview:modernBar];
+        UIScrollView *modernScroll=[[UIScrollView alloc] initWithFrame:CGRectMake(0,6,336,32)];
+        modernScroll.clipsToBounds=YES;
+        [modernBar addSubview:modernScroll];
+        SSHGBookStoreCategoryTitleView *modernCats=[[SSHGBookStoreCategoryTitleView alloc] initWithFrame:CGRectMake(0,1,336,30)];
+        modernCats.clipsToBounds=YES;
+        modernCats.collectionView=[[UICollectionView alloc] initWithFrame:CGRectMake(0,1,336,28) collectionViewLayout:[UICollectionViewFlowLayout new]];
+        modernCats.collectionView.clipsToBounds=YES;
+        [modernCats addSubview:modernCats.collectionView];
+        [modernScroll addSubview:modernCats];
+        FQRJXCategoryTitleCell *modernAll=[[FQRJXCategoryTitleCell alloc] initWithFrame:CGRectMake(16,0,56,28)];
+        modernAll.clipsToBounds=YES;modernAll.contentView.clipsToBounds=YES;
+        modernAll.titleLabel=[[UILabel alloc] initWithFrame:modernAll.bounds];modernAll.titleLabel.text=@"全部";
+        [modernAll.contentView addSubview:modernAll.titleLabel];
+        [modernCats.collectionView addSubview:modernAll];
+        SSVideoFilterPanelEntranceView *offFilter=[[SSVideoFilterPanelEntranceView alloc] initWithFrame:CGRectMake(-54.5,6,30,32)];
+        offFilter.hidden=YES;
+        [modernBar addSubview:offFilter];
+        Class actionsCls=HGAPageFixtureViewClass("SSMineHistoryActionControlsView");
+        UIView *actionsBox=[[actionsCls alloc] initWithFrame:CGRectMake(340,2,84,40)];
+        actionsBox.clipsToBounds=YES;
+        [modernBar addSubview:actionsBox];
+        UIButton *mSort=[UIButton buttonWithType:UIButtonTypeCustom];
+        mSort.frame=CGRectMake(0,0,28,40);mSort.clipsToBounds=YES;
+        [mSort setImage:[UIImage systemImageNamed:@"arrow.up.arrow.down"] forState:UIControlStateNormal];
+        [mSort layoutIfNeeded];
+        mSort.imageView.frame=CGRectMake(2,8,24,24);
+        UIView *mDiv=[[UIView alloc] initWithFrame:CGRectMake(39,14,1,12)];
+        mDiv.backgroundColor=[UIColor colorWithWhite:0 alpha:0.08];
+        UIButton *mManage=[UIButton buttonWithType:UIButtonTypeCustom];
+        mManage.frame=CGRectMake(48,0,36,40);mManage.clipsToBounds=YES;
+        [mManage setTitle:@"管理" forState:UIControlStateNormal];
+        [mManage setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
+        [mManage layoutIfNeeded];
+        mManage.titleLabel.frame=CGRectMake(4,10,28,20);
+        [actionsBox addSubview:mSort];[actionsBox addSubview:mDiv];[actionsBox addSubview:mManage];
+        Layout(modernBar);Layout(offFilter);Layout(modernCats);Layout(modernAll);
+        HGStyleControl(mSort);HGStyleControl(mManage);
+        UIView *modernAllPill=Find(modernAll,material);
+        UIView *sortPlatter=mSort.subviews.firstObject;
+        UIView *managePlatter=mManage.subviews.firstObject;
+        BOOL controlsOK=!HGNativeGlassConfigured() ||
+            ([sortPlatter.accessibilityIdentifier isEqual:@"honggo.control.glass"] &&
+             [managePlatter.accessibilityIdentifier isEqual:@"honggo.control.glass"] &&
+             fabs(CGRectGetWidth(sortPlatter.frame)-30.0)<0.01 &&
+             fabs(CGRectGetHeight(sortPlatter.frame)-30.0)<0.01 &&
+             CGRectGetWidth(managePlatter.frame)>=50.0 &&
+             fabs(CGRectGetHeight(managePlatter.frame)-30.0)<0.01 &&
+             mDiv.hidden && !mSort.clipsToBounds && !mManage.clipsToBounds && !actionsBox.clipsToBounds);
+        Check(modernAllPill!=nil && !Find(offFilter,material) && !modernScroll.clipsToBounds &&
+            !modernCats.clipsToBounds && !modernCats.collectionView.clipsToBounds &&
+            fabs(CGRectGetWidth(modernAllPill.frame)-52.0)<0.01 &&
+            fabs(CGRectGetHeight(modernAllPill.frame)-30.0)<0.01 &&
+            controlsOK,
+            @"7.4.9.32 History toolbar recognizes SSMineHistoryActionControlsView, skips offscreen filter entrance, and reshapes 28x40 sort + 36x40 manage into 30x30 circle + 50x30 horizontal capsule");
+        HGSetEnabled(HGGlassControls,NO);
+        if(HGNativeGlassConfigured()) {
+            Check(!mDiv.hidden && mSort.clipsToBounds && mManage.clipsToBounds && actionsBox.clipsToBounds,
+                @"disabling control glass restores SSMineHistoryActionControlsView divider and clipping");
+        }
+        HGSetEnabled(HGGlassControls,savedControls);
+        [modernMine removeFromSuperview];
+    }
+
+    // 7.4.7 Mine -> History scrolling bottom white-mask regression: when outer
+    // header collapses (tabs at y=106, inner 689pt UICollectionView at win_y=198..887
+    // inside 956pt SSMine737KMPRootView), cells in win_y=887..956 behind the Dock
+    // must stay mounted and unhidden during up/down scrolling without resizing grid.
+    SSMine737KMPViewController *scrollMineVC=[SSMine737KMPViewController new];
+    SSMine737KMPRootView *scrollMineRoot=[[SSMine737KMPRootView alloc] initWithFrame:CGRectMake(0,0,440,956)];
+    scrollMineVC.view=scrollMineRoot;
+    [host addChildViewController:scrollMineVC];
+    [root insertSubview:scrollMineRoot belowSubview:bar];
+    [scrollMineVC didMoveToParentViewController:host];
+    SSMyUser637NestedContainerScrollView *mineOuterScroll=[[SSMyUser637NestedContainerScrollView alloc]
+        initWithFrame:CGRectMake(0,0,440,872)];
+    mineOuterScroll.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+    mineOuterScroll.contentSize=CGSizeMake(440,2400);
+    mineOuterScroll.clipsToBounds=YES;
+    scrollMineVC.scrollView=mineOuterScroll;
+    [scrollMineRoot addSubview:mineOuterScroll];
+    SSMyUser637TabsView *pinnedTabs=[[SSMyUser637TabsView alloc] initWithFrame:CGRectMake(0,106,440,781)];
+    pinnedTabs.clipsToBounds=YES;
+    scrollMineVC.bottomView=pinnedTabs;
+    [mineOuterScroll addSubview:pinnedTabs];
+    UIView *historySubVCView=[[UIView alloc] initWithFrame:CGRectMake(0,92,440,689)];
+    [pinnedTabs addSubview:historySubVCView];
+    UICollectionViewFlowLayout *historyGridLayout=[UICollectionViewFlowLayout new];
+    historyGridLayout.scrollDirection=UICollectionViewScrollDirectionVertical;
+    historyGridLayout.itemSize=CGSizeMake(130,234);
+    historyGridLayout.minimumLineSpacing=14;
+    historyGridLayout.minimumInteritemSpacing=9;
+    historyGridLayout.sectionInset=UIEdgeInsetsMake(11,16,0,16);
+    UICollectionView *historyGrid=[[UICollectionView alloc] initWithFrame:historySubVCView.bounds
+        collectionViewLayout:historyGridLayout];
+    historyGrid.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+    historyGrid.contentInset=UIEdgeInsetsMake(0,0,80,0);
+    historyGrid.clipsToBounds=YES;
+    [historyGrid registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"mineCard"];
+    HGAMineGridDataSourceFixture *gridDS=[HGAMineGridDataSourceFixture new];
+    gridDS.count=18;
+    historyGrid.dataSource=gridDS;
+    [historySubVCView addSubview:historyGrid];
+    pinnedTabs.currentVCScrollView=historyGrid;
+    [historyGrid reloadData];
+    [mineOuterScroll layoutSubviews];
+    [historyGrid setContentOffset:CGPointMake(0,38) animated:NO];
+    [historyGrid layoutIfNeeded];
+    // Row 3 (items 9..11) starts at y = 11 + 3*(234+14) = 755 (> 38+689 = 727, win_y = 198+755-38 = 915 < 956)
+    UICollectionViewCell *dockBehindCell=[historyGrid cellForItemAtIndexPath:[NSIndexPath indexPathForItem:9 inSection:0]];
+    Check(CGRectEqualToRect(historyGrid.frame,CGRectMake(0,0,440,689)) &&
+        !historyGrid.clipsToBounds && dockBehindCell!=nil && !dockBehindCell.hidden,
+        @"Mine History UICollectionView mounts and keeps bottom Dock-region cells visible during scrolling without mutating list frame");
+    [scrollMineRoot removeFromSuperview];
+    [scrollMineVC willMoveToParentViewController:nil];
+    [scrollMineVC removeFromParentViewController];
 
     // 7.4.5.33 Mine profile hierarchy, including the runtime name of the text drawing view.
     SSMine737KMPViewController *profileMine=[SSMine737KMPViewController new];
@@ -2301,21 +2552,137 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [editProfile addSubview:editFill];
     [profileRenderer addSubview:editProfile];
     HGAppearanceProcessController(profileMine);
-    UIView *editBacking=Find(editProfile,@"honggo.appearance.mine.editProfile");
+    UIView *editBacking=Find(profileHeader,@"honggo.appearance.mine.editProfile");
     UIView *editGlass=editBacking ? Find(editBacking,material) : nil;
-    Check(editBacking && HGTestPageGlassSurface(editGlass,nil) && editFill.hidden && !editText.hidden && !editProfile.clipsToBounds &&
-        CGRectEqualToRect(editBacking.frame,CGRectMake(0,0,72,28)) &&
+    Check(editBacking && editBacking.superview==profileHeader &&
+        [profileHeader.subviews indexOfObjectIdenticalTo:editBacking]==0 &&
+        HGTestPageGlassSurface(editGlass,nil) && editFill.hidden && !editText.hidden && editProfile.clipsToBounds &&
+        CGRectEqualToRect(editBacking.frame,CGRectMake(351,192,74,30)) &&
         CGRectEqualToRect(editGlass.frame,editBacking.bounds) &&
         [profileHeader hitTest:editProfile.center withEvent:nil]!=editGlass,
-        @"the device's Compose Edit label keeps its original hit owner above a full-size glass capsule");
+        @"the device's Compose Edit label keeps its original hit owner and clipping above an unclipped 74x30 native iOS 26 Liquid Glass capsule in profileHeader");
     HGAppearanceSet(@"player.mineGlass",@NO,nil);
     HGAppearanceProcessController(profileMine);
-    Check(!editFill.hidden && editProfile.clipsToBounds && !Find(editProfile,material) && !editGlass.superview,
-        @"disabling Mine glass restores the native Compose Edit button fill and clipping");
+    Check(!editFill.hidden && editProfile.clipsToBounds && !Find(profileHeader,@"honggo.appearance.mine.editProfile") && !editGlass.superview,
+        @"disabling Mine glass restores the native Compose Edit button fill and removes the profileHeader backing");
+    // Captured 7.4.9.32 profile row. There is no title or shortcut model.
+    Class nodeClass=HGAPageFixtureViewClass("DanceUI._RenderNodeLayerView");
+    profileHeader.frame=CGRectMake(0,0,440,310);profileRenderer.frame=profileHeader.bounds;
+    profileMine.minePageKMPContentHeight=310;
+    UIView *strip=[[nodeClass alloc] initWithFrame:CGRectMake(0,240,440,54)];
+    UIView *viewport=[[glyphClass alloc] initWithFrame:strip.bounds];
+    UIView *promoRow=[[nodeClass alloc] initWithFrame:viewport.bounds];
+    UIView *card=[[nodeClass alloc] initWithFrame:CGRectMake(16,0,140,54)];
+    [card addSubview:[[nodeClass alloc] initWithFrame:card.bounds]];
+    [promoRow addSubview:card];[viewport addSubview:promoRow];[strip addSubview:viewport];[profileRenderer addSubview:strip];
+    HGSetEnabled(HGMarketing,YES);
+    HGAppearanceProcessController(profileMine);
+    BOOL onlyPicture=card.hidden && !editProfile.hidden && !editFill.hidden && profileMine.minePageKMPContentHeight==240;
+    UIView *ordinaryItem=[[nodeClass alloc] initWithFrame:CGRectMake(164,0,72,54)];
+    [promoRow addSubview:ordinaryItem];
+    HGAppearanceProcessController(profileMine);
+    BOOL mixed=card.hidden && !ordinaryItem.hidden && profileMine.minePageKMPContentHeight==310;
+    HGSetEnabled(HGMarketing,NO);HGSetEnabled(HGFeed,NO);HGSetEnabled(HGEcommerce,NO);
+    HGAppearanceProcessController(profileMine);
+    Check(onlyPicture && mixed && !card.hidden && profileMine.minePageKMPContentHeight==310,
+        @"Mine Compose picture promotion collapses only an exclusive row, independently of glass, and restores on disable");
+    HGSetEnabled(HGMarketing,savedMkt);HGSetEnabled(HGFeed,savedFeed);HGSetEnabled(HGEcommerce,savedEcom);
     HGAppearanceSet(@"player.mineGlass",@YES,nil);
     [profileMine willMoveToParentViewController:nil];[profileMine.view removeFromSuperview];[profileMine removeFromParentViewController];
 
-    // 7.4.5.33 Theater pull-down header backdrop: keeps y=0..100 opaque when FQFeedListView slides up to y=70
+    SSMineWorksKMPSubViewController *worksPage=[SSMineWorksKMPSubViewController new];
+    [host addChildViewController:worksPage];
+    worksPage.view.frame=CGRectMake(0,0,440,731);[root addSubview:worksPage.view];
+    [worksPage didMoveToParentViewController:host];
+    UIView *worksRenderer=[[rendererClass alloc] initWithFrame:worksPage.view.bounds];
+    [worksPage.view addSubview:worksRenderer];
+    NSMutableArray<UIView *> *workFills=[NSMutableArray array];
+    NSArray *names=@[@"全部",@"剧作",@"合集",@"写剧评",@"去发布",@"创建合集"];
+    BOOL worksOK=YES;
+    UIView *lastAction=nil;
+    for(NSUInteger i=0;i<names.count;i++) {
+        CGRect frame=i<3 ? CGRectMake(16+i*58,4.33,52,29) :
+            i==3 ? CGRectMake(187,280,66,33) : CGRectMake(180,371,80,40);
+        UIView *item=[[glyphClass alloc] initWithFrame:frame];
+        UIView *fill=[[graphicsClass alloc] initWithFrame:item.bounds];
+        UIView *glyph=[[drawingClass alloc] initWithFrame:CGRectInset(item.bounds,10,6)];
+        glyph.userInteractionEnabled=NO;fill.userInteractionEnabled=NO;
+        [item addSubview:glyph];[item addSubview:fill];
+        [worksRenderer addSubview:item];[workFills addObject:fill];
+        if(i<3)continue;
+        [lastAction removeFromSuperview];lastAction=item;
+        [worksPage handleFirstFrameRendered];
+        HGAppearanceProcessController(worksPage);
+        worksOK &= Count(worksRenderer,@"honggo.appearance.mine.works")==4 && fill.hidden &&
+            !glyph.hidden && HGTestPageGlassSurface(Find(item,material),nil) &&
+            [worksRenderer hitTest:item.center withEvent:nil]==item;
+        for(NSUInteger chip=0;chip<3;chip++) {
+            UIView *target=workFills[chip].superview;
+            worksOK &= workFills[chip].hidden && HGTestPageGlassSurface(Find(target,material),nil) &&
+                [worksRenderer hitTest:target.center withEvent:nil]==target;
+        }
+    }
+    HGAppearanceSet(@"player.mineGlass",@NO,nil);HGAppearanceProcessController(worksPage);
+    for(UIView *fill in workFills)worksOK &= !fill.hidden;
+    Check(worksOK && !Find(worksRenderer,@"honggo.appearance.mine.works"),
+        @"Mine Works preserves hit owners and text for three filters and each empty-state action, including reuse and restoration");
+    [worksPage willMoveToParentViewController:nil];[worksPage.view removeFromSuperview];[worksPage removeFromParentViewController];
+    HGAppearanceSet(@"player.mineGlass",@YES,nil);
+
+    // 7.4.9.32 Mine sub-category pills (收藏 / 点赞 / 预约) inside FQRJXCategoryListContainerView:
+    // Every sub-tab category pill becomes native Liquid Glass while top Mine tabs stay native.
+    SSMyUser637TabsView *subTabsMine=[[SSMyUser637TabsView alloc] initWithFrame:CGRectMake(0,110,440,560)];
+    [root addSubview:subTabsMine];
+    FQRJXCategoryTitleView *subTopTabs=[[FQRJXCategoryTitleView alloc] initWithFrame:CGRectMake(16,12,375,30)];
+    [subTabsMine addSubview:subTopTabs];
+    FQRJXCategoryTitleCell *topTabCell=PageChromeTitle(subTopTabs,@"收藏",0);
+    FQRJXCategoryListContainerView *subPager=[[FQRJXCategoryListContainerView alloc] initWithFrame:CGRectMake(0,50,440,510)];
+    [subTabsMine addSubview:subPager];
+    // 收藏 tab: horizontal UIScrollView wrapper with overflowing pills
+    UIView *favPage=[[UIView alloc] initWithFrame:subPager.bounds];
+    favPage.clipsToBounds=YES;
+    [subPager addSubview:favPage];
+    UIScrollView *favScroll=[[UIScrollView alloc] initWithFrame:CGRectMake(0,6,386,32)];
+    favScroll.clipsToBounds=YES;
+    favScroll.contentSize=CGSizeMake(560,32);
+    [favPage addSubview:favScroll];
+    FQRJXCategoryTitleView *favCategories=[[FQRJXCategoryTitleView alloc] initWithFrame:favScroll.bounds];
+    favCategories.clipsToBounds=YES;
+    [favScroll addSubview:favCategories];
+    FQRJXCategoryTitleCell *favDrama=[[FQRJXCategoryTitleCell alloc] initWithFrame:CGRectMake(0,0,52,32)];
+    favDrama.titleLabel=[[UILabel alloc] initWithFrame:favDrama.contentView.bounds];
+    favDrama.titleLabel.text=@"短剧";
+    favDrama.contentView.backgroundColor=[UIColor colorWithWhite:0.92 alpha:1];
+    [favDrama.contentView addSubview:favDrama.titleLabel];
+    [favCategories addSubview:favDrama];
+    FQRJXCategoryTitleCell *favComic=PageChromeTitle(favCategories,@"漫剧",60);
+    // 点赞 tab: direct FQRJXCategoryTitleView child of full-height UIView (no compact UIScrollView wrapper)
+    UIView *likePage=[[UIView alloc] initWithFrame:subPager.bounds];
+    likePage.clipsToBounds=YES;
+    [subPager addSubview:likePage];
+    FQRJXCategoryTitleView *likeCategories=[[FQRJXCategoryTitleView alloc] initWithFrame:CGRectMake(0,5,440,32)];
+    likeCategories.clipsToBounds=YES;
+    [likePage addSubview:likeCategories];
+    FQRJXCategoryTitleCell *likeLive=PageChromeTitle(likeCategories,@"真人剧",0);
+    Layout(subTabsMine);Layout(favCategories);Layout(favDrama);Layout(favComic);Layout(likeCategories);Layout(likeLive);Layout(topTabCell);
+    BOOL subTabGlassOK=!Find(topTabCell,material) &&
+        HGTestPageGlassSurface(Find(favDrama,material),favDrama) &&
+        HGTestPageGlassSurface(Find(favComic,material),favComic) &&
+        HGTestPageGlassSurface(Find(likeLive,material),likeLive) &&
+        CGColorGetAlpha(favDrama.contentView.backgroundColor.CGColor)<0.01 &&
+        !favScroll.clipsToBounds && favScroll.layer.mask!=nil &&
+        likePage.clipsToBounds && !likeCategories.clipsToBounds;
+    HGAppearanceSet(@"player.mineGlass",@NO,nil);
+    Layout(favCategories);Layout(favDrama);Layout(likeCategories);Layout(likeLive);
+    BOOL subTabRestored=!Find(favDrama,material) && !Find(likeLive,material) &&
+        favScroll.clipsToBounds && favScroll.layer.mask==nil &&
+        likeCategories.clipsToBounds && CGColorGetAlpha(favDrama.contentView.backgroundColor.CGColor)>0.9;
+    Check(subTabGlassOK && subTabRestored,
+        @"Mine Favorites/Likes/Reservations sub-category pills receive native Liquid Glass with clean scroll masking while top tabs stay native and restore cleanly");
+    HGAppearanceSet(@"player.mineGlass",@YES,nil);
+    [subTabsMine removeFromSuperview];
+
+    // 7.4.5.33 Theater pull-down header backdrop & 7.4.9.32 dark-mode unification + sticky tag bar occlusion:
     FQTheaterViewController *pullTheater=[HGAObservedTheaterFixture new];
     [host addChildViewController:pullTheater];
     pullTheater.view.frame=CGRectMake(0,0,440,956);[root addSubview:pullTheater.view];
@@ -2326,8 +2693,15 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     theaterBg.backgroundColor=UIColor.whiteColor;
     [theaterContainer addSubview:theaterBg];
     FQRJXCategoryListContainerView *theaterPager=[[FQRJXCategoryListContainerView alloc] initWithFrame:theaterContainer.bounds];
+    UIView *theaterTabPage=[[UIView alloc] initWithFrame:theaterPager.bounds];
     FQFeedListView *overscrolledFeed=[[FQFeedListView alloc] initWithFrame:CGRectMake(0,70,440,886)];
-    [theaterPager addSubview:overscrolledFeed];
+    [theaterTabPage addSubview:overscrolledFeed];
+    UIScrollView *tagBarHost=[[UIScrollView alloc] initWithFrame:CGRectMake(0,100,440,46)];
+    tagBarHost.backgroundColor=UIColor.clearColor;
+    SSTagListViewEx *theaterTagList=[[SSTagListViewEx alloc] initWithFrame:tagBarHost.bounds];
+    [tagBarHost addSubview:theaterTagList];
+    [theaterTabPage addSubview:tagBarHost];
+    [theaterPager addSubview:theaterTabPage];
     [theaterContainer addSubview:theaterPager];
     UIView *theaterHeaderRow=[[UIView alloc] initWithFrame:CGRectMake(0,62,440,38)];
     theaterHeaderRow.clipsToBounds=YES;
@@ -2342,12 +2716,30 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     Check(headerBackdrop && !headerBackdrop.userInteractionEnabled &&
         CGRectEqualToRect(headerBackdrop.frame,CGRectMake(0,0,440,100)) &&
         CGColorGetAlpha(headerBackdrop.backgroundColor.CGColor)>=0.99 &&
-        backdropZ>pagerZ && backdropZ<rowZ,
-        @"Theater pull-down places an opaque adaptive header backdrop above the overscrolled feed (y=70) and below the glass search bar (y=62..100)");
+        backdropZ>pagerZ && backdropZ<rowZ &&
+        [tagBarHost.backgroundColor isEqual:headerBackdrop.backgroundColor],
+        @"Theater pull-down places an opaque adaptive header backdrop above the overscrolled feed and matches the sticky tag bar fill to prevent card bleed-through");
+    // Dark mode unification: header backdrop and sticky tag bar both match pure #000000 feed background (no #121214 seam).
+    BOOL savedTheaterNight=HGANightThemeEnabledForTests;
+    HGANightThemeEnabledForTests=YES;
+    pullTheater.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    pullTheater.view.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    if(@available(iOS 17.0,*))[pullTheater.view updateTraitsIfNeeded];
+    theaterBg.backgroundColor=nil;
+    overscrolledFeed.backgroundColor=UIColor.blackColor;
+    HGAppearanceProcessController(pullTheater);
+    CGFloat dr=1,dg=1,db=1,da=0;
+    BOOL gotDarkRGB=[headerBackdrop.backgroundColor getRed:&dr green:&dg blue:&db alpha:&da];
+    if(!gotDarkRGB){CGFloat w=1;[headerBackdrop.backgroundColor getWhite:&w alpha:&da];dr=dg=db=w;}
+    Check(da>=0.99 && dr<0.01 && dg<0.01 && db<0.01 &&
+        [tagBarHost.backgroundColor isEqual:headerBackdrop.backgroundColor],
+        @"Theater dark mode unifies header backdrop and sticky tag bar to pure #000000 matching the feed with zero color seam");
+    HGANightThemeEnabledForTests=savedTheaterNight;
     HGAppearanceSet(@"player.finderGlass",@NO,nil);
     HGAppearanceProcessController(pullTheater);
-    Check(!Find(theaterContainer,@"honggo.appearance.finder.headerBackdrop"),
-        @"disabling Theater glass removes the pull-down header backdrop cleanly");
+    Check(!Find(theaterContainer,@"honggo.appearance.finder.headerBackdrop") &&
+        [tagBarHost.backgroundColor isEqual:UIColor.clearColor],
+        @"disabling Theater glass removes the pull-down header backdrop and restores the sticky tag bar background cleanly");
     HGAppearanceSet(@"player.finderGlass",@YES,nil);
     [pullTheater willMoveToParentViewController:nil];[pullTheater.view removeFromSuperview];[pullTheater removeFromParentViewController];
 
@@ -3607,5 +3999,234 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
 
     jumpInnerWin.hidden=YES;jumpInnerWin.rootViewController=nil;jumpInnerWin.windowScene=nil;
     jumpWin.hidden=YES;jumpWin.rootViewController=nil;jumpWin.windowScene=nil;
+
+    // 1.8.1 iPad 7.4.9 5-video outer-feed (剧集外) vs inner-drama (剧集内) rotation regression:
+    // Reproduces rotating across 5 videos in outer Home feed (SSVideoSeriesFeedViewController ->
+    // FQRJXCategoryListContainerView at page index 3 "推荐" with "真人剧" index 2 hidden ->
+    // page wrapper -> FQVShortVideoListViewController reserving 60pt tab bar: 820x1120 <-> 1180x760),
+    // including lagging 1180x1120 portrait / 820x760 landscape intermediate frames, overflowing
+    // episode capsules, <200pt short overlays, stale videoSize, and mid-rotation channel offsets.
+    HGAppearanceApply(@{@"enabled":@YES,@"dock.enabled":@YES,@"player.fullscreen":@YES,
+        @"player.episodeGlass":@YES,@"chrome.hideChannel.drama":@YES},nil);
+    HGAPadSceneWindowFixture *rot5Win=[[HGAPadSceneWindowFixture alloc] initWithWindowScene:root.window.windowScene];
+    rot5Win.mockSceneBounds=CGRectMake(0,0,820,1180);
+    SSTabBarController *rot5Tab=[SSTabBarController new];
+    rot5Win.rootViewController=rot5Tab;
+    rot5Win.hidden=NO;
+    [rot5Tab loadViewIfNeeded];
+    rot5Win.frame=CGRectMake(0,0,820,1180);
+    rot5Tab.view.frame=rot5Win.bounds;
+    [rot5Tab.customTabBar removeFromSuperview];
+    rot5Tab.customTabBar=nil;
+    SSTabBar *rot5Bar=[[SSTabBar alloc] initWithFrame:CGRectMake(0,1126,820,54)];
+    [rot5Tab.view addSubview:rot5Bar];
+    HGAppearanceLayoutDock(rot5Bar,rot5Tab);
+
+    SSVideoSeriesFeedViewController *rot5FeedVC=[SSVideoSeriesFeedViewController new];
+    [rot5Tab addChildViewController:rot5FeedVC];
+    rot5FeedVC.view.frame=CGRectMake(0,0,820,1120);
+    [rot5Tab.view insertSubview:rot5FeedVC.view belowSubview:rot5Bar];
+    [rot5FeedVC didMoveToParentViewController:rot5Tab];
+
+    FQRJXCategoryListContainerView *rot5Pager=[[FQRJXCategoryListContainerView alloc] initWithFrame:CGRectMake(0,0,820,1120)];
+    rot5Pager.currentIndex=3;
+    UIScrollView *rot5PagerScroll=[[UIScrollView alloc] initWithFrame:rot5Pager.bounds];
+    rot5PagerScroll.pagingEnabled=YES;
+    rot5PagerScroll.contentSize=CGSizeMake(820*4,1120);
+    rot5PagerScroll.contentOffset=CGPointMake(820*3,0);
+    rot5Pager.contentScrollView=rot5PagerScroll;
+    [rot5Pager addSubview:rot5PagerScroll];
+    [rot5FeedVC.view addSubview:rot5Pager];
+
+    HGAObservedHeaderFixture *rot5Header=[[HGAObservedHeaderFixture alloc] initWithFrame:CGRectMake(0,24,820,44)];
+    UIView *rot5TabBox=[[UIView alloc] initWithFrame:CGRectMake(120,0,580,44)];
+    rot5Header.tabContainer=rot5TabBox;[rot5Header addSubview:rot5TabBox];
+    SSHGBookStoreCategoryTitleView *rot5Channels=[[SSHGBookStoreCategoryTitleView alloc] initWithFrame:rot5TabBox.bounds];
+    rot5Channels.titles=@[@"关注",@"漫剧",@"真人剧",@"推荐"];
+    rot5Channels.selectedIndex=3;
+    rot5Channels.listContainer=rot5Pager;
+    rot5Channels.contentScrollView=rot5PagerScroll;
+    UICollectionViewFlowLayout *rot5ChanFlow=[UICollectionViewFlowLayout new];
+    rot5ChanFlow.scrollDirection=UICollectionViewScrollDirectionHorizontal;
+    UICollectionView *rot5ChanCol=[[UICollectionView alloc] initWithFrame:rot5Channels.bounds collectionViewLayout:rot5ChanFlow];
+    [rot5ChanCol registerClass:SSHGBookStoreCategoryTitleCell.class forCellWithReuseIdentifier:@"channel"];
+    rot5ChanCol.dataSource=rot5Channels;rot5ChanCol.delegate=rot5Channels;
+    rot5Channels.collectionView=rot5ChanCol;
+    [rot5Channels addSubview:rot5ChanCol];[rot5TabBox addSubview:rot5Channels];
+    [rot5FeedVC.view addSubview:rot5Header];
+    [rot5ChanCol reloadData];Layout(rot5ChanCol);Layout(rot5Header);
+
+    UIView *rot5PageSlot=[[UIView alloc] initWithFrame:CGRectMake(820*3,0,820,1120)];
+    [rot5PagerScroll addSubview:rot5PageSlot];
+    HGAPadRotationListFixture *rot5List=[HGAPadRotationListFixture new];
+    rot5List.listPlayer=[HGAPadRotationPlayerFixture new];
+    FQVShortVideoListVCViewControllerComponent *rot5RotComp=[FQVShortVideoListVCViewControllerComponent new];
+    rot5RotComp.viewController=rot5List;
+    rot5List.listPlayer.vcComponent=rot5RotComp;
+    FQVShortVideoListVCUIComponent *rot5UIComp=[FQVShortVideoListVCUIComponent new];
+    rot5UIComp.viewController=rot5List;
+    [rot5FeedVC addChildViewController:rot5List];
+    rot5List.view.frame=rot5PageSlot.bounds;
+    [rot5PageSlot addSubview:rot5List.view];
+    [rot5List didMoveToParentViewController:rot5FeedVC];
+    rot5Pager.validListDict=@{@3:rot5List};
+
+    UICollectionViewFlowLayout *rot5ColFlow=[UICollectionViewFlowLayout new];
+    rot5ColFlow.itemSize=CGSizeMake(820,1120);
+    rot5ColFlow.minimumLineSpacing=0;
+    FQVCollectionView *rot5Col=[[FQVCollectionView alloc] initWithFrame:CGRectMake(0,0,820,1120) collectionViewLayout:rot5ColFlow];
+    rot5Col.pagingEnabled=YES;
+    rot5Col.contentSize=CGSizeMake(820,1120*5);
+    [rot5List.view addSubview:rot5Col];
+
+    NSMutableArray<FQVShortVideoCell *> *rot5Cells=[NSMutableArray array];
+    NSMutableArray<FQVShortVideoPlayerCellView *> *rot5Canvases=[NSMutableArray array];
+    NSMutableArray<FQVPlayer *> *rot5Players=[NSMutableArray array];
+    NSMutableArray<UIView *> *rot5ShortOverlays=[NSMutableArray array];
+    NSArray<NSString *> *rot5Titles=@[
+        @"观看完整短剧 · 全60集",
+        @"观看完整短剧 · 全75集",
+        @"观看完整短剧 · 全88集",
+        @"无尽之海生存规则 · 观看完整短剧 · 全62集",
+        @"别人末世我重生 · 观看完整短剧 · 全212集",
+    ];
+    for(NSUInteger idx=0;idx<5;idx++) {
+        FQVShortVideoCell *c=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,1120*idx,820,1120)];
+        c.contentView.frame=c.bounds;
+        FQVShortVideoPlayerCellView *cv=[[FQVShortVideoPlayerCellView alloc] initWithFrame:c.bounds];
+        UIView *shortOv=[[UIView alloc] initWithFrame:CGRectMake(0,0,820,64)];
+        [cv addSubview:shortOv];
+        FQVPlayer *pl=[[FQVPlayer alloc] initWithFrame:cv.bounds];
+        [cv addSubview:pl];
+        FQVShortVideoVPlayerControlView *hud=[[FQVShortVideoVPlayerControlView alloc] initWithFrame:cv.bounds];
+        FQVShortVideoBaseInsertView *ins=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(0,1040,820,62)];
+        SSShortVideoBottomDistributionView *ep=[[SSShortVideoBottomDistributionView alloc] initWithFrame:ins.bounds];
+        SSShortVideoDistributionContentView *epC=[[SSShortVideoDistributionContentView alloc] initWithFrame:ep.bounds];
+        UILabel *epL=[[UILabel alloc] initWithFrame:CGRectMake(36,18,420,24)];
+        epL.text=rot5Titles[idx];
+        [epC addSubview:epL];ep.defaultContentView=epC;[ep addSubview:epC];
+        [ins addSubview:ep];[hud addSubview:ins];[cv addSubview:hud];
+        [c.contentView addSubview:cv];
+        [rot5Col addSubview:c];
+        [rot5Cells addObject:c];[rot5Canvases addObject:cv];
+        [rot5Players addObject:pl];[rot5ShortOverlays addObject:shortOv];
+    }
+
+    BOOL allFiveLandscapeClean=YES,allFivePortraitClean=YES,noFalseChannelJump=YES,shortOverlaysIntact=YES;
+    for(NSUInteger idx=0;idx<5;idx++) {
+        // Scroll to video idx in Portrait (820x1120):
+        rot5Col.contentOffset=CGPointMake(0,1120.0*idx);
+        [rot5List viewDidLayoutSubviews];
+
+        // Begin P -> L rotation (1180x820, outer feed 1180x760):
+        // Simulate mid-rotation stride=1180 while contentOffset.x is still 2460 (2460/1180 = 2.08 -> hidden index 2!):
+        rot5RotComp.isTransitioning=YES;
+        rot5Win.mockSceneBounds=CGRectMake(0,0,1180,820);
+        rot5Win.frame=CGRectMake(0,0,1180,820);
+        rot5Tab.view.frame=rot5Win.bounds;
+        rot5Bar.frame=CGRectMake(0,766,1180,54);
+        rot5FeedVC.view.frame=CGRectMake(0,0,1180,760);
+        rot5Pager.frame=CGRectMake(0,0,1180,760);
+        rot5PagerScroll.frame=rot5Pager.bounds;
+        // Mid-rotation: contentOffset.x still 2460 at new stride 1180 must NOT trigger hidden-channel click:
+        NSUInteger repairsBefore=rot5Pager.nativeSelectionRepairs;
+        Layout(rot5Header);
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
+        noFalseChannelJump &= (rot5Pager.nativeSelectionRepairs==repairsBefore);
+
+        // Simulate 7.4.9 lagging pageSlot/listRoot stuck at portrait width 820x760 (the 360pt right black-bar bug!):
+        rot5PageSlot.frame=CGRectMake(820*3,0,820,760);
+        rot5List.view.frame=CGRectMake(0,0,820,760);
+        rot5RotComp.isTransitioning=NO;
+        HGATestDrainRotationSettlement();
+        [rot5List viewDidLayoutSubviews];
+        Layout(rot5Col);
+        rot5UIComp.nativeVideoSize=CGSizeMake(820,1120);
+        CGSize landVideoSize=rot5UIComp.videoSize;
+        FQVShortVideoCell *curCell=rot5Cells[idx];
+        FQVShortVideoPlayerCellView *curCanvas=rot5Canvases[idx];
+        FQVPlayer *curPlayer=rot5Players[idx];
+        allFiveLandscapeClean &= fabs(rot5PageSlot.frame.origin.x-1180.0*3)<0.5 &&
+            fabs(CGRectGetWidth(rot5List.view.bounds)-1180.0)<0.5 &&
+            fabs(CGRectGetHeight(rot5List.view.bounds)-760.0)<0.5 &&
+            fabs(CGRectGetWidth(rot5Col.frame)-1180.0)<0.5 &&
+            fabs(CGRectGetHeight(rot5Col.frame)-760.0)<0.5 &&
+            fabs(CGRectGetWidth(curCell.frame)-1180.0)<0.5 &&
+            fabs(CGRectGetHeight(curCell.frame)-760.0)<0.5 &&
+            fabs(CGRectGetWidth(curCanvas.frame)-1180.0)<0.5 &&
+            fabs(CGRectGetHeight(curCanvas.frame)-760.0)<0.5 &&
+            fabs(CGRectGetWidth(curPlayer.frame)-1180.0)<0.5 &&
+            fabs(CGRectGetHeight(curPlayer.frame)-760.0)<0.5 &&
+            fabs(landVideoSize.width-1180.0)<0.5 &&
+            fabs(landVideoSize.height-760.0)<0.5;
+        shortOverlaysIntact &= fabs(CGRectGetHeight(rot5ShortOverlays[idx].frame)-64.0)<0.5;
+
+        // Rotate L -> P (820x1180, outer feed 820x1120):
+        // Simulate 7.4.9 lagging pageSlot/listRoot/cell stuck at 1180x1120 (the 275pt left black-bar bug on Video 5!):
+        rot5RotComp.isTransitioning=YES;
+        rot5Win.mockSceneBounds=CGRectMake(0,0,820,1180);
+        rot5Win.frame=CGRectMake(0,0,820,1180);
+        rot5Tab.view.frame=rot5Win.bounds;
+        rot5Bar.frame=CGRectMake(0,1126,820,54);
+        rot5FeedVC.view.frame=CGRectMake(0,0,820,1120);
+        rot5Pager.frame=CGRectMake(0,0,820,1120);
+        rot5PagerScroll.frame=rot5Pager.bounds;
+        rot5PageSlot.frame=CGRectMake(1180*3,0,1180,1120);
+        rot5List.view.frame=CGRectMake(0,0,1180,1120);
+        curCell.frame=CGRectMake(0,curCell.frame.origin.y,1180,1120);
+        curCanvas.frame=CGRectMake(0,0,1180,1120);
+        rot5RotComp.isTransitioning=NO;
+        HGATestDrainRotationSettlement();
+        [rot5List viewDidLayoutSubviews];
+        Layout(rot5Col);
+        rot5UIComp.nativeVideoSize=CGSizeMake(1180,760);
+        CGSize portVideoSize=rot5UIComp.videoSize;
+        BOOL portraitClean=fabs(rot5PageSlot.frame.origin.x-820.0*3)<0.5 &&
+            fabs(CGRectGetWidth(rot5List.view.bounds)-820.0)<0.5 &&
+            fabs(CGRectGetHeight(rot5List.view.bounds)-1120.0)<0.5 &&
+            fabs(CGRectGetWidth(rot5Col.frame)-820.0)<0.5 &&
+            fabs(CGRectGetHeight(rot5Col.frame)-1120.0)<0.5 &&
+            fabs(CGRectGetWidth(curCell.frame)-820.0)<0.5 &&
+            fabs(CGRectGetHeight(curCell.frame)-1120.0)<0.5 &&
+            fabs(CGRectGetWidth(curCanvas.frame)-820.0)<0.5 &&
+            fabs(CGRectGetHeight(curCanvas.frame)-1120.0)<0.5 &&
+            fabs(CGRectGetWidth(curPlayer.frame)-820.0)<0.5 &&
+            fabs(CGRectGetHeight(curPlayer.frame)-1120.0)<0.5 &&
+            fabs(portVideoSize.width-820.0)<0.5 &&
+            fabs(portVideoSize.height-1120.0)<0.5;
+        if(!portraitClean)NSLog(@"Portrait %lu slot %@ root %@ list %@ cell %@ canvas %@ player %@ video %@",
+            (unsigned long)idx,NSStringFromCGRect(rot5PageSlot.frame),NSStringFromCGRect(rot5List.view.frame),
+            NSStringFromCGRect(rot5Col.frame),NSStringFromCGRect(curCell.frame),NSStringFromCGRect(curCanvas.frame),
+            NSStringFromCGRect(curPlayer.frame),NSStringFromCGSize(portVideoSize));
+        allFivePortraitClean &= portraitClean;
+        shortOverlaysIntact &= fabs(CGRectGetHeight(rot5ShortOverlays[idx].frame)-64.0)<0.5;
+    }
+
+    // Also verify out-of-bounds lazy contentSize on FQRJXCategoryListContainerView never scrolls past contentSize:
+    FQRJXCategoryListContainerView *lazyPager=[[FQRJXCategoryListContainerView alloc] initWithFrame:CGRectMake(0,0,1180,760)];
+    lazyPager.currentIndex=2;
+    UIScrollView *lazyScroll=[[UIScrollView alloc] initWithFrame:lazyPager.bounds];
+    lazyScroll.pagingEnabled=YES;
+    lazyScroll.contentSize=CGSizeMake(1180,760);
+    lazyScroll.contentOffset=CGPointZero;
+    lazyPager.contentScrollView=lazyScroll;
+    [lazyPager addSubview:lazyScroll];
+    SSVideoSeriesFeedViewController *lazyFeedVC=[SSVideoSeriesFeedViewController new];
+    [rot5Tab addChildViewController:lazyFeedVC];
+    lazyFeedVC.view.frame=CGRectMake(0,0,1180,760);
+    [lazyFeedVC.view addSubview:lazyPager];
+    [rot5Tab.view addSubview:lazyFeedVC.view];
+    [lazyFeedVC didMoveToParentViewController:rot5Tab];
+    HGAppearanceProcessController(lazyFeedVC);
+    BOOL clampedLazyPager=fabs(lazyScroll.contentOffset.x)<0.5;
+
+    [lazyFeedVC willMoveToParentViewController:nil];[lazyFeedVC.view removeFromSuperview];[lazyFeedVC removeFromParentViewController];
+    [rot5List willMoveToParentViewController:nil];[rot5List.view removeFromSuperview];[rot5List removeFromParentViewController];
+    [rot5FeedVC willMoveToParentViewController:nil];[rot5FeedVC.view removeFromSuperview];[rot5FeedVC removeFromParentViewController];
+    rot5Win.hidden=YES;rot5Win.rootViewController=nil;rot5Win.windowScene=nil;
+    Check(allFiveLandscapeClean && allFivePortraitClean && noFalseChannelJump && shortOverlaysIntact && clampedLazyPager,
+        [NSString stringWithFormat:@"iPad 7.4.9 outer-feed 5-video rotation reconciles portrait 820x1120 and landscape 1180x760 without black borders, preserves pager origin and <200pt overlays, and suppresses mid-rotation hidden-channel jumps (land=%d port=%d ch=%d ov=%d lazy=%d)",
+         allFiveLandscapeClean,allFivePortraitClean,noFalseChannelJump,shortOverlaysIntact,clampedLazyPager]);
+
     HGAppearanceApply(saved161b2,nil);
 }

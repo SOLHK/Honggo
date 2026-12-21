@@ -15,6 +15,8 @@ static NSHashTable<UIView *> *HGKnownControls;
 @property(nonatomic) BOOL originalOpaque;
 @property(nonatomic, strong) NSArray *backgroundImages;
 @property(nonatomic) BOOL attached;
+@property(nonatomic) BOOL unclippedHost;
+@property(nonatomic, weak) UIView *unclippedSuperview;
 @property(nonatomic) NSTimeInterval lastTouch;
 - (void)restore;
 @end
@@ -26,6 +28,14 @@ static NSHashTable<UIView *> *HGKnownControls;
         if (!host.backgroundColor || CGColorGetAlpha(host.backgroundColor.CGColor) < 0.001)
             host.backgroundColor = self.originalColor;
         if (!host.opaque) host.opaque = self.originalOpaque;
+        if (self.unclippedHost) {
+            host.clipsToBounds = YES;
+            self.unclippedHost = NO;
+        }
+        if (self.unclippedSuperview) {
+            self.unclippedSuperview.clipsToBounds = YES;
+            self.unclippedSuperview = nil;
+        }
         if ([host isKindOfClass:UIButton.class]) {
             UIButton *button = (UIButton *)host;
             for (NSUInteger state = 0; state < self.backgroundImages.count; state++) {
@@ -100,6 +110,105 @@ UIUserInterfaceStyle HGGlassForegroundStyle(UIView *content, UITraitCollection *
     return traits.userInterfaceStyle;
 }
 
+static BOOL HGControlHasAppearanceMaterial(UIView *control) {
+    for (UIView *sub in control.subviews) {
+        if ([sub.accessibilityIdentifier isEqualToString:@"honggo.appearance.material"]) return YES;
+    }
+    return NO;
+}
+
+static BOOL HGIsHistoryActionControlsOwner(UIView *owner) {
+    if (!owner) return NO;
+    Class historyActions = objc_lookUpClass("SSMineHistoryActionControlsView");
+    Class historyRight = objc_lookUpClass("SS703MineHistoryRightView");
+    return (historyActions && [owner isKindOfClass:historyActions]) ||
+           (historyRight && [owner isKindOfClass:historyRight]);
+}
+
+static char HGControlHiddenDividersKey;
+static void HGSyncControlOwnerDividers(UIView *owner, BOOL hide) {
+    if (!HGIsHistoryActionControlsOwner(owner)) return;
+    NSMapTable<UIView *, NSNumber *> *saved = objc_getAssociatedObject(owner, &HGControlHiddenDividersKey);
+    if (!hide) {
+        for (UIView *div in saved.keyEnumerator.allObjects)
+            div.hidden = [[saved objectForKey:div] boolValue];
+        if (saved) objc_setAssociatedObject(owner, &HGControlHiddenDividersKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    for (UIView *sub in owner.subviews) {
+        if ([sub isKindOfClass:UIControl.class] || [sub isKindOfClass:UIVisualEffectView.class] || sub.subviews.count > 0) continue;
+        CGRect r = sub.bounds;
+        if (CGRectGetWidth(r) > 0.0 && CGRectGetWidth(r) <= 2.0 &&
+            CGRectGetHeight(r) >= 8.0 && CGRectGetHeight(r) <= 28.0) {
+            if (!saved) {
+                saved = [NSMapTable weakToStrongObjectsMapTable];
+                objc_setAssociatedObject(owner, &HGControlHiddenDividersKey, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            if (![saved objectForKey:sub]) [saved setObject:@(sub.hidden) forKey:sub];
+            if (!sub.hidden) sub.hidden = YES;
+        }
+    }
+}
+
+static CGRect HGControlGlassPlatterFrame(UIView *control, BOOL *outOverflow) {
+    if (outOverflow) *outOverflow = NO;
+    CGRect bounds = control.bounds;
+    CGFloat w = CGRectGetWidth(bounds), h = CGRectGetHeight(bounds);
+    if (w <= 0.0 || h <= 0.0 || ![control isKindOfClass:UIButton.class]) return bounds;
+    UIButton *button = (UIButton *)control;
+    NSString *title = button.currentTitle.length ? button.currentTitle : button.currentAttributedTitle.string;
+    BOOL hasTitle = title.length > 0;
+    UIImageView *iconView = nil;
+    UILabel *labelView = nil;
+    for (UIView *sub in button.subviews) {
+        if (!iconView && [sub isKindOfClass:UIImageView.class]) iconView = (UIImageView *)sub;
+        else if (!labelView && [sub isKindOfClass:UILabel.class]) labelView = (UILabel *)sub;
+    }
+    BOOL hasImage = (button.currentImage != nil) ||
+        (iconView && !iconView.hidden && (iconView.image != nil || CGRectGetWidth(iconView.bounds) >= 12.0));
+    BOOL historyBar = HGIsHistoryActionControlsOwner(control.superview);
+
+    // Icon-only buttons must always render as a 1:1 iOS 26 circular Liquid Glass button,
+    // never a taller-than-wide vertical pill (e.g. 28x40 sortButton beside "管理").
+    if (hasImage && !hasTitle) {
+        if (!historyBar && fabs(w - h) <= 1.0) return bounds;
+        CGFloat side = historyBar ? 30.0 : MIN(MAX(MIN(w, h), 32.0), 36.0);
+        CGPoint center = (iconView && !iconView.hidden && CGRectGetWidth(iconView.bounds) > 1.0 && CGRectGetHeight(iconView.bounds) > 1.0)
+            ? CGPointMake(CGRectGetMidX(iconView.frame), CGRectGetMidY(iconView.frame))
+            : CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+        CGRect circle = CGRectMake(round((center.x - side * 0.5) * 2.0) * 0.5,
+                                   round((center.y - side * 0.5) * 2.0) * 0.5,
+                                   side, side);
+        if (outOverflow) *outOverflow = !CGRectContainsRect(bounds, circle);
+        return circle;
+    }
+
+    // Text buttons with taller-than-wide or cramped hit-boxes (e.g. 36x40 "管理" button)
+    // must render as a balanced horizontal iOS 26 Liquid Glass capsule (width > height).
+    if (hasTitle) {
+        CGFloat textW = (labelView && !labelView.hidden && CGRectGetWidth(labelView.bounds) > 1.0)
+            ? CGRectGetWidth(labelView.bounds) : 0.0;
+        if (textW <= 1.0) {
+            UIFont *font = labelView.font ?: [UIFont systemFontOfSize:14.0];
+            textW = ceil([title sizeWithAttributes:@{NSFontAttributeName: font}].width);
+        }
+        BOOL deformedOrCramped = (w < h + 8.0) || (w < textW + 18.0) || (historyBar && h > 36.0);
+        if (!deformedOrCramped) return bounds;
+        CGFloat targetH = historyBar ? 30.0 : MIN(32.0, h);
+        CGFloat minPad = historyBar ? 22.0 : 24.0;
+        CGFloat targetW = MAX(historyBar ? 50.0 : (targetH + 16.0), ceil(textW + minPad));
+        CGPoint center = (labelView && !labelView.hidden && CGRectGetWidth(labelView.bounds) > 1.0)
+            ? CGPointMake(CGRectGetMidX(labelView.frame), CGRectGetMidY(labelView.frame))
+            : CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+        CGRect capsule = CGRectMake(round((center.x - targetW * 0.5) * 2.0) * 0.5,
+                                    round((center.y - targetH * 0.5) * 2.0) * 0.5,
+                                    targetW, targetH);
+        if (outOverflow) *outOverflow = !CGRectContainsRect(bounds, capsule);
+        return capsule;
+    }
+    return bounds;
+}
+
 void HGStyleControl(UIView *control) {
     if (!control) return;
     HGControlGlass *glass = objc_getAssociatedObject(control, &HGControlKey);
@@ -115,8 +224,14 @@ void HGStyleControl(UIView *control) {
             control.bounds.size.width >= 20 && control.bounds.size.height >= 20 &&
             control.bounds.size.height <= 100 && control.bounds.size.width <= 500 &&
             !control.layer.mask && CGAffineTransformIsIdentity(control.transform) &&
+            !HGControlHasAppearanceMaterial(control) &&
             !([control isKindOfClass:UIButton.class] && ((UIButton *)control).configuration);
-        if (!eligible) { [glass restore]; return; }
+        if (!eligible) {
+            HGSyncControlOwnerDividers(control.superview, HGIsEnabled(HGGlassControls) && HGNativeGlassConfigured() && control.superview.window != nil);
+            [glass restore];
+            return;
+        }
+        HGSyncControlOwnerDividers(control.superview, YES);
         if (!glass) {
             glass = [[HGControlGlass alloc] initWithEffect:nil];
             glass.host = control;
@@ -157,10 +272,28 @@ void HGStyleControl(UIView *control) {
             }
             glass.backgroundImages = images;
         }
+        BOOL overflow = NO;
+        CGRect platterFrame = HGControlGlassPlatterFrame(control, &overflow);
+        if (overflow) {
+            if (control.clipsToBounds) {
+                control.clipsToBounds = NO;
+                glass.unclippedHost = YES;
+            }
+            UIView *ownerView = control.superview;
+            if (ownerView && ownerView.clipsToBounds && ![ownerView isKindOfClass:UIScrollView.class]) {
+                ownerView.clipsToBounds = NO;
+                glass.unclippedSuperview = ownerView;
+            }
+        } else if (glass.unclippedHost) {
+            control.clipsToBounds = YES;
+            glass.unclippedHost = NO;
+        }
         glass.attached = YES;
-        glass.frame = control.bounds;
+        glass.frame = platterFrame;
         glass.overrideUserInterfaceStyle = HGGlassForegroundStyle(control, control.traitCollection);
-        glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        glass.autoresizingMask = CGRectEqualToRect(platterFrame, control.bounds)
+            ? (UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight)
+            : UIViewAutoresizingNone;
         if (glass.superview != control) [control insertSubview:glass atIndex:0];
         else [control sendSubviewToBack:glass];
         [glass setNeedsLayout];
@@ -246,8 +379,7 @@ void HGInstallControls(void) {
             NSString *key = [NSString stringWithFormat:@"hook.controls.instance.%@.%@", className, name];
             IMP hook = (IMP)[replacements[key] pointerValue];
             if (hook) {
-                HGInstallVerifiedHook(cls, selector, "v16@0:8", hook, @"controls");
-                if (class_getMethodImplementation(cls, selector) == hook) targetInstalled++;
+                if (HGInstallVerifiedHook(cls, selector, "v16@0:8", hook, @"controls") != NULL) targetInstalled++;
                 continue;
             }
             Method method = class_getInstanceMethod(cls, selector);
@@ -267,7 +399,7 @@ void HGInstallControls(void) {
             if (!verifiedOriginal) { imp_removeBlock(hook); continue; }
             original = verifiedOriginal;
             replacements[key] = [NSValue valueWithPointer:(const void *)hook];
-            if (class_getMethodImplementation(cls, selector) == hook) targetInstalled++;
+            targetInstalled++;
         }
         if (targetInstalled) installed++;
         HGRecordCapability([@"control." stringByAppendingString:className],

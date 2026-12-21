@@ -173,6 +173,9 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
         choice(@"player.collectGlyph",@"player",@"收藏按钮图标",@[@"star",@"sparkles"],@[@"五角星",@"闪光星"]);
         [a addObject:HGADef(@"chrome.hideStatusBar",@"chrome",@"隐藏系统顶部状态栏",@"bool",@NO,
             @{@"keywords":@"状态栏 时间 信号 Wi-Fi 无线网络 电量 电池 全屏"})];
+        [a addObject:HGADef(@"chrome.statusBarCleanOnly",@"chrome",@"仅在清屏播放时隐藏",@"bool",@NO,nil)];
+        [a addObject:HGADef(@"chrome.statusBarShowPaused",@"chrome",@"暂停播放时显示状态栏",@"bool",@NO,nil)];
+        [a addObject:HGADef(@"chrome.statusBarShowElsewhere",@"chrome",@"其他界面显示状态栏",@"bool",@NO,nil)];
         [a addObject:HGADef(@"chrome.hideMessageRedDot",@"chrome",@"去除消息红点提示",@"bool",@NO,
             @{@"keywords":@"消息 未读 红点 通知 评论 角标 我的"})];
         flag(@"player.headerGlass",@"chrome",@"自定义顶部按钮");
@@ -296,6 +299,14 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
             @{@"keywords":@"评论 弹出 输入框 分离 悬浮 键盘 液态玻璃 模糊玻璃"})];
         choice(@"panels.commentInputMaterial",@"panels",@"评论输入框玻璃样式",@[@"liquid",@"blur"],
             @[@"悬浮液态玻璃",@"悬浮模糊玻璃"]);
+        [a addObject:HGADef(@"panels.commentHideCloseButton",@"panels",@"显示评论区左上角收起按钮",@"bool",@NO,
+            @{@"inverted":@YES,@"keywords":@"评论区 评论 左上角 返回 关闭 收起 箭头 按钮"})];
+        [a addObject:HGADef(@"panels.commentHideHotSearch",@"panels",@"显示评论区「大家都在搜」",@"bool",@NO,
+            @{@"inverted":@YES,@"keywords":@"评论区 评论 大家都在搜 热门 搜索 词条"})];
+        [a addObject:HGADef(@"panels.commentHideActivity",@"panels",@"显示评论区活动横幅",@"bool",@NO,
+            @{@"inverted":@YES,@"keywords":@"评论区 活动 横幅 奖励 排行榜"})];
+        [a addObject:HGADef(@"panels.commentHideInputPlaceholder",@"panels",@"显示评论框提示文字",@"bool",@NO,
+            @{@"inverted":@YES,@"keywords":@"评论区 评论 发评框 输入框 提示文字 占位 文字 有趣评论千千万"})];
         choice(@"panels.material",@"panels",@"面板材质",@[@"regular",@"clear",@"blur"],@[@"普通液态玻璃",@"清透液态玻璃",@"经典磨砂（iOS 18）"]);
         number(@"panels.opacity",@"panels",@"面板底色不透明度",0.28,0.08,0.85);
         flag(@"fonts.enabled",@"fonts",@"启用原生文字字体与缩放");
@@ -584,7 +595,8 @@ NSDictionary *HGAppearancePreset(NSString *name) {
     NSMutableDictionary *d=[NSMutableDictionary dictionary]; for(NSDictionary *def in HGAppearanceCatalog()) d[def[@"key"]]=def[@"default"];
     d[@"video.blockedKeywords"]=HGVideoBlockedKeywords();
     d[@"player.homePreviewRepair"]=HGAppearanceValue(@"player.homePreviewRepair");
-    d[@"chrome.hideStatusBar"]=HGAppearanceValue(@"chrome.hideStatusBar");
+    for(NSString *key in @[@"chrome.hideStatusBar",@"chrome.statusBarCleanOnly",@"chrome.statusBarShowPaused",@"chrome.statusBarShowElsewhere"])
+        d[key]=HGAppearanceValue(key);
     d[@"chrome.hideMessageRedDot"]=HGAppearanceValue(@"chrome.hideMessageRedDot");
     if([name isEqual:@"glass"] || [name isEqual:@"focus"]) {
         d[@"dock.haptics"]=@(HGAppearanceFlag(@"dock.haptics"));

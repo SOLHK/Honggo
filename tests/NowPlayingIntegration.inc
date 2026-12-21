@@ -85,5 +85,28 @@ static void RunEpisodeMediaChecks(void) {
     Check([system.nowPlayingInfo isEqual:foreign],@"hiding and restoring a drama never replace the audio that took ownership");
     HGAUpdateEpisodeMedia(YES);center.playingPlayer=[NSObject new];[center setNowPlayingInfo:foreign];
     Check([system.nowPlayingInfo isEqual:foreign],@"other host publishers keep their native setter");
+
+    // Closing / force-quitting the app must tear down short-video Live Activities
+    // and owned drama Now Playing even when player.hideNowPlayingIsland is OFF.
+    HGAppearanceApply(@{@"enabled":@YES,@"player.hideNowPlayingIsland":@NO},nil);
+    HGAUpdateEpisodeMedia(YES);
+    center.playingPlayer=source;
+    [center setNowPlayingInfo:second];
+    HGShortVideoActivityFixture *termActivity=[HGShortVideoActivityFixture new];
+    termActivity.pendingShortVideoResignRequest=YES;
+    [termActivity applicationWillResignActiveForShortVideo:nil];
+    BOOL presentedBeforeClose=(termActivity.presentations==1 && [system.nowPlayingInfo isEqual:second]);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillTerminateNotification object:nil];
+    BOOL clearedOnTerminate=(termActivity.clears==1 && termActivity.resets==1 &&
+        !termActivity.pendingShortVideoResignRequest && system.nowPlayingInfo==nil);
+    system.nowPlayingInfo=foreign;
+    termActivity.pendingShortVideoResignRequest=YES;
+    [NSNotificationCenter.defaultCenter postNotificationName:UISceneDidDisconnectNotification
+        object:UIApplication.sharedApplication.connectedScenes.anyObject];
+    BOOL clearedOnSceneDisconnect=(termActivity.clears==2 && termActivity.resets==2 &&
+        !termActivity.pendingShortVideoResignRequest && [system.nowPlayingInfo isEqual:foreign]);
+    Check(presentedBeforeClose && clearedOnTerminate && clearedOnSceneDisconnect,
+        @"app termination and last-scene disconnect clear short-video Live Activities and owned episode metadata while preserving foreign audio");
+
     center.playingPlayer=nil;system.nowPlayingInfo=nil;HGAppearanceApply(saved,nil);HGAUpdateEpisodeMedia(NO);
 }

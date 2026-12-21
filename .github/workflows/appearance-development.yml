@@ -4,19 +4,16 @@ on:
     branches: [work/appearance-r5, work/r13-ui-paging, work/r14-playback, work/r15-floating-layout, work/honggo-r17]
 permissions:
   contents: read
-env:
-  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-  HG_SIMULATOR_OS: "27.2"
 jobs:
   validate:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Require Xcode 27.2 and iOS 27.2 runtime
+      - name: Require Xcode 26+ and iOS 26+ runtime
         run: bash tools/verify-ios-toolchain.sh
       - name: Validate version and tooling
         if: ${{ github.ref_name == 'work/honggo-r17' }}

@@ -66,6 +66,10 @@ static char HGAFeedDockItemPartKey;
 @property(nonatomic) BOOL lastSystemManaged;
 @property(nonatomic) CGRect systemProbeFrame;
 @property(nonatomic) CGRect systemCapsuleFrame;
+@property(nonatomic,copy) NSArray<NSString *> *fittedTabs;
+@property(nonatomic,copy) NSString *fittedContent;
+@property(nonatomic) CGSize fittedRequest;
+@property(nonatomic) CGFloat fittedWidth;
 @property(nonatomic) CGRect lastExpandedCapsuleInWindow;
 @property(nonatomic) NSInteger systemHostSelection;
 @property(nonatomic) NSInteger pendingSystemTabIndex;
@@ -1276,7 +1280,12 @@ static NSArray<NSString *> *HGADockFeedbackIvarNamesForClass(Class cls) {
                         return empty;
                     }] : [self.systemTabController tabForIdentifier:key];
                 if(!replace)tab.image=image;
-                if(@available(iOS 26.1,*))tab.selectedImage=selectedImage;
+                if(@available(iOS 26.1,*)) {
+                    SEL setSel=sel_registerName("setSelectedImage:");
+                    Method m=class_getInstanceMethod(tab.class,setSel);
+                    if(m && !strcmp(method_getTypeEncoding(m),"v24@0:8@16"))
+                        ((void(*)(id,SEL,id))objc_msgSend)(tab,setSel,selectedImage);
+                }
                 tab.accessibilityLabel=label;
                 tab.enabled=enabled[slot].boolValue;
                 tab.userInfo=@(index);
@@ -1642,6 +1651,12 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     self.feedSystemCarrierAtRest=carrier.center;
     self.systemProbeFrame=requested;
     self.systemCapsuleFrame=destination;
+    // A covered or displaced bar can fail the hit test after UIKit has already
+    // supplied a valid size. Keep that size for the same fallback row.
+    self.fittedTabs=self.systemItemSignature.firstObject;
+    self.fittedContent=self.systemItemSignature[1];
+    self.fittedRequest=requested.size;
+    self.fittedWidth=destination.size.width;
     CGRect destBounds=(CGRect){CGPointZero,destination.size};
     CGPoint destCenter=CGPointMake(CGRectGetMidX(destination),CGRectGetMidY(destination));
     if(!CGRectEqualToRect(self.capsule.bounds,destBounds))self.capsule.bounds=destBounds;
@@ -1968,7 +1983,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         UIView *bar=self.hostBar;
         if(!HGAppearanceDockEnabled() || !bar.window || !HGAVisible(bar)) {
             BOOL keepWarmSystem=HGAppearanceDockEnabled() && self.systemTabBar!=nil &&
-                self.systemWarmupComplete && self.systemTabController==nil;
+                ((self.systemDockActive && HGAUsesPhoneLayout(bar)) || self.systemWarmupComplete) && self.systemTabController==nil;
             [self restorePreservingSystemDock:keepWarmSystem];
             return;
         }
@@ -2097,6 +2112,7 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
         BOOL styleChanged=(surface.overrideUserInterfaceStyle!=surfaceStyle);
         if(styleChanged) {
             surface.overrideUserInterfaceStyle=surfaceStyle;
+            if(@available(iOS 17.0,*))[surface updateTraitsIfNeeded];
             styleChangedAny=YES;
         }
         surface.layer.cornerCurve=kCACornerCurveContinuous;
@@ -2174,6 +2190,14 @@ static NSMutableDictionary<NSString *,NSNumber *> *HGASystemPlatterKVCProbe;
     if(systemCarrier.accessibilityElementsHidden!=self.quietSystemTouches)
         systemCarrier.accessibilityElementsHidden=self.quietSystemTouches;
     CGRect actual=useSystem ? self.systemCapsuleFrame : expanded;
+    if(!useSystem && nativeGlass && liquidSelection && !self.collapsed && radius>=height/2-0.5 && HGAUsesPhoneLayout(self) &&
+        CGSizeEqualToSize(expanded.size,self.fittedRequest) && [self.fittedTabs isEqual:visible] &&
+        [self.fittedContent isEqual:content] && self.fittedWidth<expanded.size.width &&
+        fabs(HGAppearanceNumber(@"dock.width")-HGADockDefaultWidth)<0.00001) {
+        actual=CGRectInset(expanded,(expanded.size.width-self.fittedWidth)/2,0);
+        expanded=actual;
+        requestedIcon=MIN(requestedIcon,height*0.36);
+    }
     CGRect capsuleFrame=self.collapsed ? compact : actual;
     CGRect targetCapsuleBounds=(CGRect){CGPointZero,capsuleFrame.size};
     CGPoint targetCapsuleCenter=CGPointMake(CGRectGetMidX(capsuleFrame),CGRectGetMidY(capsuleFrame));
