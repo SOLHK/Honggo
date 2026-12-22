@@ -3663,14 +3663,17 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [pushedDrama viewWillAppear:NO];[pushedDrama viewDidAppear:NO];
     BOOL closedOnDramaEnter=(homeCommentCloseCount==1 && homeSplit.view.hidden);
     // 2. Host auto-reopening Home Feed comment while popping back from full drama is immediately closed:
+    // Let the initial close debounce expire before popping. A busy UIKit
+    // run-loop turn can outlast the entire 0.65s return guard.
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.18,false);
     [exitNav popViewControllerAnimated:NO];
+    [exitNav.view layoutIfNeeded];
     [pushedDrama viewWillDisappear:NO];[pushedDrama viewDidDisappear:NO];
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.18,false); // pass 0.15s re-entrancy debounce while inside 0.65s return guard
     homeSplit.view.hidden=NO;
     [homeSplit viewWillAppear:NO];[homeSplit viewDidAppear:NO];
     BOOL closedAutoReopenOnPop=(homeCommentCloseCount==2 && homeSplit.view.hidden);
     // 3. After return guard expires, manually opening Home Feed comments stays open:
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.55,false);
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.73,false);
     homeSplit.view.hidden=NO;
     [homeSplit viewWillAppear:NO];[homeSplit viewDidAppear:NO];
     BOOL manualOpenPreserved=(homeCommentCloseCount==2 && !homeSplit.view.hidden);
