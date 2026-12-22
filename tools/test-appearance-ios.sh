@@ -126,7 +126,7 @@ xcrun simctl launch "$device_id" "$bundle_id" 2>&1 | tee "$work/launch.log"
 run_budget=180
 # Intel simulators can take longer to finish the same UIKit and compositor checks.
 if [[ "$architecture" == x86_64 ]]; then
-    run_budget=300
+    run_budget=480
 fi
 run_deadline=$((SECONDS + run_budget))
 capture_failed=0

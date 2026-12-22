@@ -585,7 +585,13 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
     [window layoutIfNeeded];
     HGOpenAppearance(parent,@"setting.player.fullscreenEntry");
     UIViewController *choiceDestination=navigation.topViewController;
+    // On the Intel simulator a single UIKit turn during presentation can
+    // exceed 1.5s. Still require the same sheet from the original single tap.
+#if defined(__x86_64__)
+    NSDate *choiceDeadline=[NSDate dateWithTimeIntervalSinceNow:5.0];
+#else
     NSDate *choiceDeadline=[NSDate dateWithTimeIntervalSinceNow:1.5];
+#endif
     while ((!choiceDestination.presentedViewController || choiceDestination.presentedViewController.isBeingPresented) &&
            choiceDeadline.timeIntervalSinceNow>0)
         [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
