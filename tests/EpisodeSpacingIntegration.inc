@@ -493,7 +493,7 @@ static void RunEpisodeSpacingChecks(UIView *root) {
             HGAppearanceApply(@{@"player.hideAIFictionNotice":@NO,@"layout.notice.hidden":@NO,
                 @"player.hideFeedAvatarPhoto":@NO,@"player.hideFeedFollow":@NO,@"layout.avatar.hidden":@NO,
                 @"layout.avatar.scale":@1,@"layout.collect.scale":@1,@"layout.comment.scale":@1,
-                @"layout.like.scale":@1,@"layout.share.scale":@1},nil);
+                @"layout.like.scale":@1,@"layout.like.x":@0,@"layout.like.y":@0,@"layout.share.scale":@1},nil);
             SSShortVideoDerivateLeftContainerView *author=[[SSShortVideoDerivateLeftContainerView alloc]
                 initWithFrame:CGRectMake(16,729,312,52)];
             SSShortVideoAboveLeftContainerView *above=[[SSShortVideoAboveLeftContainerView alloc]
@@ -521,12 +521,18 @@ static void RunEpisodeSpacingChecks(UIView *root) {
                 bottom=CGRectGetMaxY(item.frame);
             }
             Check(row.hidden && CGRectGetMaxY(author.frame)==806 && above.frame.origin.y==710 &&
-                avatar.frame.origin.y==25 && spaced && bottom==338 &&
-                [actions hitTest:avatar.center withEvent:nil]==avatar && wrapper.frame.origin.y==809,
-                @"a 25pt hidden derivative disclosure lowers the author, hot comment and tappable avatar once, keeping Share clear");
+                wrapper.frame.origin.y==809,
+                @"a 25pt hidden derivative disclosure lowers the author, hot comment and danmaku once");
+            Check(avatar.frame.origin.y==25 && spaced && bottom==338 && [actions hitTest:avatar.center withEvent:nil]==avatar,
+                @"the derivative avatar moves 25pt, remains tappable and leaves Share clear");
             HGAppearanceSet(@"player.separateProgress",@"hide",nil);Layout(control);
             Check(CGRectGetMaxY(author.frame)==806 && avatar.frame.origin.y==25 && wrapper.frame.origin.y==822,
                 @"derivative rows compact independently of episode spacing");
+            HGAppearanceSet(@"layout.like.y",@8,nil);Layout(actions);Layout(control);
+            Check(CGRectGetMaxY(author.frame)==806 && avatar.frame.origin.y==0 &&
+                actions.subviews[3].frame.origin.y==210,
+                @"a manual Like offset keeps the derivative action rail custom while text still compacts");
+            HGAppearanceSet(@"layout.like.y",@0,nil);Layout(actions);Layout(control);
             notice.text=@"第1集 剧情简介";Layout(canvas);Layout(control);
             Check(!row.hidden && author.frame.origin.y==729 && above.frame.origin.y==685 &&
                 avatar.frame.origin.y==0 && actions.subviews[1].frame.origin.y==54,
