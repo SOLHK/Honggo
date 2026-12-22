@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import redirect_stdout
 from io import StringIO
 
 from tools import version as versions
@@ -47,7 +47,8 @@ class PluginVersionTest(unittest.TestCase):
         ordered = ["1.1.15-R1", "1.1.15-R2", "1.1.15-R10", "1.1.15", "1.1.16-R1", "1.5.1beta1", "1.5.1beta2", "1.5.1"]
         self.assertEqual(sorted(reversed(ordered), key=versions.version_tuple), ordered)
         self.assertEqual(versions.macho_version("1.5.1beta1"), "1.5.1")
-        versions.check_release_channel("1.5.1beta1", "test")
+        with self.assertRaisesRegex(ValueError, "without a suffix"):
+            versions.check_release_channel("1.5.1beta1", "test")
         with self.assertRaisesRegex(ValueError, "main release channel requires"):
             versions.check_release_channel("1.5.1beta1", "main")
         for value in ("1.1.15-R0", "1.1.15-R01", "1.1.15-r1", "1.1.15-R", "1.1.15-R-1",
@@ -56,67 +57,35 @@ class PluginVersionTest(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 versions.version_tuple(value)
 
-    def test_requires_a_new_revision_for_test_plugin_changes(self):
-        baseline = self.commit_baseline("1.1.15-R1")
-        (self.root / "src/Plugin.m").write_text("// revised test build\n")
-        with self.assertRaisesRegex(ValueError, "increase HG_PLUGIN_VERSION"):
-            versions.check_increment(self.root, baseline)
-        self.set_version("1.1.15-R2")
-        self.assertEqual(versions.check_increment(self.root, baseline)[0], "1.1.15-R2")
-
-    def test_increments_beta_prereleases_on_test_channel(self):
-        baseline = self.commit_baseline("1.5.3beta24")
-        (self.root / "src/Plugin.m").write_text("// 7.4.7.32 pre-decode buffer repair\n")
-        with self.assertRaisesRegex(ValueError, "increase HG_PLUGIN_VERSION"):
-            versions.check_increment(self.root, baseline)
-        self.set_version("1.5.3beta25")
-        self.assertEqual(versions.check_increment(self.root, baseline)[0], "1.5.3beta25")
-        versions.check_release_channel("1.5.3beta25", "test")
-        self.assertEqual(versions.macho_version("1.5.3beta25"), "1.5.3")
-        output = StringIO()
-        with mock.patch.object(versions, "read_version", return_value="1.5.3beta25"), \
-                mock.patch.object(sys, "argv", ["version.py", "--artifact"]), redirect_stdout(output):
-            versions.main()
-        self.assertEqual(output.getvalue().strip(), "Honggo-1.5.3beta25.dylib")
-
-    def test_allows_test_promotion_but_rejects_reverting_stable_to_test(self):
-        baseline = self.commit_baseline("1.1.15-R2")
-        self.set_version("1.1.15")
-        self.assertEqual(versions.check_increment(self.root, baseline)[0], "1.1.15")
-        baseline = self.commit_baseline()
-        self.set_version("1.1.15-R3")
-        with self.assertRaisesRegex(ValueError, "cannot decrease"):
-            versions.check_increment(self.root, baseline)
-        self.set_version("1.1.16-R1")
-        self.assertEqual(versions.check_increment(self.root, baseline)[0], "1.1.16-R1")
+    def test_new_versions_must_be_numeric_even_after_a_legacy_release(self):
+        for legacy in ("1.9.8-R1", "1.9.8beta2"):
+            baseline = self.commit_baseline(legacy)
+            for suffix in ("-R2", "beta3"):
+                self.set_version("1.9.9" + suffix)
+                with self.assertRaisesRegex(ValueError, "without a suffix"):
+                    versions.check_increment(self.root, baseline)
+                for channel in ("test", "main"):
+                    with self.assertRaisesRegex(ValueError, "without a suffix"):
+                        versions.release_tag("1.9.9" + suffix, channel)
+            self.set_version("1.9.9")
+            self.assertEqual(versions.check_increment(self.root, baseline)[0], "1.9.9")
 
     def test_release_tags_separate_unsuffixed_test_builds_from_main(self):
-        versions.check_release_channel("1.1.15-R1", "test")
-        versions.check_release_channel("1.1.15", "main")
-        self.assertEqual(versions.release_tag("1.6.3", "test"), "v1.6.3-test")
+        self.assertEqual(versions.release_tag("1.6.3", "test"), "test-v1.6.3")
         self.assertEqual(versions.release_tag("1.6.3", "main"), "v1.6.3")
-        self.assertEqual(versions.release_tag("1.6.3-R1", "test"), "v1.6.3-R1")
-        with self.assertRaisesRegex(ValueError, "main release channel requires"):
-            versions.release_tag("1.1.15-R1", "main")
 
-    def test_cli_separates_artifact_and_numeric_macho_versions(self):
-        for argument, expected in (("--artifact", "Honggo-1.1.15-R1.dylib"), ("--macho", "1.1.15")):
+    def test_cli_uses_one_numeric_version(self):
+        for args, expected in [(["--artifact"], "Honggo-1.1.15.dylib"), (["--macho"], "1.1.15"),
+                               (["--tag", "--channel", "test"], "test-v1.1.15")]:
             output = StringIO()
-            with self.subTest(argument=argument), mock.patch.object(versions, "read_version", return_value="1.1.15-R1"), \
-                    mock.patch.object(sys, "argv", ["version.py", argument]), redirect_stdout(output):
+            with self.subTest(args=args), mock.patch.object(versions, "read_version", return_value="1.1.15"), \
+                    mock.patch.object(sys, "argv", ["version.py", *args]), redirect_stdout(output):
                 versions.main()
             self.assertEqual(output.getvalue().strip(), expected)
-        self.assertEqual(versions.macho_version("65535.255.255-R2"), "65535.255.255")
-        output = StringIO()
-        with mock.patch.object(versions, "read_version", return_value="1.1.15"), \
-                mock.patch.object(sys, "argv", ["version.py", "--tag", "--channel", "test"]), \
-                redirect_stdout(output):
-            versions.main()
-        self.assertEqual(output.getvalue().strip(), "v1.1.15-test")
 
     @unittest.skipUnless(shutil.which("bash"), "build script fixture requires bash")
     def test_device_build_uses_numeric_macho_and_test_artifact_versions(self):
-        self.set_version("1.1.15-R1")
+        self.set_version("1.1.15")
         tools_dir = self.root / "tools"
         tools_dir.mkdir()
         for name in ("version.py", "build-ios.sh"):
@@ -144,7 +113,7 @@ class PluginVersionTest(unittest.TestCase):
         arguments = arguments_file.read_text(encoding="utf-8").splitlines()
         self.assertIn("-Wl,-current_version,1.1.15", arguments)
         self.assertNotIn("-Wl,-current_version,1.1.15-R1", arguments)
-        self.assertTrue(any(value.endswith("/Honggo-1.1.15-R1.dylib") for value in arguments))
+        self.assertTrue(any(value.endswith("/Honggo-1.1.15.dylib") for value in arguments))
 
     def test_adopts_a_version_for_the_original_unversioned_plugin(self):
         baseline = self.commit_baseline()

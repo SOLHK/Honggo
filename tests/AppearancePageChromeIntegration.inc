@@ -2043,9 +2043,12 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         SSMine737KMPViewController *drawer=[SSMine737KMPViewController new];
         SSMine737KMPRootView *mineRoot=[[SSMine737KMPRootView alloc] initWithFrame:CGRectMake(-252,0,440,956)];
         drawer.view=mineRoot;
-        mineRoot.sidebarView=[[UIView alloc] initWithFrame:CGRectMake(440,0,252,956)];
+        Class drawerClass=HGAPageFixtureViewClass("RKMPandroidx.compose.ui.window.ComposeView4");
+        mineRoot.sidebarView=[[drawerClass alloc] initWithFrame:CGRectMake(440,0,252,956)];
         [mineRoot addSubview:mineRoot.sidebarView];
-        [mineRoot.sidebarView addSubview:[[glyphClass alloc] initWithFrame:CGRectMake(16,16,24,24)]];
+        Class rowClass=HGAPageFixtureViewClass("DanceUI._RenderNodeLayerView");
+        UIView *settingsRow=[[rowClass alloc] initWithFrame:CGRectMake(0,0,252,56)];
+        [mineRoot.sidebarView addSubview:settingsRow];
         [root.window addSubview:mineRoot];
         SSMinePageKMPDepend *menu=[SSMinePageKMPDepend new];
         menu.host=drawer;drawer.minePageKMPDepend=menu;
@@ -2057,11 +2060,21 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
             [menu updateSidebarTopInset:0];
             mineRoot.sidebarView.frame=nativeFrame;
             [drawer viewDidLayoutSubviews];
-            stable &= CGRectEqualToRect(mineRoot.sidebarView.frame,nativeFrame) &&
+            CGRect corrected=CGRectMake(440,safe,252,956-safe);
+            stable &= CGRectEqualToRect(mineRoot.sidebarView.frame,corrected) &&
                 mineRoot.frame.origin.x==(i%2 ? -252 : 0) && menu.sidebarInset==safe;
+            mineRoot.sidebarView.frame=nativeFrame;
+            stable &= CGRectEqualToRect(mineRoot.sidebarView.frame,corrected);
         }
-        Check(stable && menu.sidebarInsetCalls==4,
-            @"Mine keeps the native open and closed drawer frame and forwards a single safe inset per layout");
+        CGPoint hit=[settingsRow convertPoint:CGPointMake(80,28) toView:root.window];
+        Check(stable && menu.sidebarInsetCalls==4 && hit.y==safe+28 &&
+            CGRectContainsPoint(root.window.bounds,hit) &&
+            [mineRoot.sidebarView hitTest:[mineRoot.sidebarView convertPoint:hit fromView:root.window] withEvent:nil]==settingsRow,
+            @"Mine applies safe top before repeated native writes, keeping Settings tappable and the bottom fixed");
+        settingsRow.frame=CGRectMake(0,safe,252,56);
+        [drawer viewDidLayoutSubviews];
+        Check(CGRectEqualToRect(mineRoot.sidebarView.frame,nativeFrame),
+            @"an inset supplied by Compose replaces the drawer correction without double padding");
         [menu updateSidebarTopInset:safe+12];
         Check(menu.sidebarInset==safe+12 && menu.sidebarInsetCalls==5,
             @"Mine preserves an already larger native drawer inset");

@@ -391,6 +391,51 @@ static void HGAResumeSettledHUDs(UIScrollView *feed) {
         }
     }
 }
+static HGABottomPosition *HGABottomGroupPosition(HGABottomLayoutState *state,UIView *view) {
+    for(HGABottomPosition *old in state.groups)
+        if(old.view==view)return HGABottomPositionForView(old,view);
+    return HGABottomPositionForView(nil,view);
+}
+
+// The derivative feed's share button already ends at the bottom of the AI
+// row. Bring the avatar down using only spare gaps above Share, preserving
+// button sizes, order, touch targets and the clearance above the collection.
+static void HGADropDerivativeAvatar(HGABottomLayoutState *state,UIView *rail,CGFloat drop,
+    NSMutableArray<HGABottomPosition *> *next,BOOL *opened) {
+    NSMutableArray<HGABottomPosition *> *items=[NSMutableArray array];
+    for(UIView *child in rail.subviews) {
+        if(!HGAVisible(child))continue;
+        NSString *role=HGARole(child);
+        if(![role isEqual:@"avatar"] && !HGAIsRightRailAction(role))return;
+        CGAffineTransform transform=child.transform;
+        transform.tx=0; // The safe trailing edge may already shift the icons horizontally.
+        if(!CGAffineTransformIsIdentity(transform))return;
+        [items addObject:HGABottomGroupPosition(state,child)];
+    }
+    [items sortUsingComparator:^NSComparisonResult(HGABottomPosition *a,HGABottomPosition *b) {
+        return a.source.y<b.source.y ? NSOrderedAscending :
+            a.source.y>b.source.y ? NSOrderedDescending : NSOrderedSame;
+    }];
+    if(![HGARole(items.firstObject.view) isEqual:@"avatar"] ||
+       ![HGARole(items.lastObject.view) isEqual:@"share"])return;
+    CGFloat spare=0;
+    for(NSUInteger i=1;i<items.count;i++) {
+        CGRect upper=HGABottomNativeRect(items[i-1].view,rail,items[i-1]);
+        CGRect lower=HGABottomNativeRect(items[i].view,rail,items[i]);
+        spare+=MAX(0,CGRectGetMinY(lower)-CGRectGetMaxY(upper)-4);
+    }
+    if(spare<=0)return;
+    CGFloat fraction=MIN(1,drop/spare);
+    for(NSUInteger i=1;i<items.count;i++) {
+        HGABottomPosition *item=items[i-1];
+        CGRect upper=HGABottomNativeRect(item.view,rail,item);
+        CGRect lower=HGABottomNativeRect(items[i].view,rail,items[i]);
+        [next addObject:item];
+        HGAApplyBottomPositionInTransaction(item,-round(spare*fraction),opened);
+        spare-=MAX(0,CGRectGetMinY(lower)-CGRectGetMaxY(upper)-4);
+    }
+}
+
 static void HGAUpdateBottomInfoGroups(HGABottomLayoutState *state,UIView *info,
     UIView *control,CGRect entryRect,CGFloat lift,BOOL *opened) {
     // OutterSeriesInfoView spans almost the whole player and also owns VIP /
@@ -401,37 +446,42 @@ static void HGAUpdateBottomInfoGroups(HGABottomLayoutState *state,UIView *info,
         state.groups=nil;
         return;
     }
-    static Class rightCls,aboveCls,leftCls,insertCls;
+    static Class rightCls,aboveCls,leftCls,insertCls,derivativeLeftCls,derivativeInfoCls;
+    BOOL derivative=HGABottomViewIsC(info,"SSShortVideoDerivateInfoView",&derivativeInfoCls);
+    UIView *rail=nil;
     NSMutableArray<HGABottomPosition *> *next=[NSMutableArray arrayWithCapacity:4];
     for(UIView *child in info.subviews) {
+        if(derivative && HGABottomViewIsC(child,"SSShortVideoRightInteractionView",&rightCls)) {
+            if(HGAVisible(child))rail=child;
+            continue;
+        }
         BOOL known=HGABottomViewIsC(child,"SSShortVideoRightInteractionView",&rightCls) ||
+            HGABottomViewIsC(child,"SSShortVideoDerivateLeftContainerView",&derivativeLeftCls) ||
             HGABottomViewIsC(child,"SSShortVideoAboveLeftContainerView",&aboveCls) ||
             HGABottomViewIsC(child,"SSShortVideoOutterSeriesLeftContainerView",&leftCls) ||
             (HGABottomViewIsC(child,"FQVShortVideoBaseInsertView",&insertCls) && child.subviews.count==1);
         if(!known || !HGAVisible(child) || !HGABottomNativeCoordinates(child,control))continue;
-        HGABottomPosition *position=nil;
-        for(HGABottomPosition *old in state.groups)if(old.view==child){position=old;break;}
-        position=HGABottomPositionForView(position,child);
+        HGABottomPosition *position=HGABottomGroupPosition(state,child);
         CGRect rect=HGABottomNativeRect(child,control,position);
         if(CGRectIsEmpty(rect) || CGRectGetMinY(rect)<control.bounds.size.height*0.20 ||
             CGRectGetMaxY(rect)>CGRectGetMinY(entryRect)+2 ||
             CGRectGetMaxY(rect)<CGRectGetMinY(entryRect)-180)continue;
         [next addObject:position];
     }
-    for(HGABottomPosition *old in state.groups)
-        if(![next containsObject:old])HGARestoreBottomPositionInTransaction(old,opened);
-    state.groups=next;
     // The hidden author row is a sibling of the title/tags/hot comment.
     // Measure native positions so a second layout cannot consume the gap again.
     CGFloat drop=0;
     if(HGAUsesPhoneLayout(info) && (HGAppearanceFlag(@"player.hideAIFictionNotice") ||
         HGAppearanceFlag(@"layout.notice.hidden"))) {
         for(HGABottomPosition *position in next) {
-            if(!HGABottomViewIsC(position.view,"SSShortVideoOutterSeriesLeftContainerView",&leftCls))continue;
+            if(!HGABottomViewIsC(position.view,"SSShortVideoOutterSeriesLeftContainerView",&leftCls) &&
+               !HGABottomViewIsC(position.view,"SSShortVideoDerivateLeftContainerView",&derivativeLeftCls))continue;
             CGRect left=HGABottomNativeRect(position.view,control,position);
             for(UIView *row in info.subviews) {
                 if(!HGABottomViewIsC(row,"FQVShortVideoBaseInsertView",&insertCls) ||
                    row.subviews.count!=1 || !(row.hidden || row.subviews.firstObject.hidden))continue;
+                if(derivative && !HGAState(row,NO).visibility && !HGAState(row.subviews.firstObject,NO).visibility &&
+                   ![HGARole(row.subviews.firstObject) isEqual:@"notice"])continue;
                 CGRect slot=[row convertRect:row.bounds toView:control];
                 CGFloat height=CGRectGetHeight(slot);
                 if(height<1 || height>44 || fabs(CGRectGetMinX(slot)-CGRectGetMinX(left))>2 ||
@@ -444,9 +494,14 @@ static void HGAUpdateBottomInfoGroups(HGABottomLayoutState *state,UIView *info,
     }
     for(HGABottomPosition *position in next) {
         BOOL leftGroup=HGABottomViewIsC(position.view,"SSShortVideoAboveLeftContainerView",&aboveCls) ||
-            HGABottomViewIsC(position.view,"SSShortVideoOutterSeriesLeftContainerView",&leftCls);
+            HGABottomViewIsC(position.view,"SSShortVideoOutterSeriesLeftContainerView",&leftCls) ||
+            HGABottomViewIsC(position.view,"SSShortVideoDerivateLeftContainerView",&derivativeLeftCls);
         HGAApplyBottomPositionInTransaction(position,lift-(leftGroup ? drop : 0),opened);
     }
+    if(rail && drop>0)HGADropDerivativeAvatar(state,rail,drop,next,opened);
+    for(HGABottomPosition *old in state.groups)
+        if(![next containsObject:old])HGARestoreBottomPositionInTransaction(old,opened);
+    state.groups=next;
 }
 static BOOL HGABottomTrackCandidate(CGRect rect,CGRect bounds) {
     return !CGRectIsEmpty(rect) && !CGRectIsInfinite(rect) &&
@@ -511,6 +566,7 @@ static void HGAUpdateBottomLayoutForView(UIView *view) {
         NSString *role=HGARole(view);
         if (![role isEqual:@"episodes"] && ![role isEqual:@"progress"] && ![role isEqual:@"info"] &&
             ![view isKindOfClass:objc_lookUpClass("FQVShortVideoBaseInsertView")] &&
+            ![view isKindOfClass:objc_lookUpClass("SSShortVideoRightInteractionView")] &&
             ![view.superview isKindOfClass:objc_lookUpClass("SSShortVideoOutterSeriesInfoView")]) return;
     }
     UIView *control=isControl ? view : HGABottomControlForView(view.superview);
@@ -605,8 +661,7 @@ static void HGAUpdateBottomLayoutForView(UIView *view) {
         HGARestoreBottomPositionInTransaction(state.progress,&tx);
         HGARestoreBottomPositionInTransaction(state.entry,&tx);
         HGARestoreBottomPositionInTransaction(state.info,&tx);
-        HGAUpdateBottomInfoGroups(state,HGABottomViewIsC(info,"SSShortVideoOutterSeriesInfoView",&outterInfoCls) ? info : nil,
-            control,entryRect,0,&tx);
+        HGAUpdateBottomInfoGroups(state,info,control,entryRect,0,&tx);
         if(tx)[CATransaction commit];
         return;
     }
@@ -658,7 +713,13 @@ static void HGAUpdateBottomLayoutForView(UIView *view) {
     // not the metadata's visible edge; leave it in place instead of abandoning
     // the episode correction or dragging the full-screen HUD upward.
     HGAApplyBottomPositionInTransaction(state.info,adjacentInfo && !outterGroups?lift:0,&tx);
-    HGAUpdateBottomInfoGroups(state,outterGroups?info:nil,control,entryRect,lift,&tx);
+    // Derivative metadata already inherits the parent's lift. Measure its
+    // hidden row against the shifted entry without moving the children twice.
+    BOOL derivativeGroups=compactNotice && adjacentInfo &&
+        HGABottomViewIsC(info,"SSShortVideoDerivateInfoView",&derivateInfoCls);
+    if(derivativeGroups)
+        HGAUpdateBottomInfoGroups(state,info,control,CGRectOffset(entryRect,0,-lift),0,&tx);
+    else HGAUpdateBottomInfoGroups(state,outterGroups?info:nil,control,entryRect,lift,&tx);
     if(tx)[CATransaction commit];
     static _Atomic uint64_t spacingSample;
     if((fabs(state.lastLift-lift)>0.01 || fabs(state.lastProgressLift-progressLift)>0.01) &&

@@ -6,11 +6,11 @@ REA output and the boundary between verified branches and remaining candidates.
 Reuse these results when the host executable SHA-256 matches; inspect only new
 entry points or changed code. A different host build requires a new identity check.
 
-Test versions use `MAJOR.MINOR.PATCH-R1`, then `-R2`, etc. Keep the suffix in the
-settings screen, diagnostics and filenames. Remove it only for a formal release
-to `main`. `tools/version.py --macho` derives the numeric Mach-O version. `test`
-publishes prereleases after required CI checks; do not describe CI as device
-acceptance. Keep every version's source commit and artifact SHA-256 together.
+Use only `MAJOR.MINOR.PATCH` for both `test` and `main`. Never append a suffix
+to new Honggo versions, settings, diagnostics or filenames. Tag test builds
+`test-vMAJOR.MINOR.PATCH` and stable releases `vMAJOR.MINOR.PATCH`.
+Publish test prereleases after required CI checks. Keep each source commit
+and artifact SHA-256 together and distinguish CI from device acceptance.
 
 Keep fixes focused and validate host method ABI at the hook boundary. Do not
 disable generic UIKit/Lynx views, forge reward callbacks, or suppress a callback

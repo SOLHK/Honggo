@@ -345,6 +345,25 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
             if(HGAppearanceEnabled() && HGAppearanceFlag(@"panels.commentHideActivity"))return NO;
             return ((BOOL(*)(id,SEL))original)(plugin,selector);
         });
+    } else if ([className isEqual:@"FQCShortVideoCommentListViewModel"] &&
+               selector==sel_registerName("titleModels") && !strcmp(encoding,"@16@0:8")) {
+        // Both hideNoticeView and the rotating title read this list. Let the
+        // host collapse its own 32pt inset when the last activity disappears.
+        replacement=imp_implementationWithBlock(^id(id model) {
+            NSArray *titles=((id(*)(id,SEL))original)(model,selector);
+            if(!HGAppearanceEnabled() || !HGAppearanceFlag(@"panels.commentHideActivity") ||
+               ![titles isKindOfClass:NSArray.class] || !titles.count)return titles;
+            NSIndexSet *activities=[titles indexesOfObjectsPassingTest:^BOOL(id item,NSUInteger idx,BOOL *stop) {
+                id header=HGReadObjectGetter(item,"header");
+                if([header isKindOfClass:NSAttributedString.class])header=[header string];
+                return [header isKindOfClass:NSString.class] &&
+                    [[header stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] isEqual:@"活动"];
+            }];
+            if(!activities.count)return titles;
+            NSMutableArray *visible=[titles mutableCopy];
+            [visible removeObjectsAtIndexes:activities];
+            return visible;
+        });
     } else if (controller && selector==@selector(prefersStatusBarHidden) && !strcmp(encoding,"B16@0:8")) {
         replacement=imp_implementationWithBlock(^BOOL(UIViewController *owner) {
             return HGAppearanceFlag(@"chrome.hideStatusBar") ? HGStatusBarHiddenForController(owner) : ((BOOL(*)(id,SEL))original)(owner,selector);
@@ -1657,6 +1676,8 @@ void HGInstallAppearance(void) {
         HGAInstallRightHitArea();
         Class commentTop=objc_lookUpClass("FQCShortVideoCommentTopSectionPlugin");
         if(commentTop)HGAHook(commentTop,sel_registerName("shouldShowRankActivity"),"B16@0:8",NO);
+        Class commentList=objc_lookUpClass("FQCShortVideoCommentListViewModel");
+        if(commentList)HGAHook(commentList,sel_registerName("titleModels"),"@16@0:8",NO);
         Class commentRail=objc_lookUpClass("SSShortVideoRightInteractionCommentViewManager");
         if(commentRail) {
             HGAHook(commentRail,sel_registerName("updateModelWithVideoDataModel:"),"v24@0:8@16",NO);

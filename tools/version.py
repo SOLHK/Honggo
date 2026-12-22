@@ -35,14 +35,13 @@ def macho_version(value):
 
 def check_release_channel(value, channel):
     stable = version_tuple(value)[3]
-    if channel == "main" and not stable:
-        raise ValueError("The main release channel requires the stable version without a test/beta suffix.")
+    if not stable:
+        raise ValueError(f"The {channel} release channel requires MAJOR.MINOR.PATCH without a suffix.")
 
 
 def release_tag(value, channel):
     check_release_channel(value, channel)
-    suffix = "-test" if channel == "test" and version_tuple(value)[3] else ""
-    return f"v{value}{suffix}"
+    return f"test-v{value}" if channel == "test" else f"v{value}"
 
 
 def version_from_header(text):
@@ -54,7 +53,11 @@ def version_from_header(text):
 
 
 def read_version(root=ROOT):
-    return version_from_header((Path(root) / VERSION_HEADER).read_text(encoding="utf-8"))
+    # Only historical baselines may include a revision or beta suffix.
+    value = version_from_header((Path(root) / VERSION_HEADER).read_text(encoding="utf-8"))
+    if not version_tuple(value)[3]:
+        raise ValueError("HG_PLUGIN_VERSION requires MAJOR.MINOR.PATCH without a suffix.")
+    return value
 
 
 def git(root, *arguments, check=True):

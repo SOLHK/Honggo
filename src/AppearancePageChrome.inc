@@ -1692,6 +1692,52 @@ static void HGASyncMinePromotion(UIViewController *page,UIView *renderer,BOOL bl
     }
 }
 
+// The 7.4.9.32 Compose drawer can still draw its first 56pt row at y=0
+// after updateSidebarTopInset:. Adjust the incoming full-height frame once,
+// before UIKit sees it. Alternating two sizes after every layout stalls Mine.
+static char HGAMineDrawerTopKey;
+static void (*HGAMineOriginalDrawerFrame)(UIView *,SEL,CGRect);
+static void HGAMineDrawerFrame(UIView *view,SEL cmd,CGRect frame) {
+    CGFloat top=[objc_getAssociatedObject(view,&HGAMineDrawerTopKey) doubleValue];
+    if(top>0 && frame.origin.y==0 && frame.size.height>top &&
+       [view.superview isKindOfClass:objc_lookUpClass("SSMine737KMPRootView")] &&
+       HGReadObjectGetter(view.superview,"sidebarView")==view) {
+        frame.origin.y=top;
+        frame.size.height-=top;
+    }
+    HGAMineOriginalDrawerFrame(view,cmd,frame);
+}
+static void HGAInsetMineDrawer(UIView *root) {
+    UIWindow *window=root.window;
+    if(!window || !HGAUsesPhoneLayout(root))return;
+    UIView *drawer=HGAViewGetter(root,"sidebarView",root);
+    if(![NSStringFromClass(drawer.class) hasPrefix:@"RKMPandroidx.compose.ui.window.ComposeView"])return;
+    CGRect frame=drawer.frame;
+    CGFloat applied=[objc_getAssociatedObject(drawer,&HGAMineDrawerTopKey) doubleValue];
+    if(frame.origin.y!=0 && fabs(frame.origin.y-applied)>0.5)return;
+    CGFloat top=0;
+    if(window.bounds.size.height>window.bounds.size.width) {
+        CGFloat safe=window.safeAreaInsets.top-[root convertPoint:CGPointZero toView:window].y;
+        CGFloat first=CGFLOAT_MAX;
+        Class row=objc_lookUpClass("DanceUI._RenderNodeLayerView");
+        for(UIView *node in HGADescendants(drawer,48)) {
+            if(![node isKindOfClass:row] || node.hidden || fabs(node.bounds.size.height-56)>1 ||
+               fabs(node.bounds.size.width-drawer.bounds.size.width)>1)continue;
+            first=MIN(first,CGRectGetMinY([node convertRect:node.bounds toView:drawer]));
+        }
+        top=MAX(0,safe-(first==CGFLOAT_MAX ? 0 : MAX(0,first)));
+    }
+    if(fabs(top-applied)<0.5 || frame.size.height<=top)return;
+    if(!HGAMineOriginalDrawerFrame)
+        HGAMineOriginalDrawerFrame=(void *)HGInstallVerifiedHook(drawer.class,@selector(setFrame:),
+            "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",(IMP)HGAMineDrawerFrame,@"appearance");
+    if(!HGAMineOriginalDrawerFrame)return;
+    objc_setAssociatedObject(drawer,&HGAMineDrawerTopKey,top>0 ? @(top) : nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    frame.size.height+=frame.origin.y-top;
+    frame.origin.y=top;
+    drawer.frame=frame;
+}
+
 // Move the rank controls and their hit tests together, leaving the bottom fixed.
 static void HGAInsetRankTop(UIView *content) {
     UIWindow *window=content.window;
@@ -1730,6 +1776,7 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
     HGAInstallMineOffscreenQuiescence();
     HGAUpdateMineComposeQuiescence(controller);
     UIView *root=controller.viewIfLoaded;
+    HGAInsetMineDrawer(root);
     BOOL enabled=HGAppearanceEnabled() && root.window;
     if(HGAMineFilterInstalled) {
         id depend=HGReadObjectGetter(controller,"minePageKMPDepend");

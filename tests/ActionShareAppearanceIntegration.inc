@@ -177,6 +177,14 @@
 @implementation FQCShortVideoCommentListCollectionView @end
 @interface FQCShortVideoCommentSearchEntranceView : UIView @end
 @implementation FQCShortVideoCommentSearchEntranceView @end
+@interface FQCShortVideoTitleModel : NSObject
+@property(nonatomic,copy) NSString *header;
+@end
+@implementation FQCShortVideoTitleModel @end
+@interface FQCShortVideoCommentListViewModel : NSObject
+@property(nonatomic,copy) NSArray *titleModels;
+@end
+@implementation FQCShortVideoCommentListViewModel @end
 @interface FQCShortVideoCommentTopSectionPlugin : NSObject
 - (BOOL)shouldShowRankActivity;
 @end
@@ -2162,16 +2170,25 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
             @"panels.commentHideInputPlaceholder":@YES},nil);
         HGAppearanceProcessController(commentVC);
         FQCShortVideoCommentTopSectionPlugin *activity=[FQCShortVideoCommentTopSectionPlugin new];
-        BOOL activityVisible=[activity shouldShowRankActivity];
+        FQCShortVideoCommentListViewModel *listModel=[FQCShortVideoCommentListViewModel new];
+        FQCShortVideoTitleModel *reward=[FQCShortVideoTitleModel new],*notice=[FQCShortVideoTitleModel new];
+        reward.header=@"活动";notice.header=@"公告";
+        listModel.titleModels=@[reward];
+        BOOL activityVisible=[activity shouldShowRankActivity] && listModel.titleModels.count==1;
         HGAppearanceSet(@"panels.commentHideActivity",@YES,nil);
-        BOOL activityOff=![activity shouldShowRankActivity];
+        BOOL activityOff=![activity shouldShowRankActivity] && listModel.titleModels.count==0;
+        NSArray *rotation=@[reward,notice];
+        listModel.titleModels=rotation;
+        Check([listModel.titleModels isEqual:@[notice]] && rotation.count==2,
+            @"the comment title rotation keeps ordinary notices and leaves source models intact");
         cDraft.text=@"有趣评论千千万，不如你也来一条？";
         HGAppearanceProcessController(commentVC);
         BOOL sharedHintHidden=cDraft.hidden;
         cDraft.text=@"已输入的草稿内容";
         HGAppearanceProcessController(commentVC);
         HGAppearanceSet(@"panels.commentHideActivity",@NO,nil);
-        Check(activityVisible && activityOff && [activity shouldShowRankActivity] && sharedHintHidden && !cDraft.hidden,
+        Check(activityVisible && activityOff && [activity shouldShowRankActivity] &&
+            [listModel.titleModels isEqual:rotation] && sharedHintHidden && !cDraft.hidden,
             @"rank activity can be disabled independently and reused hint label becomes visible for a draft");
         BOOL hiddenWithoutGlass=collapseBtn.hidden && hotSearch.hidden && fabs(cList.contentInset.top)<0.5 &&
             fabs(cList.contentOffset.y)<0.5 && cPlaceholder.hidden &&

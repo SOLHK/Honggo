@@ -264,13 +264,12 @@ jobs:
           SIMULATOR_OS: ${{ needs.iphoneos.outputs.simulator_os }}
         run: |
           set -euo pipefail
+          [[ "$PLUGIN_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           if [ "$GITHUB_REF_NAME" = main ]; then
-            [[ "$PLUGIN_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
             release_args=(--latest)
             release_title="Honggo ${PLUGIN_VERSION}"
             release_description="Honggo ${PLUGIN_VERSION} stable release."
           else
-            [[ "$PLUGIN_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)((-R|beta)[1-9][0-9]*)?$ ]]
             release_args=(--prerelease)
             release_title="Honggo ${PLUGIN_VERSION} 测试版 · iOS ${SDK_VERSION}"
             release_description="Honggo ${PLUGIN_VERSION} testing build."
