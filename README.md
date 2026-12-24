@@ -50,3 +50,7 @@
 具体说明见 [外观实现范围与使用边界](https://github.com/SOLHK/Honggo/blob/test/docs/REPAIR_1.1.15-R5.md) 和 [R6 搜索转场与评论适配修正](https://github.com/SOLHK/Honggo/blob/test/docs/REPAIR_1.1.15-R6.md)。参考功能按 Honggo 自身结构独立实现，没有引入 NaiwaGuo 的源码文件或素材；详见 [功能研究与独立实现说明](https://github.com/SOLHK/Honggo/blob/test/docs/REFERENCE_STUDY_NAIWAGUO.md)。
 
 CI 和模拟器结果不等同于实际红果 App 的真机验收。
+
+## 许可证
+
+Copyright (c) 2026 SOLHK。项目中由 SOLHK 有权授权的原创内容适用 [SOLHK Personal Use License 1.0](LICENSE)，允许个人非商业使用；未经书面授权不得复制受保护的原创内容并发布复刻版、二次分发或商用。第三方材料及既有有效许可不受影响。本许可证不是开源许可证。
