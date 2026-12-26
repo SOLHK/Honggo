@@ -1662,8 +1662,6 @@ static void HGAApplyMineWorksGlass(UIViewController *page) {
         if(!CGRectEqualToRect(backing.frame,frame))backing.frame=frame;
         if(backing.superview!=mount)[mount insertSubview:backing belowSubview:renderer];
         HGAApplyIsolatedPageButtonGlass(backing,backing.bounds);
-        HGAState(backing,NO).glass.buttonTint=frame.size.width>100 ?
-            [UIColor colorWithRed:0.90 green:0.34 blue:0.04 alpha:0.90] : nil;
         HGASetHidden(fill,YES);
     }
 }

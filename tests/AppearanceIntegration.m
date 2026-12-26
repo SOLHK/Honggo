@@ -298,26 +298,20 @@ static void Layout(UIView *view){[view setNeedsLayout];[view layoutIfNeeded];}
 static BOOL HGTestOpenGlass(UIView *view) {
     return HGNativeGlassConfigured() && !UIAccessibilityIsReduceTransparencyEnabled();
 }
-static BOOL HGTestFullGlassEffectWithTint(UIVisualEffectView *surface,UIColor *expectedTint) {
+static BOOL HGTestFullGlassEffect(UIVisualEffectView *surface) {
     if (@available(iOS 26.0,*)) {
         if(![surface isKindOfClass:UIVisualEffectView.class])return NO;
         UIGlassEffect *effect=[surface.effect isKindOfClass:UIGlassEffect.class] ? (id)surface.effect : nil;
-        return effect && (expectedTint ? [effect.tintColor isEqual:expectedTint] : !effect.tintColor) && surface.cornerConfiguration && surface.alpha==1 &&
+        return effect && !effect.tintColor && surface.cornerConfiguration && surface.alpha==1 &&
             !surface.maskView && !surface.layer.mask && !surface.clipsToBounds &&
             (!surface.contentView.backgroundColor || CGColorGetAlpha(surface.contentView.backgroundColor.CGColor)==0);
     }
     return NO;
 }
-static BOOL HGTestFullGlassEffect(UIVisualEffectView *surface) {
-    return HGTestFullGlassEffectWithTint(surface,nil);
-}
-static BOOL HGTestButtonGlassWithTint(UIView *surface,UIColor *expectedTint) {
-    return HGTestFullGlassEffectWithTint((id)surface,expectedTint) && !surface.userInteractionEnabled &&
+static BOOL HGTestButtonGlass(UIView *surface) {
+    return HGTestFullGlassEffect((id)surface) && !surface.userInteractionEnabled &&
         surface.accessibilityElementsHidden && !surface.isAccessibilityElement &&
         [[surface valueForKey:@"style"] isEqual:HGALiquidButtonMaterial()];
-}
-static BOOL HGTestButtonGlass(UIView *surface) {
-    return HGTestButtonGlassWithTint(surface,nil);
 }
 static BOOL HGTestMaterialRadius(UIView *view, CGFloat radius) {
     if (@available(iOS 26.0,*))
