@@ -1,4 +1,4 @@
-static BOOL HGTestPageGlassSurface(UIView *surface,UIView *touchHost) {
+static BOOL HGTestPageGlassSurfaceWithTint(UIView *surface,UIView *touchHost,UIColor *expectedTint) {
     if(![surface isKindOfClass:UIVisualEffectView.class] || surface.userInteractionEnabled ||
         surface.isAccessibilityElement || !surface.accessibilityElementsHidden ||
         !CGAffineTransformIsIdentity(surface.transform) ||
@@ -13,13 +13,13 @@ static BOOL HGTestPageGlassSurface(UIView *surface,UIView *touchHost) {
             CAGradientLayer *meniscus=[surface valueForKey:@"glassMeniscusLayer"];
             BOOL pureNativeGlass=(rim==nil && dome==nil && specular==nil && meniscus==nil);
             if(!touchHost) {
-                return HGTestButtonGlass(surface) && !((UIGlassEffect *)effectView.effect).interactive &&
+                return HGTestButtonGlassWithTint(surface,expectedTint) && !((UIGlassEffect *)effectView.effect).interactive &&
                     [[surface valueForKey:@"localTouchFeedback"] boolValue] &&
                     [surface.cornerConfiguration isEqual:UICornerConfiguration.capsuleConfiguration] &&
                     pureNativeGlass;
             }
             UIView *gestureHost=((UIView *(*)(id,SEL))objc_msgSend)(surface,sel_registerName("_flexInteractionGestureView"));
-            return HGTestButtonGlass(surface) && ((UIGlassEffect *)effectView.effect).interactive &&
+            return HGTestButtonGlassWithTint(surface,expectedTint) && ((UIGlassEffect *)effectView.effect).interactive &&
                 gestureHost==touchHost &&
                 [surface.cornerConfiguration isEqual:UICornerConfiguration.capsuleConfiguration] &&
                 pureNativeGlass;
@@ -31,6 +31,9 @@ static BOOL HGTestPageGlassSurface(UIView *surface,UIView *touchHost) {
     return UIAccessibilityIsReduceTransparencyEnabled() ?
         !effectView.effect && background && CGColorGetAlpha(background.CGColor)==1 :
         [effectView.effect isKindOfClass:UIBlurEffect.class];
+}
+static BOOL HGTestPageGlassSurface(UIView *surface,UIView *touchHost) {
+    return HGTestPageGlassSurfaceWithTint(surface,touchHost,nil);
 }
 
 @interface FQVShortVideoPlayerCellView (HGABeta9Fixture)
@@ -2715,8 +2718,10 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         for(UIView *back in worksPage.view.subviews) {
             if(![back.accessibilityIdentifier isEqual:@"honggo.appearance.mine.works"])continue;
             UIView *surface=Find(back,material);
+            UIColor *expectedTint=i==4 && CGRectEqualToRect(back.frame,item.frame) ?
+                [UIColor colorWithRed:0.90 green:0.34 blue:0.04 alpha:0.90] : nil;
             worksOK &= [worksPage.view.subviews indexOfObject:back]<[worksPage.view.subviews indexOfObject:worksRenderer] &&
-                HGTestPageGlassSurface(surface,nil) && !back.userInteractionEnabled;
+                HGTestPageGlassSurfaceWithTint(surface,nil,expectedTint) && !back.userInteractionEnabled;
             for(UIView *f in workFills)if(f.window && CGRectEqualToRect(back.frame,f.superview.frame))matched++;
         }
         worksOK &= matched==4;
