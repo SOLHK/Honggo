@@ -1594,9 +1594,39 @@ static void HGAUpdateMineMenu(UIViewController *controller,UIView *titleBar,NSMu
     [button layoutIfNeeded];
 }
 
-// The Works page is Compose. Its chip labels and actions are drawn separately
-// from their fills. Keep the drawing and the input tree owned by the host.
-static char HGAMineWorksGlassKey;
+// The Works publish icon and title are white DanceUI drawings, not a UIButton
+// title. Invert just that artwork on light pages, never the glass or the list.
+static char HGAMineWorksGlassKey,HGAMineWorksInkKey;
+static id HGAMineWorksInkFilter(void) {
+    static id filter;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        Class type=objc_lookUpClass("CAFilter");
+        SEL factory=sel_registerName("filterWithType:");
+        if(HGAMineMethodMatches(type,factory,"@24@0:8@16"))
+            filter=((id (*)(id,SEL,id))objc_msgSend)(type,factory,@"colorInvert");
+    });
+    return filter;
+}
+
+static void HGAMineWorksUpdateInk(UIViewController *page,NSArray<UIView *> *art) {
+    NSArray<UIView *> *previous=objc_getAssociatedObject(page,&HGAMineWorksInkKey);
+    if(!previous && !art.count)return;
+    id filter=HGAMineWorksInkFilter();
+    for(UIView *view in previous) {
+        if([art containsObject:view])continue;
+        NSMutableArray *filters=[view.layer.filters mutableCopy];
+        [filters removeObjectIdenticalTo:filter];
+        view.layer.filters=filters.count ? filters : nil;
+    }
+    for(UIView *view in art) {
+        NSArray *filters=view.layer.filters;
+        if(![filters containsObject:filter])view.layer.filters=filters.count ? [filters arrayByAddingObject:filter] : @[filter];
+    }
+    if(!art.count || ![previous isEqualToArray:art])
+        objc_setAssociatedObject(page,&HGAMineWorksInkKey,art.count ? art : nil,OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
 static void HGAApplyMineWorksGlass(UIViewController *page) {
     UIView *root=page.viewIfLoaded;
     BOOL enabled=root.window && HGAUsesPhoneLayout(root) && HGAppearanceFlag(@"player.mineGlass") && HGAppearanceEnabled();
@@ -1607,42 +1637,79 @@ static void HGAApplyMineWorksGlass(UIViewController *page) {
     HGAWatchMineComposeRenderer(page,renderer,&HGAMineWorksWatchKey);
     NSMapTable<UIView *,UIView *> *backings=objc_getAssociatedObject(page,&HGAMineWorksGlassKey);
     if(!renderer && !backings)return;
-    NSMutableArray<UIView *> *chips=[NSMutableArray array];
-    NSMutableArray<UIView *> *actions=[NSMutableArray array];
+    NSMutableArray<UIView *> *titles=[NSMutableArray array],*fills=[NSMutableArray array];
     CGFloat width=CGRectGetWidth(renderer.bounds);
-    for(UIView *fill in HGADescendants(renderer,128)) {
-        if(![NSStringFromClass(fill.class) isEqual:@"DanceUI._UIGraphicsView"] ||
-           !HGAVisible(fill.superview) || (fill.hidden && !HGAState(fill,NO).visibility))continue;
-        CGRect r=[fill convertRect:fill.bounds toView:renderer];
+    for(UIView *node in HGADescendants(renderer,128)) {
+        NSString *name=NSStringFromClass(node.class);
+        BOOL graphic=[name isEqual:@"DanceUI._UIGraphicsView"];
+        if(!graphic && ![name hasSuffix:@"CGDrawingView"] && ![node isKindOfClass:UILabel.class])continue;
+        CGRect r=[node convertRect:node.bounds toView:renderer];
         CGFloat w=r.size.width,h=r.size.height;
+        if(!graphic) {
+            if(!HGAVisible(node))continue;
+            BOOL top=CGRectGetMinY(r)>=-1 && CGRectGetMaxY(r)<=46 && w>=20 && w<=52 && h>=10 && h<=25;
+            BOOL center=CGRectGetMinY(r)>60 && fabs(CGRectGetMidX(r)-width/2)<=18 && w<=80 && h<=40;
+            if(top || center)[titles addObject:node];
+            continue;
+        }
+        if(!HGAVisible(node.superview) || (node.hidden && !HGAState(node,NO).visibility))continue;
         BOOL chip=CGRectGetMinY(r)>=-1 && CGRectGetMaxY(r)<=46 && fabs(w-52)<=2 && fabs(h-29)<=2;
-        // The publish variant includes a leading video icon and measures
-        // 122 x 36pt on the 440pt layout. Its text alone is off center.
         BOOL publish=fabs(w-122)<=3 && fabs(h-36)<=2;
         BOOL action=CGRectGetMinY(r)>60 && fabs(CGRectGetMidX(r)-width/2)<=2 &&
             (publish || (fabs(w-66)<=2 && fabs(h-33)<=2) || (fabs(w-80)<=2 && fabs(h-40)<=2));
-        if(!chip && !action)continue;
-        // Exclude picture tiles or empty decorations of the same size.
-        for(UIView *text in HGADescendants(fill.superview,16)) {
-            if(![NSStringFromClass(text.class) hasSuffix:@"CGDrawingView"] && ![text isKindOfClass:UILabel.class])continue;
-            CGRect label=[text convertRect:text.bounds toView:renderer];
-            if(!HGAVisible(text) || fabs(CGRectGetMidX(label)-CGRectGetMidX(r))>(publish ? 16 : 3) ||
-               fabs(CGRectGetMidY(label)-CGRectGetMidY(r))>3 || label.size.width>w || label.size.height>h)continue;
-            [(chip ? chips : actions) addObject:fill];
-            break;
+        if(chip || action)[fills addObject:node];
+    }
+    NSMutableArray<UIView *> *active=[NSMutableArray array],*ink=nil;
+    for(UIView *title in titles) {
+        CGRect label=[title convertRect:title.bounds toView:renderer];
+        UIView *fill=nil;
+        CGRect rect=CGRectZero;
+        for(UIView *candidate in fills) {
+            CGRect r=[candidate convertRect:candidate.bounds toView:renderer];
+            if(fabs(CGRectGetMidX(label)-CGRectGetMidX(r))>(r.size.width>100 ? 16 : 3) ||
+               fabs(CGRectGetMidY(label)-CGRectGetMidY(r))>3 ||
+               label.size.width>r.size.width || label.size.height>r.size.height)continue;
+            fill=candidate;rect=r;break;
         }
-    }
-    if(chips.count==3 || chips.count==4)[actions addObjectsFromArray:chips];
-    for(UIView *fill in backings.keyEnumerator.allObjects) {
-        if([actions containsObject:fill])continue;
-        UIView *backing=[backings objectForKey:fill];
-        HGASetHidden(fill,NO);
-        HGARemoveGlass(backing);
-        [backing removeFromSuperview];
-        [backings removeObjectForKey:fill];
-    }
-    for(UIView *fill in actions) {
-        UIView *backing=[backings objectForKey:fill];
+        if(!fill) {
+            // A chip with no separate fill still has its own title. Restrict
+            // this case to the Works row (16pt inset, 52pt chips, 6pt gaps).
+            CGFloat x=CGRectGetMidX(label),y=CGRectGetMidY(label);
+            CGFloat slot=round((x-42)/58);
+            if(slot<0 || slot>3 || fabs(x-(42+58*slot))>4 || fabs(y-19)>4)continue;
+            rect=CGRectMake(x-26,y-14.5,52,29);
+        }
+        UIView *key=fill ?: title;
+        if([active containsObject:key])continue;
+        // Stop outside the clipped button, but inside the row. A backing below
+        // the entire Compose renderer disappears behind its opaque page fill.
+        UIView *anchor=title;
+        CGRect area=CGRectInset(rect,-2,-2);
+        while(anchor.superview!=renderer) {
+            UIView *group=anchor.superview;
+            if(!CGRectContainsRect(area,[group convertRect:group.bounds toView:renderer]))break;
+            anchor=group;
+        }
+        UIView *mount=anchor.superview;
+        NSArray<UIView *> *siblings=mount.subviews;
+        if(rect.size.width>100) {
+            BOOL light=HGAAdaptivePageStyle(page,title)!=UIUserInterfaceStyleDark;
+            if(light && !HGAMineWorksInkFilter())continue;
+            // The play icon can be a sibling of the title. Keep both above glass.
+            UIView *first=nil;
+            for(UIView *part in siblings) {
+                if(part==fill || HGAOwnView(part) || !HGAVisible(part) ||
+                   !CGRectContainsRect(area,[part convertRect:part.bounds toView:renderer]))continue;
+                if(!first)first=part;
+                if(light) {
+                    if(!ink)ink=[NSMutableArray array];
+                    [ink addObject:part];
+                }
+            }
+            if(first)anchor=first;
+        }
+        [active addObject:key];
+        UIView *backing=[backings objectForKey:key];
         if(!backing) {
             if(!backings) {
                 backings=[NSMapTable strongToStrongObjectsMapTable];
@@ -1652,17 +1719,23 @@ static void HGAApplyMineWorksGlass(UIViewController *page) {
             backing.accessibilityIdentifier=@"honggo.appearance.mine.works";
             backing.userInteractionEnabled=NO;
             backing.accessibilityElementsHidden=YES;
-            [backings setObject:backing forKey:fill];
+            [backings setObject:backing forKey:key];
         }
-        // DanceUI clips each button and reorders its children on redraw.
-        // Keep the glass below the renderer, outside the clipped button,
-        // so it never samples the glyphs or covers the host's hit target.
-        UIView *mount=renderer.superview;
-        CGRect frame=[fill convertRect:fill.bounds toView:mount];
+        CGRect frame=[renderer convertRect:rect toView:mount];
         if(!CGRectEqualToRect(backing.frame,frame))backing.frame=frame;
-        if(backing.superview!=mount)[mount insertSubview:backing belowSubview:renderer];
+        NSUInteger index=[siblings indexOfObjectIdenticalTo:anchor];
+        if(!index || siblings[index-1]!=backing)[mount insertSubview:backing belowSubview:anchor];
         HGAApplyIsolatedPageButtonGlass(backing,backing.bounds);
         HGASetHidden(fill,YES);
+    }
+    HGAMineWorksUpdateInk(page,ink);
+    for(UIView *key in backings.keyEnumerator.allObjects) {
+        if([active containsObject:key])continue;
+        UIView *backing=[backings objectForKey:key];
+        HGASetHidden(key,NO);
+        HGARemoveGlass(backing);
+        [backing removeFromSuperview];
+        [backings removeObjectForKey:key];
     }
 }
 

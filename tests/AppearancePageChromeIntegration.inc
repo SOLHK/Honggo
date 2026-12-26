@@ -2685,13 +2685,17 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [profileMine willMoveToParentViewController:nil];[profileMine.view removeFromSuperview];[profileMine removeFromParentViewController];
 
     SSMineWorksKMPSubViewController *worksPage=[SSMineWorksKMPSubViewController new];
+    worksPage.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;
     [host addChildViewController:worksPage];
     worksPage.view.frame=CGRectMake(0,0,440,731);[root addSubview:worksPage.view];
     [worksPage didMoveToParentViewController:host];
     UIView *worksRenderer=[[rendererClass alloc] initWithFrame:worksPage.view.bounds];
     [worksPage.view addSubview:worksRenderer];
-    NSMutableArray<UIView *> *workFills=[NSMutableArray array];
-    NSArray *names=@[@"全部",@"剧作",@"合集",@"写剧评",@"去发布",@"创建合集"];
+    UIView *worksBackground=[[graphicsClass alloc] initWithFrame:worksRenderer.bounds];
+    worksBackground.backgroundColor=UIColor.whiteColor;
+    [worksRenderer addSubview:worksBackground];
+    NSMutableArray<UIView *> *workFills=[NSMutableArray array],*workItems=[NSMutableArray array];
+    NSArray *names=@[@"全部",@"剧作",@"合集",@"写剧评",@"去发表",@"创建合集"];
     BOOL worksOK=YES;
     UIView *lastAction=nil;
     for(NSUInteger i=0;i<names.count;i++) {
@@ -2701,10 +2705,21 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         item.clipsToBounds=YES;
         UIView *fill=[[graphicsClass alloc] initWithFrame:item.bounds];
         UIView *glyph=[[drawingClass alloc] initWithFrame:CGRectInset(item.bounds,10,6)];
-        if(i==4)glyph.frame=CGRectMake(50,8,42,20);
+        if(i==4) {
+            glyph.frame=CGRectMake(50,8,42,20);
+            UIView *play=[[graphicsClass alloc] initWithFrame:CGRectMake(30,10,16,16)];
+            play.userInteractionEnabled=NO;
+            play.backgroundColor=glyph.backgroundColor=UIColor.whiteColor;
+            [item addSubview:play];
+            // A redraw replaces one filter with a title-only variant and
+            // moves another control above the previously installed backings.
+            [workFills[0] removeFromSuperview];
+            [worksRenderer bringSubviewToFront:workItems[1]];
+        }
+        if(i==5)[workItems[0] addSubview:workFills[0]];
         glyph.userInteractionEnabled=NO;fill.userInteractionEnabled=NO;
         [item addSubview:glyph];[item addSubview:fill];
-        [worksRenderer addSubview:item];[workFills addObject:fill];
+        [worksRenderer addSubview:item];[workFills addObject:fill];[workItems addObject:item];
         if(i<3)continue;
         [lastAction removeFromSuperview];lastAction=item;
         [worksPage handleFirstFrameRendered];
@@ -2712,24 +2727,38 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         worksOK &= Count(worksPage.view,@"honggo.appearance.mine.works")==4 && fill.hidden &&
             !glyph.hidden && !Find(item,material) && [worksRenderer hitTest:item.center withEvent:nil]==item;
         NSUInteger matched=0;
-        for(UIView *back in worksPage.view.subviews) {
+        NSArray<UIView *> *order=worksRenderer.subviews;
+        for(UIView *back in order) {
             if(![back.accessibilityIdentifier isEqual:@"honggo.appearance.mine.works"])continue;
             UIView *surface=Find(back,material);
-            worksOK &= [worksPage.view.subviews indexOfObject:back]<[worksPage.view.subviews indexOfObject:worksRenderer] &&
-                HGTestPageGlassSurface(surface,nil) && !back.userInteractionEnabled;
-            for(UIView *f in workFills)if(f.window && CGRectEqualToRect(back.frame,f.superview.frame))matched++;
+            NSUInteger index=[order indexOfObjectIdenticalTo:back];
+            worksOK &= index>[order indexOfObjectIdenticalTo:worksBackground] &&
+                HGTestPageGlassSurface(surface,nil) && !back.userInteractionEnabled && !back.layer.filters.count;
+            for(UIView *target in workItems)if(target.window && index+1==[order indexOfObjectIdenticalTo:target] &&
+                fabs(back.center.x-target.center.x)<0.01 && fabs(back.center.y-target.center.y)<0.01 &&
+                CGSizeEqualToSize(back.bounds.size,target.bounds.size))matched++;
         }
         worksOK &= matched==4;
         for(NSUInteger chip=0;chip<3;chip++) {
-            UIView *target=workFills[chip].superview;
-            worksOK &= workFills[chip].hidden && !Find(target,material) &&
+            UIView *target=workItems[chip];
+            worksOK &= workFills[chip].hidden==(workFills[chip].superview!=nil) &&
+                !target.layer.filters.count && !Find(target,material) &&
                 [worksRenderer hitTest:target.center withEvent:nil]==target;
         }
+        if(i==4) {
+            BOOL lightInk=item.layer.filters.count==1 && !worksRenderer.layer.filters.count;
+            HGANightThemeEnabledForTests=YES;HGAppearanceProcessController(worksPage);
+            BOOL nightInk=!item.layer.filters.count && fill.hidden;
+            HGANightThemeEnabledForTests=NO;HGAppearanceProcessController(worksPage);
+            Check(lightInk && nightInk && item.layer.filters.count==1 && !glyph.hidden,
+                @"Works publish changes only the white icon and title in Day mode, retaining white in Night mode");
+        }
+        if(i==5)worksOK &= !workItems[4].layer.filters.count;
     }
     HGAppearanceSet(@"player.mineGlass",@NO,nil);HGAppearanceProcessController(worksPage);
     for(UIView *fill in workFills)worksOK &= !fill.hidden;
     Check(worksOK && !Find(worksPage.view,@"honggo.appearance.mine.works"),
-        @"Mine Works preserves hit owners and text for three filters and each empty-state action, including reuse and restoration");
+        @"Works glass sits above opaque Compose content and below native targets across missing fills, redraws and restoration");
     [worksPage willMoveToParentViewController:nil];[worksPage.view removeFromSuperview];[worksPage removeFromParentViewController];
     HGAppearanceSet(@"player.mineGlass",@YES,nil);
 
