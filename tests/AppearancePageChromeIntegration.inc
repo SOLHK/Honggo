@@ -1652,6 +1652,15 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
 
     NSMutableDictionary *allHidden=[NSMutableDictionary dictionary];
     for(NSString *key in keys)allHidden[[@"layout.channels.hide." stringByAppendingString:key]]=@YES;
+    channels.titles=[@[@"年度大赏"] arrayByAddingObjectsFromArray:titles];
+    [categoryList reloadData];Layout(categoryList);
+    HGAppearanceApply(allHidden,nil);Layout(header);
+    BOOL annualOnly=!header.hidden && Find(header,material)!=nil;
+    HGAppearanceSet(@"layout.channels.hide.annual",@YES,nil);Layout(header);
+    Check(annualOnly && header.hidden,@"seasonal channel survives hiding the six other tools and can be hidden independently");
+    channels.titles=titles;
+    [categoryList reloadData];Layout(categoryList);
+    HGAppearanceSet(@"layout.channels.hide.annual",@NO,nil);
     HGAppearanceApply(allHidden,nil);
     Check(header.hidden && !Find(header,material) && !Find(header,@"honggo.appearance.header.sidebar") &&
         !Find(header,@"honggo.appearance.header.search"),
@@ -2687,10 +2696,12 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     UIView *lastAction=nil;
     for(NSUInteger i=0;i<names.count;i++) {
         CGRect frame=i<3 ? CGRectMake(16+i*58,4.33,52,29) :
-            i==3 ? CGRectMake(187,280,66,33) : CGRectMake(180,371,80,40);
+            i==3 ? CGRectMake(187,280,66,33) : i==4 ? CGRectMake(159,246,122,36) : CGRectMake(180,371,80,40);
         UIView *item=[[glyphClass alloc] initWithFrame:frame];
+        item.clipsToBounds=YES;
         UIView *fill=[[graphicsClass alloc] initWithFrame:item.bounds];
         UIView *glyph=[[drawingClass alloc] initWithFrame:CGRectInset(item.bounds,10,6)];
+        if(i==4)glyph.frame=CGRectMake(50,8,42,20);
         glyph.userInteractionEnabled=NO;fill.userInteractionEnabled=NO;
         [item addSubview:glyph];[item addSubview:fill];
         [worksRenderer addSubview:item];[workFills addObject:fill];
@@ -2698,18 +2709,26 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
         [lastAction removeFromSuperview];lastAction=item;
         [worksPage handleFirstFrameRendered];
         HGAppearanceProcessController(worksPage);
-        worksOK &= Count(worksRenderer,@"honggo.appearance.mine.works")==4 && fill.hidden &&
-            !glyph.hidden && HGTestPageGlassSurface(Find(item,material),nil) &&
-            [worksRenderer hitTest:item.center withEvent:nil]==item;
+        worksOK &= Count(worksPage.view,@"honggo.appearance.mine.works")==4 && fill.hidden &&
+            !glyph.hidden && !Find(item,material) && [worksRenderer hitTest:item.center withEvent:nil]==item;
+        NSUInteger matched=0;
+        for(UIView *back in worksPage.view.subviews) {
+            if(![back.accessibilityIdentifier isEqual:@"honggo.appearance.mine.works"])continue;
+            UIView *surface=Find(back,material);
+            worksOK &= [worksPage.view.subviews indexOfObject:back]<[worksPage.view.subviews indexOfObject:worksRenderer] &&
+                HGTestPageGlassSurface(surface,nil) && !back.userInteractionEnabled;
+            for(UIView *f in workFills)if(f.window && CGRectEqualToRect(back.frame,f.superview.frame))matched++;
+        }
+        worksOK &= matched==4;
         for(NSUInteger chip=0;chip<3;chip++) {
             UIView *target=workFills[chip].superview;
-            worksOK &= workFills[chip].hidden && HGTestPageGlassSurface(Find(target,material),nil) &&
+            worksOK &= workFills[chip].hidden && !Find(target,material) &&
                 [worksRenderer hitTest:target.center withEvent:nil]==target;
         }
     }
     HGAppearanceSet(@"player.mineGlass",@NO,nil);HGAppearanceProcessController(worksPage);
     for(UIView *fill in workFills)worksOK &= !fill.hidden;
-    Check(worksOK && !Find(worksRenderer,@"honggo.appearance.mine.works"),
+    Check(worksOK && !Find(worksPage.view,@"honggo.appearance.mine.works"),
         @"Mine Works preserves hit owners and text for three filters and each empty-state action, including reuse and restoration");
     [worksPage willMoveToParentViewController:nil];[worksPage.view removeFromSuperview];[worksPage removeFromParentViewController];
     HGAppearanceSet(@"player.mineGlass",@YES,nil);

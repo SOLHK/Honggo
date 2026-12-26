@@ -1351,6 +1351,12 @@ static void HGSpeedTipShow(UIView *tip,SEL cmd,UIView *container) {
     HGRefreshSpeedTipFeed(tip.superview);
 }
 
+static void (*HGOriginalAlignedSpeedTipShow)(id,SEL,id,id);
+static void HGAlignedSpeedTipShow(UIView *tip,SEL cmd,UIView *container,UIView *alignment) {
+    HGOriginalAlignedSpeedTipShow(tip,cmd,container,alignment);
+    HGRefreshSpeedTipFeed(tip.superview);
+}
+
 static void (*HGOriginalSpeedTipMove)(id,SEL,id);
 static void HGSpeedTipMove(UIView *tip,SEL cmd,UIView *parent) {
     UIView *previous=tip.superview;
@@ -1713,8 +1719,13 @@ BOOL HGInstallTabBar(void) {
                 sel_registerName("mountMallViewIfNeeded"), "v16@0:8", (IMP)HGMallMount);
         Class speedTip=objc_lookUpClass("FQVShortVideoLockPlayRateTipsView");
         if ([speedTip isSubclassOfClass:UIView.class]) {
-            HGOriginalSpeedTipShow=(void (*)(id,SEL,id))HGReplaceMethod(speedTip,sel_registerName("showTipsViewWithContainerView:"),
-                "v24@0:8@16",(IMP)HGSpeedTipShow);
+            SEL aligned=sel_registerName("showTipsViewWithContainerView:horizontalAlignmentView:");
+            if(class_getInstanceMethod(speedTip,aligned))
+                HGOriginalAlignedSpeedTipShow=(void (*)(id,SEL,id,id))HGReplaceMethod(speedTip,aligned,
+                    "v32@0:8@16@24",(IMP)HGAlignedSpeedTipShow);
+            else
+                HGOriginalSpeedTipShow=(void (*)(id,SEL,id))HGReplaceMethod(speedTip,sel_registerName("showTipsViewWithContainerView:"),
+                    "v24@0:8@16",(IMP)HGSpeedTipShow);
             HGOriginalSpeedTipMove=(void (*)(id,SEL,id))HGReplaceMethod(speedTip,@selector(willMoveToSuperview:),
                 "v24@0:8@16",(IMP)HGSpeedTipMove);
         }

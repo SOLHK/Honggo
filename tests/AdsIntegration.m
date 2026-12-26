@@ -119,11 +119,13 @@ static NSUInteger nativeGameInitializations;
 @end
 
 @interface BDADShortVideoAdStrategyImp : NSObject
+- (BOOL)shouldRequestShortVideoAd:(NSInteger)scene adType:(NSInteger)type;
 - (BOOL)shouldRequestShortVideoAd:(NSInteger)scene;
 - (BOOL)shouldRequestPauseAd:(NSInteger)scene;
 - (BOOL)shouldRequestPatchAd:(NSInteger)scene;
 @end
 @implementation BDADShortVideoAdStrategyImp
+- (BOOL)shouldRequestShortVideoAd:(NSInteger)scene adType:(NSInteger)type { return scene==1 && type>=0; }
 - (BOOL)shouldRequestShortVideoAd:(NSInteger)scene {return scene>=0;}
 - (BOOL)shouldRequestPauseAd:(NSInteger)scene {return scene>=0;}
 - (BOOL)shouldRequestPatchAd:(NSInteger)scene {return scene>=0;}
@@ -166,12 +168,29 @@ static NSUInteger nativeGameInitializations;
 @property(nonatomic,strong) HGAdMaterialFixture *materielData;
 @end
 @implementation SSShortVideoInsertModel @end
+@interface BDADShortVideoContainerPropAccessor : NSObject
++ (BOOL)shouldSkipCopyPortraitAdsOnEnterLandscapeWithContext:(id)context;
+@end
+@implementation BDADShortVideoContainerPropAccessor
++ (BOOL)shouldSkipCopyPortraitAdsOnEnterLandscapeWithContext:(id)context {return NO;}
+@end
+@interface SSShortVideoUUIDInsertItem : NSObject
+@property(nonatomic,strong) id insertModel;
+@end
+@implementation SSShortVideoUUIDInsertItem @end
+@interface SSEcomForceAdData : NSObject @end
+@implementation SSEcomForceAdData @end
 @interface HGHomepageInsertFixture : NSObject
+@property(nonatomic,copy) NSArray *batch;
+- (NSInteger)insertModelArr:(NSArray *)items;
+- (NSInteger)insertItemArr:(NSArray *)items;
 @property(nonatomic) NSUInteger accepted;
 - (NSInteger)insertModel:(id)model videoIndex:(NSInteger)index isAfter:(BOOL)after;
 - (NSInteger)insertModel:(id)model videoDataModelUUID:(NSInteger)uuid;
 @end
 @implementation HGHomepageInsertFixture
+- (NSInteger)insertModelArr:(NSArray *)items { self.batch=items; return 7; }
+- (NSInteger)insertItemArr:(NSArray *)items { self.batch=items; return 8; }
 - (NSInteger)insertModel:(id)model videoIndex:(NSInteger)index isAfter:(BOOL)after {
     self.accepted++;return index;
 }
@@ -294,6 +313,7 @@ static NSUInteger nativeGameInitializations;
 - (void)parseGameDict;
 @end
 @implementation SSNaturalAdData
+- (id)createInsertView { return nil; }
 - (void)parseGameDict {
     self.parseCalls++;
     self.gameContent = self.gameAfterParsing;
@@ -1279,25 +1299,27 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     if (!enabled) return;
 
     SSNaturalAdData *mandatory = [SSNaturalAdData new];
-    mandatory.forceWatchTime = 1;
     mandatory.gameAfterParsing = YES;
-    [self check:[manager tryInsertDataToSaaS:mandatory] && manager.originalCalls == 1 &&
-        manager.lastArgument == mandatory && mandatory.parseCalls == 0 && !mandatory.isGameContent
-        name:@"positive force-watch time preserves the original argument and bypasses optional-game parsing"];
+    for(NSNumber *seconds in @[@1,@5,@30,@120,@(NSIntegerMax)]) {
+        mandatory.forceWatchTime = seconds.integerValue;
+        [self check:![manager tryInsertDataToSaaS:mandatory] && !manager.originalCalls &&
+            !manager.lastArgument && mandatory.parseCalls == 0 && mandatory.forceWatchTime == seconds.integerValue
+            name:[NSString stringWithFormat:@"declines %@s sponsored cards without changing watch state",seconds]];
+    }
     SSNaturalAdData *commercial = [SSNaturalAdData new];
-    [self check:![manager tryInsertDataToSaaS:commercial] && manager.originalCalls == 1 &&
-        manager.lastArgument == mandatory && commercial.parseCalls == 0
+    [self check:![manager tryInsertDataToSaaS:commercial] && !manager.originalCalls &&
+        !manager.lastArgument && commercial.parseCalls == 0
         name:@"a skippable non-game commercial is declined before its feed page is allocated"];
     NSObject *unknown = [NSObject new];
-    [self check:[manager tryInsertDataToSaaS:unknown] && manager.originalCalls == 2 && manager.lastArgument == unknown
+    [self check:[manager tryInsertDataToSaaS:unknown] && manager.originalCalls == 1 && manager.lastArgument == unknown
         name:@"an unknown payload without classification methods reaches the original unchanged"];
     HGUnexpectedNaturalAdData *subclass = [HGUnexpectedNaturalAdData new];
-    [self check:[manager tryInsertDataToSaaS:subclass] && manager.originalCalls == 3 &&
+    [self check:[manager tryInsertDataToSaaS:subclass] && manager.originalCalls == 2 &&
         manager.lastArgument == subclass && subclass.parseCalls == 0 && !subclass.isGameContent
         name:@"an unexpected subclass bypasses its parser and retains the original path"];
     NSObject *refused = [NSObject new];
     manager.originalResult = NO;
-    [self check:![manager tryInsertDataToSaaS:refused] && manager.originalCalls == 4 &&
+    [self check:![manager tryInsertDataToSaaS:refused] && manager.originalCalls == 3 &&
         manager.lastArgument == refused
         name:@"the original insertion refusal is preserved for ordinary content"];
 
@@ -1308,11 +1330,11 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     SSNaturalAdData *repeatGame = [SSNaturalAdData new];
     repeatGame.gameAfterParsing = YES;
     [self check:![manager tryInsertDataToSaaS:repeatGame] && repeatGame.parseCalls == 0 &&
-        manager.originalCalls == 4 && manager.lastArgument == refused
+        manager.originalCalls == 3 && manager.lastArgument == refused
         name:@"optional-game classification still declines after repeated installation"];
     manager.originalResult = YES;
     NSObject *repeatOrdinary = [NSObject new];
-    [self check:[manager tryInsertDataToSaaS:repeatOrdinary] && manager.originalCalls == 5 &&
+    [self check:[manager tryInsertDataToSaaS:repeatOrdinary] && manager.originalCalls == 4 &&
         manager.lastArgument == repeatOrdinary
         name:@"ordinary insertion reaches its original exactly once after reinstallation without recursion"];
 }
@@ -1416,8 +1438,7 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
 
     SSNaturalAdManager *manager = [SSNaturalAdManager new];
     manager.originalResult = YES;
-    SSNaturalAdData *ordinary = [SSNaturalAdData new];
-    ordinary.forceWatchTime=1;
+    SSNaturalAdData *ordinary = [HGUnexpectedNaturalAdData new];
     [self check:[manager tryInsertDataToSaaS:ordinary] && manager.originalCalls == 1 &&
         manager.lastArgument == ordinary && ordinary.parseCalls == 0 && foreignNaturalInsertions == 1
         name:@"a later natural interposer reaches the wrapper and host once without recursion"];
@@ -1453,8 +1474,7 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     [self check:method_getImplementation(naturalMethod) == natural &&
         method_getImplementation(initializerMethod) == initializer && method_getImplementation(patchMethod) == patch
         name:@"removing the later interposers retains the original forwarding wrappers"];
-    SSNaturalAdData *restored = [SSNaturalAdData new];
-    restored.forceWatchTime=1;
+    SSNaturalAdData *restored = [HGUnexpectedNaturalAdData new];
     [self check:[manager tryInsertDataToSaaS:restored] && manager.originalCalls == 2 &&
         manager.lastArgument == restored && restored.parseCalls == 0 && foreignNaturalInsertions == 2
         name:@"natural forwarding still reaches the host once after interposer removal"];
@@ -1788,6 +1808,11 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     [defaults setBool:YES forKey:@"HongguoGlass.patch"];
     HGInstallAds();
     id feedReason=nil,pauseReason=nil,patchReason=nil,otherReason=nil;
+    [self check:![strategy shouldRequestShortVideoAd:1 adType:0] &&
+        ![strategy shouldRequestShortVideoAd:1 adType:1] && ![strategy shouldRequestShortVideoAd:1 adType:2] &&
+        [strategy shouldRequestShortVideoAd:1 adType:99] && ![strategy shouldRequestShortVideoAd:0 adType:99] &&
+        [BDADShortVideoContainerPropAccessor shouldSkipCopyPortraitAdsOnEnterLandscapeWithContext:nil]
+        name:@"typed requests preserve other business decisions and decline portrait ad copies into landscape"];
     [self check:![homepageAds homepageCard:@"quote" cached:YES] &&
         ![homepageAds homepageCard:@"external-game" cached:NO] &&
         ![homepageAds shouldRequestShortVideoAd] && ![homepageAds shouldRequestPauseAd] && ![homepageAds shouldRequestPatchAd] &&
@@ -1806,6 +1831,15 @@ static void HGForeignPatchPresentation(id self, SEL cmd, id context, id series, 
     SSShortVideoInsertModel *nonAdInsert=[SSShortVideoInsertModel new];
     BOOL preserved=YES;
     for (HGHomepageInsertFixture *queue in @[[FQVShortVideoListVCInsertComponent new],[FQVShortVideoListVCLandSpaceInsertComponent new]]) {
+        SSNaturalAdData *countdown=[SSNaturalAdData new];countdown.forceWatchTime=1;
+        SSShortVideoUUIDInsertItem *adItem=[SSShortVideoUUIDInsertItem new];adItem.insertModel=countdown;
+        SSShortVideoUUIDInsertItem *episode=[SSShortVideoUUIDInsertItem new];episode.insertModel=nonAdInsert;
+        NSArray *items=@[adItem,episode];
+        preserved &= [queue insertModelArr:@[countdown,[SSEcomForceAdData new],nonAdInsert,prepared,@"drama"]]==7 &&
+            [queue.batch isEqual:@[nonAdInsert,@"drama"]] && [queue insertItemArr:items]==8 &&
+            [queue.batch isEqual:@[episode]] && items.count==2 && [queue insertModelArr:@[countdown]]==2 &&
+            [queue insertItemArr:@[adItem]]==([queue isKindOfClass:FQVShortVideoListVCLandSpaceInsertComponent.class] ? 4 : 2) &&
+            [queue.batch isEqual:@[episode]];
         prepared.isInShortVideoHomePage=YES;
         preserved &= [queue insertModel:prepared videoIndex:7 isAfter:YES]==2 &&
             [queue insertModel:prepared videoDataModelUUID:8]==2 && !queue.accepted;

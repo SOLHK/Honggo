@@ -179,6 +179,7 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
         [a addObject:HGADef(@"chrome.hideMessageRedDot",@"chrome",@"去除消息红点提示",@"bool",@NO,
             @{@"keywords":@"消息 未读 红点 通知 评论 角标 我的"})];
         visibility(@"chrome.hideFeedSidebar",@"chrome",@"显示首页左侧栏");
+        visibility(@"chrome.hideScreenshotShare",@"chrome",@"截图后显示「截图分享至」");
         [a addObject:HGADef(@"chrome.showTheaterPromotion",@"chrome",@"显示找剧活动弹窗",@"bool",@NO,
             @{@"keywords":@"广告 插屏 推广 周末追剧社"})];
         flag(@"player.headerGlass",@"chrome",@"自定义顶部按钮");
@@ -189,8 +190,8 @@ NSArray<NSDictionary *> *HGAppearanceCatalog(void) {
             @"labels":@[@"默认",@"柔性粉雾",@"粉雾玻璃"],
             @"keywords":@"顶部频道选中色 顶部按钮选中色 顶部 频道 选中色 选中 胶囊 柔性粉雾 粉雾玻璃 粉雾 粉色 樱粉 液态玻璃 渐变 视频同款"
         })];
-        NSArray *channelIDs=@[@"sidebar",@"follow",@"comic",@"live",@"recommend",@"search"];
-        NSArray *channelNames=@[@"菜单",@"关注",@"漫剧",@"真人剧",@"推荐",@"搜索"];
+        NSArray *channelIDs=@[@"sidebar",@"annual",@"follow",@"comic",@"live",@"recommend",@"search"];
+        NSArray *channelNames=@[@"菜单",@"年度大赏",@"关注",@"漫剧",@"真人剧",@"推荐",@"搜索"];
         for(NSUInteger i=0;i<channelIDs.count;i++)
             visibility([@"layout.channels.hide." stringByAppendingString:channelIDs[i]],@"chrome",
                 [@"显示顶部" stringByAppendingString:channelNames[i]]);
@@ -602,6 +603,7 @@ NSDictionary *HGAppearancePreset(NSString *name) {
         d[key]=HGAppearanceValue(key);
     d[@"chrome.hideMessageRedDot"]=HGAppearanceValue(@"chrome.hideMessageRedDot");
     d[@"chrome.hideFeedSidebar"]=HGAppearanceValue(@"chrome.hideFeedSidebar");
+    d[@"chrome.hideScreenshotShare"]=HGAppearanceValue(@"chrome.hideScreenshotShare");
     d[@"chrome.showTheaterPromotion"]=HGAppearanceValue(@"chrome.showTheaterPromotion");
     if([name isEqual:@"glass"] || [name isEqual:@"focus"]) {
         d[@"dock.haptics"]=@(HGAppearanceFlag(@"dock.haptics"));

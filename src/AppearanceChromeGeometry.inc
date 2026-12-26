@@ -1592,14 +1592,17 @@ static void HGASetChannelLayout(UIView *categories, HGAHeaderChannelLayout *next
     if (next && old != next) HGAScheduleHomeChannelSettlement(categories);
 }
 
+static UIView *HGAHomeCategories(UIView *tabs,HGAHeaderInsetState *state) {
+    if(!tabs)return nil;
+    if([state.categories isDescendantOfView:tabs])return state.categories;
+    Class cls=objc_lookUpClass("SSHGBookStoreCategoryTitleView");
+    for(UIView *node in HGADescendants(tabs,64))if([node isKindOfClass:cls])return node;
+    return nil;
+}
+
 static void HGACompactHeaderChannels(UIView *header, HGAHeaderInsetState *state) {
     UIView *tabs = HGAViewGetter(header,"tabContainer",header);
-    UIView *categories = nil;
-    Class cls = NSClassFromString(@"SSHGBookStoreCategoryTitleView");
-    if (HGAHeaderAdaptersReady && tabs && !tabs.hidden) {
-        if ([state.categories isDescendantOfView:tabs]) categories=state.categories;
-        else for (UIView *node in HGADescendants(tabs,64)) if ([node isKindOfClass:cls]) { categories=node; break; }
-    }
+    UIView *categories = HGAHeaderAdaptersReady && !tabs.hidden ? HGAHomeCategories(tabs,state) : nil;
     if (state.categories != categories) {
         HGASetChannelLayout(state.categories,nil);
         state.categories = categories;
@@ -2004,10 +2007,24 @@ static void HGARemoveHeaderDetachedGlass(UIView *header) {
     objc_setAssociatedObject(header,&HGAHeaderInsetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+static BOOL HGAAllHomeChannelsHidden(UIView *header) {
+    // Seasonal channels can appear and disappear without a new app build.
+    // Read the live model even when the previous rail was entirely hidden.
+    HGAHeaderInsetState *state=objc_getAssociatedObject(header,&HGAHeaderInsetKey);
+    UIView *tabs=HGAViewGetter(header,"tabContainer",header);
+    NSArray *titles=HGReadObjectGetter(HGAHomeCategories(tabs,state),"titles");
+    if(![titles isKindOfClass:NSArray.class] || !titles.count)return NO;
+    for(NSString *title in titles)
+        if(![title isKindOfClass:NSString.class] || !HGATopChannelHidden(title))return NO;
+    return YES;
+}
+
+static BOOL HGAAllTopControlsHidden(UIView *header) {
+    return HGAHideHomeMenu() && HGAppearanceFlag(@"layout.channels.hide.search") && HGAAllHomeChannelsHidden(header);
+}
+
 static CGRect HGAHeaderVisibleChannelsRect(UIView *header) {
-    BOOL allChannelsHidden=HGATopChannelHidden(@"关注") && HGATopChannelHidden(@"漫剧") &&
-        HGATopChannelHidden(@"真人剧") && HGATopChannelHidden(@"推荐");
-    if(allChannelsHidden)return CGRectNull;
+    if(HGAAllHomeChannelsHidden(header))return CGRectNull;
     HGAHeaderInsetState *state = objc_getAssociatedObject(header,&HGAHeaderInsetKey);
     HGAHeaderChannelLayout *plan = objc_getAssociatedObject(state.categories,&HGAHeaderLayoutKey);
     if (plan.collection) return [plan.collection convertRect:plan.capsule toView:header];

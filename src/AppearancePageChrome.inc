@@ -1616,20 +1616,23 @@ static void HGAApplyMineWorksGlass(UIViewController *page) {
         CGRect r=[fill convertRect:fill.bounds toView:renderer];
         CGFloat w=r.size.width,h=r.size.height;
         BOOL chip=CGRectGetMinY(r)>=-1 && CGRectGetMaxY(r)<=46 && fabs(w-52)<=2 && fabs(h-29)<=2;
+        // The publish variant includes a leading video icon and measures
+        // 122 x 36pt on the 440pt layout. Its text alone is off center.
+        BOOL publish=fabs(w-122)<=3 && fabs(h-36)<=2;
         BOOL action=CGRectGetMinY(r)>60 && fabs(CGRectGetMidX(r)-width/2)<=2 &&
-            ((fabs(w-66)<=2 && fabs(h-33)<=2) || (fabs(w-80)<=2 && fabs(h-40)<=2));
+            (publish || (fabs(w-66)<=2 && fabs(h-33)<=2) || (fabs(w-80)<=2 && fabs(h-40)<=2));
         if(!chip && !action)continue;
         // Exclude picture tiles or empty decorations of the same size.
-        for(UIView *text in fill.superview.subviews) {
+        for(UIView *text in HGADescendants(fill.superview,16)) {
             if(![NSStringFromClass(text.class) hasSuffix:@"CGDrawingView"] && ![text isKindOfClass:UILabel.class])continue;
             CGRect label=[text convertRect:text.bounds toView:renderer];
-            if(!HGAVisible(text) || fabs(CGRectGetMidX(label)-CGRectGetMidX(r))>3 ||
+            if(!HGAVisible(text) || fabs(CGRectGetMidX(label)-CGRectGetMidX(r))>(publish ? 16 : 3) ||
                fabs(CGRectGetMidY(label)-CGRectGetMidY(r))>3 || label.size.width>w || label.size.height>h)continue;
             [(chip ? chips : actions) addObject:fill];
             break;
         }
     }
-    if(chips.count==3)[actions addObjectsFromArray:chips];
+    if(chips.count==3 || chips.count==4)[actions addObjectsFromArray:chips];
     for(UIView *fill in backings.keyEnumerator.allObjects) {
         if([actions containsObject:fill])continue;
         UIView *backing=[backings objectForKey:fill];
@@ -1651,9 +1654,16 @@ static void HGAApplyMineWorksGlass(UIViewController *page) {
             backing.accessibilityElementsHidden=YES;
             [backings setObject:backing forKey:fill];
         }
-        if(!CGRectEqualToRect(backing.frame,fill.frame))backing.frame=fill.frame;
-        if(backing.superview!=fill.superview)[fill.superview insertSubview:backing atIndex:0];
+        // DanceUI clips each button and reorders its children on redraw.
+        // Keep the glass below the renderer, outside the clipped button,
+        // so it never samples the glyphs or covers the host's hit target.
+        UIView *mount=renderer.superview;
+        CGRect frame=[fill convertRect:fill.bounds toView:mount];
+        if(!CGRectEqualToRect(backing.frame,frame))backing.frame=frame;
+        if(backing.superview!=mount)[mount insertSubview:backing belowSubview:renderer];
         HGAApplyIsolatedPageButtonGlass(backing,backing.bounds);
+        HGAState(backing,NO).glass.buttonTint=frame.size.width>100 ?
+            [UIColor colorWithRed:0.90 green:0.34 blue:0.04 alpha:0.90] : nil;
         HGASetHidden(fill,YES);
     }
 }
@@ -1949,15 +1959,11 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
 static BOOL HGATopChannelHidden(NSString *title) {
     static NSDictionary<NSString *,NSString *> *options;
     static dispatch_once_t once;
-    dispatch_once(&once,^{options=@{@"关注":@"layout.channels.hide.follow",@"漫剧":@"layout.channels.hide.comic",
+    dispatch_once(&once,^{options=@{@"年度大赏":@"layout.channels.hide.annual",
+        @"关注":@"layout.channels.hide.follow",@"漫剧":@"layout.channels.hide.comic",
         @"真人剧":@"layout.channels.hide.live",@"推荐":@"layout.channels.hide.recommend"};});
     NSString *key=title ? options[title] : nil;
     return key && HGAppearanceFlag(key);
-}
-
-static BOOL HGAAllTopControlsHidden(void) {
-    return HGAHideHomeMenu() && HGAppearanceFlag(@"layout.channels.hide.search") &&
-        HGATopChannelHidden(@"关注") && HGATopChannelHidden(@"漫剧") && HGATopChannelHidden(@"真人剧") && HGATopChannelHidden(@"推荐");
 }
 
 static BOOL HGAIsHomeChannel(UIView *view) {

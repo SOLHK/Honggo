@@ -38,6 +38,7 @@
     [tabs addSubview:pager]; [outer addSubview:tabs]; [page addSubview:outer];
     tabs.currentVCScrollView = lists[0];
     CAShapeLayer *existingMask = [CAShapeLayer layer]; existingMask.frame = pager.bounds;
+    BOOL phone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
     existingMask.path = [UIBezierPath bezierPathWithRect:existingMask.bounds].CGPath;
     pager.layer.mask = existingMask;
     [self.host.view insertSubview:page belowSubview:self.host.customTabBar];
@@ -48,8 +49,23 @@
         name:@"an existing host pager mask is never replaced by Mine clipping"];
     pager.layer.mask = nil; [outer layoutSubviews];
     [self check:pager.layer.mask == nil && subpagers[0].layer.mask == nil &&
-        !pager.clipsToBounds && !subpagers[0].clipsToBounds && outer.layer.mask && tabs.layer.mask
-        name:@"Mine horizontal pagers use the stationary outer crop without a content-coordinate mask"];
+        !pager.clipsToBounds && !subpagers[0].clipsToBounds && (outer.layer.mask==nil)==phone && tabs.layer.mask
+        name:@"Mine horizontal pagers use the stationary tab crop without a moving iPhone outer mask"];
+    if(phone) {
+        CGRect originalTabs=tabs.frame;
+        outer.contentOffset=CGPointMake(0,826);
+        tabs.frame=CGRectMake(0,929,w,h-175);
+        [outer layoutSubviews];
+        // The host switches from a deeply scrolled list to a short one in
+        // the same frame, before the outer scroll receives another layout.
+        outer.contentOffset=CGPointMake(0,134);
+        tabs.frame=CGRectMake(0,237,w,h-175);
+        [pager setContentOffset:CGPointMake(w,0) animated:NO];
+        [self check:!outer.layer.mask && !outer.clipsToBounds && !pager.layer.mask &&
+            [tabs convertRect:tabs.bounds toView:page].origin.y==103
+            name:@"a 692pt vertical offset reset during a horizontal swipe cannot cut off the incoming Mine tab"];
+        outer.contentOffset=CGPointZero;tabs.frame=originalTabs;[outer layoutSubviews];
+    }
     [self check:subpagers[1].layer.mask == nil && !subpagers[1].clipsToBounds &&
         !lists[1].clipsToBounds && lists[1].layer.mask != nil
         name:@"adjacent off-screen Mine tab pages are unclipped and extended before horizontal swipe begins"];
@@ -73,7 +89,7 @@
         CGFloat x = w * i / 20.0;
         [pager setContentOffset:CGPointMake(x, 0) animated:NO];
         intermediate = intermediate && pager.layer.mask == nil &&
-            fabs(pager.contentOffset.x - x) < 0.01 && outer.layer.mask != nil;
+            fabs(pager.contentOffset.x - x) < 0.01 && (outer.layer.mask==nil)==phone;
     }
     [self check:intermediate name:@"fractional pager offsets remain visible without forcing an outer layout"];
 
@@ -123,7 +139,7 @@
     NSUInteger extIdx = bottomExt ? [page.subviews indexOfObjectIdenticalTo:bottomExt] : NSNotFound;
     NSUInteger outerIdx = [page.subviews indexOfObjectIdenticalTo:outer];
     [self check:pager.clipsToBounds && pager.layer.mask == nil && subpagers[1].clipsToBounds &&
-        lists[1].clipsToBounds && lists[1].layer.mask == nil && outer.layer.mask &&
+        lists[1].clipsToBounds && lists[1].layer.mask == nil && (outer.layer.mask==nil)==phone &&
         bottomExt != nil && !bottomExt.hidden && !bottomExt.userInteractionEnabled &&
         extIdx < outerIdx && fabs(CGRectGetMaxY(bottomExt.frame) - h) < 1.0 &&
         bottomExt.layer.mask != nil &&
@@ -139,7 +155,7 @@
     CGRect shifted = page.frame; shifted.origin.x = -252; page.frame = shifted;
     CGPoint offset = pager.contentOffset; [outer layoutSubviews];
     [self check:CGRectEqualToRect(page.frame, shifted) && CGPointEqualToPoint(pager.contentOffset, offset) &&
-        pager.layer.mask == nil && outer.layer.mask != nil
+        pager.layer.mask == nil && (outer.layer.mask==nil)==phone
         name:@"the native 252-point Mine side drawer translation is not reset by paging repair"];
     [page removeFromSuperview];
     [self check:outer.clipsToBounds && outer.layer.mask == nil && tabs.clipsToBounds && tabs.layer.mask == nil &&

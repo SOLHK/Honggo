@@ -43,6 +43,7 @@ static HGForwardingAdHook HGNaturalAdInsertHook;
 static HGForwardingAdHook HGSidebarLayoutHook;
 static HGForwardingAdHook HGNewManagerDisableHook;
 static HGForwardingAdHook HGNewManagerEnableHook;
+static HGForwardingAdHook HGTypedAdRequestHook;
 static Class HGNaturalAdDataClass;
 static Class HGDirectGameFeedHost, HGDirectGameSeriesHost;
 static char HGDirectGameRemovalPending;
@@ -59,17 +60,14 @@ static char HGDirectGameRemovalPending;
 - (void)handleTerminalFailureWithReason:(NSString *)reason;
 @end
 
-@protocol HGNaturalAdData <NSObject>
-- (NSInteger)forceWatchTime;
-@end
-
-static BOOL HGIsSkippableNaturalAd(id<HGNaturalAdData> data) {
-    return data && object_getClass(data)==HGNaturalAdDataClass && data.forceWatchTime<1;
+static BOOL HGIsNaturalAd(id data) {
+    return data && object_getClass(data)==HGNaturalAdDataClass;
 }
 
-static BOOL HGNaturalAdInsert(id self, SEL cmd, id<HGNaturalAdData> data) {
-    // NaturalAdManager receives sponsored insertions, including non-game campaigns.
-    if (HGIsSkippableNaturalAd(data)) {
+static BOOL HGNaturalAdInsert(id self, SEL cmd, id data) {
+    // A positive forceWatchTime is a countdown on the sponsored card, not
+    // a reason to enqueue it. Decline before the host builds a rotation peer.
+    if (HGIsNaturalAd(data)) {
         HGAdDecision(self, cmd, NO);
         return NO;
     }
@@ -117,7 +115,7 @@ static BOOL HGAdMethodMatches(Class type, SEL selector, const char *expected) {
 
 static BOOL HGNaturalAdInsertSupported(void) {
     Class data = objc_lookUpClass("SSNaturalAdData");
-    if (!HGAdMethodMatches(data, @selector(forceWatchTime), "q16@0:8")) return NO;
+    if (!HGAdMethodMatches(data, sel_registerName("createInsertView"), "@16@0:8")) return NO;
     HGNaturalAdDataClass = data;
     return YES;
 }
@@ -241,12 +239,21 @@ static void HGHidePendantView(UIView *view) {
 HG_DEFINE_PENDANT_VIEW_HOOKS(HGCyberPendant)
 HG_DEFINE_PENDANT_VIEW_HOOKS(HGLegacyPendant)
 
-typedef BOOL (*HGNewManagerDisableIMP)(id, SEL, NSInteger, NSString * __autoreleasing *);
-static BOOL HGIsDisableNewAdRequest(id self, SEL cmd, NSInteger adType, NSString * __autoreleasing *reason) {
-    BOOL block = (adType == 0 && HGIsEnabled(HGFeed)) ||
+static BOOL HGBlocksVideoAdType(NSInteger adType) {
+    return (adType == 0 && HGIsEnabled(HGFeed)) ||
         (adType == 1 && HGIsEnabled(HGPause)) ||
         (adType == 2 && HGIsEnabled(HGPatch));
-    if (block) {
+}
+
+static BOOL HGShouldRequestTypedAd(id self, SEL cmd, NSInteger scene, NSInteger adType) {
+    if (HGBlocksVideoAdType(adType)) return NO;
+    IMP original = atomic_load_explicit(&HGTypedAdRequestHook.original, memory_order_acquire);
+    return ((BOOL (*)(id,SEL,NSInteger,NSInteger))original)(self,cmd,scene,adType);
+}
+
+typedef BOOL (*HGNewManagerDisableIMP)(id, SEL, NSInteger, NSString * __autoreleasing *);
+static BOOL HGIsDisableNewAdRequest(id self, SEL cmd, NSInteger adType, NSString * __autoreleasing *reason) {
+    if (HGBlocksVideoAdType(adType)) {
         if (reason) *reason = @"forbidPlayletAd";
         HGAdDecision(self, cmd, YES);
         return YES;
@@ -257,10 +264,7 @@ static BOOL HGIsDisableNewAdRequest(id self, SEL cmd, NSInteger adType, NSString
 }
 
 static BOOL HGIsEnableNewAd(id self, SEL cmd, NSInteger adType, NSString * __autoreleasing *reason) {
-    BOOL block = (adType == 0 && HGIsEnabled(HGFeed)) ||
-        (adType == 1 && HGIsEnabled(HGPause)) ||
-        (adType == 2 && HGIsEnabled(HGPatch));
-    if (block) {
+    if (HGBlocksVideoAdType(adType)) {
         if (reason) *reason = @"forbidPlayletAd";
         HGAdDecision(self, cmd, NO);
         return NO;
@@ -472,6 +476,11 @@ static const HGGate HGGates[] = {
     {HGRedPacket, "SSWelfareExitWPageLocatePopupResourceHandler", "canDisplayExitWalfarePageLocatePopup:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
     {HGRedPacket, "SSWelfareExitWPageLocatePopupResourceHandler", "canShowExitWPageLocatePopup:", "B24@0:8q16", (IMP)HGNoEpisodeIndex},
     {HGMarketing, "SSBookMallLynxMarketingPopupContext", "validationFailureReason", "@16@0:8", (IMP)HGDeclineTheaterMarketing},
+    // 7.5.1 keeps the adapter even though the MUnion service is gone.
+    {HGFeed, "SSShortVideoAdapterService", "shouldDisableCurrentShortVideoFeedAdByBizRulesWithContext:", "B24@0:8@16", (IMP)HGYesObject},
+    {HGFeed, "SSBizVideoAdCommonAdClient", "canDisableInsertAdInShortVideoWithVCContext:", "B24@0:8@16", (IMP)HGYesObject},
+    {HGFeed, "SSBizVideoAdCommonAdClient", "canDisableInsertAdInMiddleVideoWithVCContext:", "B24@0:8@16", (IMP)HGYesObject},
+    {HGFeed, "BDADShortVideoContainerPropAccessor", "shouldSkipCopyPortraitAdsOnEnterLandscapeWithContext:", "B24@0:8@16", (IMP)HGYesObject, YES},
 };
 
 enum {
@@ -1004,10 +1013,9 @@ static void HGInstallKeywordFeedFilter(void) {
     });
 }
 
-// Cached, SSR, and newly rebuilt homepage or inner-series ad models (including
-// portrait sceneType 0 and landscape sceneType 1 forced-watch ads) enter the
-// list through these two insertion components. Returning 2 matches the host's
-// native canInsertModel == NO skip path without touching drama episodes.
+// The UUID copy into landscape uses insertItemArr: -> tryInsertModel:videoIndex:
+// and never enters the single-item hooks. Filter before the host computes
+// positions so a declined ad cannot leave an empty page or lock scrolling.
 static void HGInstallHomepageAdModelFilter(void) {
     if (!HGNaturalAdDataClass) HGNaturalAdInsertSupported();
     Class adModel=objc_lookUpClass("SSBizVideoAdInsertMaterielData");
@@ -1015,29 +1023,51 @@ static void HGInstallHomepageAdModelFilter(void) {
     if (!HGAdMethodMatches(adModel,homepage,"B16@0:8")) adModel=Nil;
     Class sdkModel=objc_lookUpClass("SSShortVideoInsertModel");
     if (!HGAdMethodMatches(sdkModel,sel_registerName("materielData"),"@16@0:8")) sdkModel=Nil;
-    if (!adModel && !sdkModel && !HGNaturalAdDataClass && !HGIsEnabled(HGSurvey)) return;
-    static BOOL installed[2][2];
+    Class forceCard=objc_lookUpClass("SSEcomForceAdData");
+    Class topView=objc_lookUpClass("SSBizVideoAdTopviewInsertMaterielData");
+    Class uuidItem=objc_lookUpClass("SSShortVideoUUIDInsertItem");
+    if (!HGAdMethodMatches(uuidItem,sel_registerName("insertModel"),"@16@0:8")) uuidItem=Nil;
+    BOOL (^blocked)(id)=^BOOL(id model) {
+        if (topView && [model isKindOfClass:topView]) return HGIsEnabled(HGTopView);
+        if (HGIsEnabled(HGSurvey) && HGIsFeedQuestionnaireModel(model)) return YES;
+        if (!HGIsEnabled(HGFeed)) return NO;
+        if ((forceCard && [model isKindOfClass:forceCard]) || HGIsNaturalAd(model)) return YES;
+        if (adModel && [model isKindOfClass:adModel]) return YES;
+        return sdkModel && [model isKindOfClass:sdkModel] && HGReadObjectGetter(model,"materielData") != nil;
+    };
+    static BOOL installed[2][4];
     const char *owners[]={"FQVShortVideoListVCInsertComponent","FQVShortVideoListVCLandSpaceInsertComponent"};
-    const char *selectors[]={"insertModel:videoDataModelUUID:","insertModel:videoIndex:isAfter:"};
-    const char *encodings[]={"q32@0:8@16q24","q36@0:8@16q24B32"};
-    for (NSUInteger c=0;c<2;c++) for (NSUInteger i=0;i<2;i++) {
+    const char *selectors[]={"insertModel:videoDataModelUUID:","insertModel:videoIndex:isAfter:","insertModelArr:","insertItemArr:"};
+    const char *encodings[]={"q32@0:8@16q24","q36@0:8@16q24B32","q24@0:8@16","q24@0:8@16"};
+    for (NSUInteger c=0;c<2;c++) for (NSUInteger i=0;i<4;i++) {
         if (installed[c][i]) continue;
         Class owner=objc_lookUpClass(owners[c]);
         SEL sel=sel_registerName(selectors[i]);
         if (!HGAdMethodMatches(owner,sel,encodings[i])) continue;
         __block IMP original=class_getMethodImplementation(owner,sel);
-        BOOL (^blocked)(id)=^BOOL(id model) {
-            if (HGIsEnabled(HGSurvey) && HGIsFeedQuestionnaireModel(model)) return YES;
-            if (!HGIsEnabled(HGFeed)) return NO;
-            if (HGIsSkippableNaturalAd(model)) return YES;
-            if (adModel && [model isKindOfClass:adModel]) return YES;
-            if (!sdkModel || ![model isKindOfClass:sdkModel]) return NO;
-            return HGReadObjectGetter(model,"materielData") != nil;
-        };
-        IMP hook=i ? imp_implementationWithBlock(^NSInteger(id target,id model,NSInteger index,BOOL after) {
+        IMP hook;
+        if (i>=2) hook=imp_implementationWithBlock(^NSInteger(id target,NSArray *batch) {
+            if ([batch isKindOfClass:NSArray.class] && batch.count) {
+                NSIndexSet *ads=[batch indexesOfObjectsPassingTest:^BOOL(id item, NSUInteger idx, BOOL *stop) {
+                    id model=(i==3 && uuidItem && [item isKindOfClass:uuidItem]) ? HGReadObjectGetter(item,"insertModel") : item;
+                    return blocked(model);
+                }];
+                // Native canInsertModel decline is 2. The landscape UUID
+                // batch instead returns 4 when there is nothing to insert.
+                if (ads.count==batch.count) return c==1 && i==3 ? 4 : 2;
+                if (ads.count) {
+                    NSMutableArray *kept=[batch mutableCopy];
+                    [kept removeObjectsAtIndexes:ads];
+                    batch=kept;
+                }
+            }
+            return ((NSInteger(*)(id,SEL,id))original)(target,sel,batch);
+        });
+        else if (i==1) hook=imp_implementationWithBlock(^NSInteger(id target,id model,NSInteger index,BOOL after) {
             if (blocked(model)) return (NSInteger)2;
             return ((NSInteger(*)(id,SEL,id,NSInteger,BOOL))original)(target,sel,model,index,after);
-        }) : imp_implementationWithBlock(^NSInteger(id target,id model,NSInteger uuid) {
+        });
+        else hook=imp_implementationWithBlock(^NSInteger(id target,id model,NSInteger uuid) {
             if (blocked(model)) return (NSInteger)2;
             return ((NSInteger(*)(id,SEL,id,NSInteger))original)(target,sel,model,uuid);
         });
@@ -1239,6 +1269,10 @@ static void HGInstallCouponBubbleFilter(void) {
 }
 
 static void HGInstallNewAdManagerRequestFilter(void) {
+    Class strategy = objc_lookUpClass("BDADShortVideoAdStrategyImp");
+    SEL typed = sel_registerName("shouldRequestShortVideoAd:adType:");
+    if (HGAdMethodMatches(strategy, typed, "B32@0:8q16q24"))
+        HGInstallForwardingAdHook(strategy, typed, "B32@0:8q16q24", (IMP)HGShouldRequestTypedAd, &HGTypedAdRequestHook);
     Class manager = objc_lookUpClass("BDADShortVideoNewManager");
     SEL disableSel = sel_registerName("isDisableRequestAd:reason:");
     if (HGAdMethodMatches(manager, disableSel, "B32@0:8q16^@24")) {
@@ -1261,7 +1295,7 @@ void HGInstallAds(void) {
     for (HGFeature feature = HGSplash; feature < HGFeatureCount; feature++) {
         enabled[feature] = HGIsEnabled(feature);
     }
-    if (enabled[HGFeed] || enabled[HGSurvey]) HGInstallHomepageAdModelFilter();
+    if (enabled[HGFeed] || enabled[HGSurvey] || enabled[HGTopView]) HGInstallHomepageAdModelFilter();
     if (enabled[HGFeed] || enabled[HGPause] || enabled[HGPatch]) HGInstallNewAdManagerRequestFilter();
 
     NSUInteger installed = 0;

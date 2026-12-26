@@ -61,8 +61,8 @@ static char HGMineLeafVisibleExtraKey;
         // History/Collection taps animate a horizontal pager's bounds without
         // calling the outer Mine scroll delegate. A mask in those moving
         // coordinates stays on the old page and clips the incoming page to
-        // nothing (or half its width). The stationary outer/tabs masks already
-        // provide the screen boundary. Release only this pager's clipping;
+        // nothing (or half its width). The window and stationary tabs wrapper
+        // provide the screen boundary. Release the moving viewport's clipping;
         // never chase its contentOffset or interfere with its animation.
         if (view.layer.mask == self.mask) view.layer.mask = nil;
     } else {
@@ -282,7 +282,11 @@ static void HGApplyMineClip(UIScrollView *scroll) {
     NSHashTable *active = [NSHashTable weakObjectsHashTable];
     for (UIView *view in path) {
         HGMineClipRecord *record = [records objectForKey:view];
-        BOOL moving = (view != scroll && HGMineMovingViewport(view));
+        // On iPhone the outer scroll also changes bounds.y when switching
+        // from a deep History list to an empty/short tab. Its old content-
+        // space mask can otherwise hide the incoming page until the next drag.
+        BOOL moving = view == scroll ? UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone :
+            HGMineMovingViewport(view);
         BOOL horizontalFlow = [view isKindOfClass:UICollectionView.class] &&
             [((UICollectionView *)view).collectionViewLayout isKindOfClass:UICollectionViewFlowLayout.class] &&
             ((UICollectionViewFlowLayout *)((UICollectionView *)view).collectionViewLayout).scrollDirection ==

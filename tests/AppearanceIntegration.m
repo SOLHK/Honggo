@@ -610,13 +610,27 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
     BOOL savedMasterBeforeSubpage=HGAppearanceEnabled();
     BOOL savedHideLive=HGAppearanceFlag(@"layout.channels.hide.live");
     HGAppearanceApply(@{@"enabled":@NO,@"layout.channels.hide.live":@NO},nil);
+    SSUGShareScreenshotProcessor *shot=[SSUGShareScreenshotProcessor new];
+    SSUGCleanScreenshotHelper *videoShot=[SSUGCleanScreenshotHelper new];
+    SSBizVideoScanShoppingService *fallback=[SSBizVideoScanShoppingService new];
+    shot.available=YES;
+    BOOL nativeShare=[shot canShareWithGlobalState];
+    HGAppearanceSet(@"chrome.hideScreenshotShare",@YES,nil);
+    BOOL suppressed=![shot canShareWithGlobalState] && shot.nativeChecks==1 && !HGAppearanceEnabled() &&
+        ![videoShot isCleanScreenshotShareEnabled] && ![fallback enableVideoScreenshotShare];
+    HGAppearanceSet(@"chrome.hideScreenshotShare",@NO,nil);
+    shot.available=NO;
+    Check(nativeShare && suppressed && ![shot canShareWithGlobalState] && shot.nativeChecks==2 &&
+        [videoShot isCleanScreenshotShareEnabled] && [fallback enableVideoScreenshotShare],
+        @"screenshot sharing can be disabled independently and the original decision restored");
     HGOpenAppearance(parent,@"chrome.hide");
     UITableViewController *chromeSubpage=(id)navigation.topViewController;
     [chromeSubpage loadViewIfNeeded];
     [window layoutIfNeeded];
     NSIndexPath *hideLivePath=chromeSubpage!=parent ? HGMenuPath(chromeSubpage,@"layout.channels.hide.live") : nil;
     UITableViewCell *showLiveCell=hideLivePath ? [chromeSubpage tableView:chromeSubpage.tableView cellForRowAtIndexPath:hideLivePath] : nil;
-    Check([showLiveCell.textLabel.text isEqual:@"显示顶部真人剧"] && [(UISwitch *)showLiveCell.accessoryView isOn],
+    Check(HGMenuPath(chromeSubpage,@"layout.channels.hide.annual") &&
+        [showLiveCell.textLabel.text isEqual:@"显示顶部真人剧"] && [(UISwitch *)showLiveCell.accessoryView isOn],
         @"a visible channel displays its visibility switch as on");
     if(hideLivePath)[chromeSubpage tableView:chromeSubpage.tableView didSelectRowAtIndexPath:hideLivePath];
     Check(chromeSubpage!=parent && hideLivePath && HGAppearanceFlag(@"layout.channels.hide.live") && HGAppearanceEnabled(),
@@ -693,7 +707,7 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
             if(shortcut)[detail tableView:detail.tableView didSelectRowAtIndexPath:shortcut];
             UITableViewController *visibility=(id)navigation.topViewController;
             [visibility loadViewIfNeeded];
-            NSArray *keys=@[@"layout.channels.hide.sidebar",@"layout.channels.hide.follow",@"layout.channels.hide.comic",
+            NSArray *keys=@[@"layout.channels.hide.sidebar",@"layout.channels.hide.annual",@"layout.channels.hide.follow",@"layout.channels.hide.comic",
                 @"layout.channels.hide.live",@"layout.channels.hide.recommend",@"layout.channels.hide.search",
                 @"player.hideFeedAvatarPhoto",@"player.hideFeedFollow",@"layout.collect.hidden",@"player.hideFeedCollectCount",
                 @"layout.comment.hidden",@"player.hideFeedCommentCount",@"layout.like.hidden",@"player.hideFeedLikeCount",

@@ -195,11 +195,36 @@
 @property(nonatomic,strong) UIView *contentLabel;
 @end
 @implementation FQCShortVideoBottomToolBar @end
+@interface SSUGShareScreenshotProcessor : NSObject
+@property(nonatomic) BOOL available;
+@property(nonatomic) NSUInteger nativeChecks;
+- (BOOL)canShareWithGlobalState;
+@end
+@implementation SSUGShareScreenshotProcessor
+- (BOOL)canShareWithGlobalState { self.nativeChecks++;return self.available; }
+@end
+@interface SSUGCleanScreenshotHelper : NSObject
+- (BOOL)isCleanScreenshotShareEnabled;
+@end
+@implementation SSUGCleanScreenshotHelper
+- (BOOL)isCleanScreenshotShareEnabled { return YES; }
+@end
+@interface SSBizVideoScanShoppingService : NSObject
+- (BOOL)enableVideoScreenshotShare;
+@end
+@implementation SSBizVideoScanShoppingService
+- (BOOL)enableVideoScreenshotShare { return YES; }
+@end
 @interface FQCShortVideoNewEditorView : UIView
 @property(nonatomic,strong) UIView *funcView,*sendButton,*contentView,*inputContainerView;
 - (void)resetContentViewPosition;
+- (void)setupLayout;
 @end
 @implementation FQCShortVideoNewEditorView
+- (void)setupLayout {
+    // UIKit will compensate a pre-existing translation when writing the frame.
+    self.inputContainerView.frame=CGRectMake(0,0,self.bounds.size.width,164);
+}
 - (void)resetContentViewPosition {
     self.inputContainerView.transform=CGAffineTransformIdentity;
     CGRect r=self.inputContainerView.frame;r.origin.y=0;self.inputContainerView.frame=r;
@@ -855,6 +880,16 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     if(!sibTypingClean)NSLog(@"COMMENT_TYPING mask=%@ card=%@ relayout=%@ kbTop=%.1f",sibSliding.layer.mask,
         NSStringFromCGRect(sibCardWinTyped),NSStringFromCGRect(sibCardWinRelayout),kbTop);
     sibAfterKeyboardClean &= sibTypingClean;
+    if(UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone) {
+        // 7.5.1.33: full-screen KVO editor, 164pt card, 348pt keyboard.
+        CGRect box=sibSliding.frame;box.origin.y=kbTop-164;sibSliding.frame=box;
+        for(NSUInteger i=0;i<10;i++) {
+            [sibEditor setupLayout];
+            CGRect live=[sibCard convertRect:sibCard.bounds toView:root.window];
+            sibAfterKeyboardClean &= fabs(CGRectGetMaxY(live)-(kbTop-16))<0.5 &&
+                fabs(sibCard.transform.ty+16)<0.5 && [sibText.text isEqual:@""];
+        }
+    }
     HGAppearanceSet(@"panels.commentDetachedInput",@NO,nil);Layout(sibEditor);
     CGFloat phRestoredWhite=0,phRestoredAlpha=0;
     BOOL phRestored=[sibPlaceholder.textColor getWhite:&phRestoredWhite alpha:&phRestoredAlpha] && fabs(phRestoredWhite-0.35)<0.02;

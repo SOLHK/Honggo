@@ -340,7 +340,17 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
         [className isEqual:@"FQVShortVideoProgressView"] ||
         [className isEqual:@"SSShortVideoDerivateInfoView"] || [className isEqual:@"SSShortVideoOutterSeriesInfoView"];
     IMP replacement=NULL;
-    if ([className isEqual:@"FQCShortVideoCommentTopSectionPlugin"] && selector==sel_registerName("shouldShowRankActivity") && !strcmp(encoding,"B16@0:8")) {
+    if ((([className isEqual:@"SSUGShareScreenshotProcessor"] && selector==sel_registerName("canShareWithGlobalState")) ||
+         ([className isEqual:@"SSUGCleanScreenshotHelper"] && selector==sel_registerName("isCleanScreenshotShareEnabled")) ||
+         ([className isEqual:@"SSBizVideoScanShoppingService"] && selector==sel_registerName("enableVideoScreenshotShare"))) &&
+        !strcmp(encoding,"B16@0:8")) {
+        // Cover the global Hybrid/native route, clean player capture and
+        // its fallback share action. Keep image search and manual sharing.
+        replacement=imp_implementationWithBlock(^BOOL(id processor) {
+            if(HGAppearanceFlag(@"chrome.hideScreenshotShare"))return NO;
+            return ((BOOL(*)(id,SEL))original)(processor,selector);
+        });
+    } else if ([className isEqual:@"FQCShortVideoCommentTopSectionPlugin"] && selector==sel_registerName("shouldShowRankActivity") && !strcmp(encoding,"B16@0:8")) {
         replacement=imp_implementationWithBlock(^BOOL(id plugin) {
             if(HGAppearanceEnabled() && HGAppearanceFlag(@"panels.commentHideActivity"))return NO;
             return ((BOOL(*)(id,SEL))original)(plugin,selector);
@@ -605,7 +615,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
     } else if (!strcmp(encoding,"v16@0:8")) {
         BOOL viewLayout=!controller && selector==@selector(layoutSubviews);
         BOOL editorPosition=[className isEqual:@"FQCShortVideoNewEditorView"] &&
-            (viewLayout || selector==sel_registerName("resetContentViewPosition"));
+            (viewLayout || selector==sel_registerName("setupLayout") || selector==sel_registerName("resetContentViewPosition"));
         BOOL refreshFeedParts=(selector==sel_registerName("updateStyleVisibility") &&
             [className isEqual:@"FQCShortVideoDanmakuEntranceView"]) ||
             ((selector==sel_registerName("refreshSubviews") || selector==sel_registerName("resetFollowUI")) &&
@@ -621,24 +631,28 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 return;
             }
             if(trackLayout)HGALayoutReceiver=object;
-            // resetContentViewPosition writes contentView.btd_top even when
-            // bounds are unchanged. Give the host an unlifted frame first.
-            if(editorPosition && onMain && !HGAApplying && !HGAUpdatingCommentEditors && HGAUsesPhoneLayout(object)) {
-                HGACommentComposerState *state=objc_getAssociatedObject(object,&HGACommentComposerKey);
-                if(state.activeInputCard && state.activeInputCard==HGReadObjectGetter(object,"contentView"))
-                    HGARestoreGeometry(state.activeInputCard);
-            }
+            // setupLayout writes frames inside inputContainerView, which is
+            // nested in contentView. UIKit compensates for any live transform
+            // when assigning frame, consuming the lift on every keystroke.
+            HGACommentComposerState *editorState=editorPosition && onMain && !HGAApplying &&
+                !HGAUpdatingCommentEditors && HGAUsesPhoneLayout(object) ?
+                objc_getAssociatedObject(object,&HGACommentComposerKey) : nil;
+            BOOL positioning=editorState.activeInputCard &&
+                (selector==sel_registerName("setupLayout") || editorState.activeInputCard==HGReadObjectGetter(object,"contentView"));
             BOOL recycling=playerCanvas && selector==sel_registerName("resetToRecycle") && onMain;
             BOOL wasApplying=HGAApplying;
-            if(recycling)HGAApplying=YES;
+            if(recycling || positioning)HGAApplying=YES;
             @try {
+                if(positioning) {
+                    for(UIView *shifted in editorState.shiftedViews.allObjects)HGARestoreGeometry(shifted);
+                }
                 if(recycling) {
                     HGVideoBackdropPrepareRendererTransfer(object);
                     HGAResetPlayerFillState(object);
                 }
                 ((void(*)(id,SEL))original)(object,selector);
             } @finally {
-                if(recycling)HGAApplying=wasApplying;
+                if(recycling || positioning)HGAApplying=wasApplying;
                 if(trackLayout)HGALayoutReceiver=previousLayout;
             }
             if(refreshFeedParts && !objc_getAssociatedObject(object,&HGAFeedPartsKey))return;
@@ -1673,6 +1687,12 @@ void HGInstallAppearance(void) {
         HGAInstallHomeEpisodeSwipeGate();
         HGAInstallLandscapeEpisodeRoute();
         HGAInstallNativeShareRoute();
+        Class screenshot=objc_lookUpClass("SSUGShareScreenshotProcessor");
+        if(screenshot)HGAHook(screenshot,sel_registerName("canShareWithGlobalState"),"B16@0:8",NO);
+        Class capture=objc_lookUpClass("SSUGCleanScreenshotHelper");
+        if(capture)HGAHook(capture,sel_registerName("isCleanScreenshotShareEnabled"),"B16@0:8",NO);
+        Class shopping=objc_lookUpClass("SSBizVideoScanShoppingService");
+        if(shopping)HGAHook(shopping,sel_registerName("enableVideoScreenshotShare"),"B16@0:8",NO);
         HGAInstallRightHitArea();
         Class commentTop=objc_lookUpClass("FQCShortVideoCommentTopSectionPlugin");
         if(commentTop)HGAHook(commentTop,sel_registerName("shouldShowRankActivity"),"B16@0:8",NO);
@@ -1790,7 +1810,7 @@ void HGInstallAppearance(void) {
                     SEL sel=NSSelectorFromString(selName);
                     if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v20@0:8B16",NO);
                 }
-                for(NSString *voidSel in @[@"show",@"showKeyboard",@"updateLayout",@"resetInputView",@"resetContentViewPosition",
+                for(NSString *voidSel in @[@"show",@"showKeyboard",@"setupLayout",@"updateLayout",@"resetInputView",@"resetContentViewPosition",
                                            @"updateSubViews",@"updateSubviews",@"updateUI",@"refreshUI",
                                            @"refreshLayout",@"updateInputViewLayout",@"updateInputHeight",
                                            @"adjustInputViewHeight"]) {

@@ -1665,6 +1665,9 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
     HGAEnsureCommentEditorSubviewHook(sliding);
     HGAEnsureCommentEditorSubviewHook(inputCard);
     HGAEnsureCommentEditorSubviewHook(anchorText);
+    // 7.5.1 lays out a FQCWTextView wrapper around the actual FQInnerTextView.
+    if(HGAUsesPhoneLayout(editor) && [anchorText.superview isKindOfClass:objc_lookUpClass("FQCWTextView")])
+        HGAEnsureCommentEditorSubviewHook(anchorText.superview);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     if(scrim)HGAComposerClearBackground(state,scrim,UIColor.clearColor);
@@ -1717,10 +1720,9 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
             CGFloat overlap=CGRectGetMaxY(baseCardInWin)-kbTop;
             if(overlap>=-24.0 && overlap<=96.0) {
                 CGFloat desiredBottom=kbTop-16.0;
-                // The host may report the candidate strip as part of the
-                // card gap. Typing must never cancel the detached 16pt lift.
-                CGFloat minimum=HGAUsesPhoneLayout(editor) ? -16.0 : 0.0;
-                liftY=MIN(minimum,desiredBottom-CGRectGetMaxY(baseCardInWin));
+                // A host-provided gap already contributes to the clearance.
+                // Apply only the remaining displacement in window coordinates.
+                liftY=MIN(0.0,desiredBottom-CGRectGetMaxY(baseCardInWin));
             }
         }
         CGFloat safeTop=editor.window.safeAreaInsets.top+8.0;

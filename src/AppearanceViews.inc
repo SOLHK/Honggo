@@ -16,6 +16,7 @@ static BOOL HGAUsesNativeGlass(NSString *style) {
 @property(nonatomic) BOOL untintedGlass;
 @property(nonatomic) BOOL panelSurface;
 @property(nonatomic) BOOL lightContourRim;
+@property(nonatomic,strong) UIColor *buttonTint;
 @property(nonatomic) CGFloat materialCornerRadius;
 @property(nonatomic,strong) CALayer *gaussianBackdrop;
 @property(nonatomic,strong) CAShapeLayer *contourRimLayer;
@@ -213,6 +214,10 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
 - (void)setLightContourRim:(BOOL)lightContourRim {
     if(_lightContourRim==lightContourRim)return;
     _lightContourRim=lightContourRim;self.materialSignature=nil;[self setNeedsLayout];
+}
+- (void)setButtonTint:(UIColor *)color {
+    if(_buttonTint==color || [_buttonTint isEqual:color])return;
+    _buttonTint=color;self.materialSignature=nil;[self setNeedsLayout];
 }
 - (void)setOverlayColor:(UIColor *)color {
     if(_overlayColor==color || [_overlayColor isEqual:color])return;
@@ -498,7 +503,9 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
         if([effect isKindOfClass:UIGlassEffect.class]) {
             UIGlassEffect *glassEffect=(UIGlassEffect *)effect;
             if(self.interactiveGlass)glassEffect.interactive=YES;
-            if([self.style isEqual:@"frosted"]) {
+            if(self.buttonTint) {
+                glassEffect.tintColor=self.buttonTint;
+            } else if([self.style isEqual:@"frosted"]) {
                 BOOL dark=(self.overrideUserInterfaceStyle==UIUserInterfaceStyleDark ||
                     (self.overrideUserInterfaceStyle==UIUserInterfaceStyleUnspecified &&
                      self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark));
@@ -523,6 +530,7 @@ static UIUserInterfaceStyle HGAAdaptivePageStyle(UIViewController *controller,UI
         [super layoutSubviews];
         [self captureFlexRecognizersOnHost:gestureHost before:beforeGRs];
     }
+    if(self.buttonTint && !native)color=self.buttonTint;
     if(![self.contentView.backgroundColor isEqual:color])self.contentView.backgroundColor=color;
 }
 @end
@@ -4311,7 +4319,7 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
         BOOL avatar=[role isEqual:@"avatar"];
         BOOL hideOwner=[role isEqual:@"info"] ? [NSStringFromClass(view.class) hasSuffix:@"LeftContainerView"] : outer;
         if(!avatar)HGASetHidden(view,enabled && hideOwner && (HGAppearanceFlag([prefix stringByAppendingString:@".hidden"]) ||
-            (header && !headerShowsFinder && HGAAllTopControlsHidden())));
+            (header && !headerShowsFinder && HGAAllTopControlsHidden(view))));
         if([role isEqual:@"progress"])HGAUpdateFeedProgressWidth(view);
         else {
             BOOL geometryOwner=outer;
@@ -4367,7 +4375,7 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
         HGAApplyIcon(view,role,flat,sparkles,NO);
         if(header) {
             if(!view.window && HGAppearanceEnabled() && outer && !headerShowsFinder && !view.hidden &&
-               headerCustom && !HGAAllTopControlsHidden()) {
+               headerCustom && !HGAAllTopControlsHidden(view)) {
                 HGASuspendHeaderWindowlessState(view);
             } else {
                 HGAApplyHeaderSeparatedGlass(view,glass,enabled && outer && !headerShowsFinder && !view.hidden,

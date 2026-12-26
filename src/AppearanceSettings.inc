@@ -447,7 +447,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     } else if([self.group isEqual:@"dock.hide"]) {
         HGAAddDefs(rows,@[@"dock.hide.home",@"dock.hide.theater",@"dock.hide.store",@"dock.hide.mine"]);
     } else if([self.group isEqual:@"chrome"]) {
-        HGAAddDefs(rows,@[@"chrome.hideStatusBar",@"chrome.statusBarCleanOnly",@"chrome.statusBarShowPaused",@"chrome.statusBarShowElsewhere",@"chrome.hideMessageRedDot"]);
+        HGAAddDefs(rows,@[@"chrome.hideStatusBar",@"chrome.statusBarCleanOnly",@"chrome.statusBarShowPaused",@"chrome.statusBarShowElsewhere",@"chrome.hideMessageRedDot",@"chrome.hideScreenshotShare"]);
         section(@"顶部导航");
         HGAAddDefs(rows,@[@"chrome.hideFeedSidebar",@"player.headerStyle",@"player.headerSelectionStyle",@"player.headerSelectionColor",@"player.hideFollowRecommendUsers"]);
         [rows addObject:HGASubpage(@"@group.chrome.hide",@"顶部按钮与频道显示",@"菜单、频道与搜索")];
@@ -480,7 +480,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
             HGAAddDefs(rows,keys);
         }
     } else if([self.group isEqual:@"chrome.hide"]) {
-        HGAAddDefs(rows,@[@"layout.channels.hide.sidebar",@"layout.channels.hide.follow",@"layout.channels.hide.comic",
+        HGAAddDefs(rows,@[@"layout.channels.hide.sidebar",@"layout.channels.hide.annual",@"layout.channels.hide.follow",@"layout.channels.hide.comic",
             @"layout.channels.hide.live",@"layout.channels.hide.recommend",@"layout.channels.hide.search",
             @"player.hideFollowRecommendUsers"]);
     } else if([self.group isEqual:@"player"]) {
@@ -496,7 +496,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
             [rows addObject:HGARoleEntry(role)];
     } else if([self.group isEqual:@"player.visibility"]) {
         section(@"顶部按钮与频道");
-        HGAAddDefs(rows,@[@"layout.channels.hide.sidebar",@"layout.channels.hide.follow",@"layout.channels.hide.comic",
+        HGAAddDefs(rows,@[@"layout.channels.hide.sidebar",@"layout.channels.hide.annual",@"layout.channels.hide.follow",@"layout.channels.hide.comic",
             @"layout.channels.hide.live",@"layout.channels.hide.recommend",@"layout.channels.hide.search"]);
         section(@"右侧操作");
         HGAAddDefs(rows,@[@"player.hideFeedAvatarPhoto",@"player.hideFeedFollow",@"layout.collect.hidden",
@@ -623,6 +623,8 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
             cell.detailTextLabel.text=@"开启后隐藏时间、信号和电量。可用下方三个开关限定生效场景。";
         if([key isEqual:@"chrome.hideFeedSidebar"])
             cell.detailTextLabel.text=@"关闭后隐藏首页菜单按钮，右滑也不会打开左侧栏。";
+        if([key isEqual:@"chrome.hideScreenshotShare"])
+            cell.detailTextLabel.text=@"关闭后截图不再弹出分享面板，仍可手动分享。";
         if([key isEqual:@"chrome.showTheaterPromotion"])
             cell.detailTextLabel.text=@"关闭后拦截找剧页的活动插屏，仍可主动查看榜单和活动。";
         if([key isEqual:@"chrome.hideMessageRedDot"])
@@ -700,7 +702,7 @@ static void HGAAddDefs(NSMutableArray *rows,NSArray<NSString *> *keys) {
     NSError *error=nil;
     BOOL autoEnableMaster=!HGAppearanceEnabled() && ![key isEqual:@"enabled"] && ![key isEqual:@"glass.enabled"] && ![key isEqual:@"chrome.hideStatusBar"] && ![key hasPrefix:@"chrome.statusBar"] &&
         ![key isEqual:@"chrome.showTheaterPromotion"] && ![key isEqual:@"chrome.hideFeedSidebar"] &&
-        ![key isEqual:@"chrome.hideMessageRedDot"] && ![key isEqual:@"gestures.landscapeRightEpisode"] &&
+        ![key isEqual:@"chrome.hideScreenshotShare"] && ![key isEqual:@"chrome.hideMessageRedDot"] && ![key isEqual:@"gestures.landscapeRightEpisode"] &&
         ![key isEqual:@"player.hideNowPlayingIsland"] &&
         ![key isEqual:@"player.homePreviewRepair"] && ![key isEqual:@"player.hideExitCollectPopup"] &&
         (![self.group hasPrefix:@"setting."] || [key hasPrefix:@"mine.settings.show."]);
