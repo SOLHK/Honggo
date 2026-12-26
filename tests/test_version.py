@@ -74,18 +74,29 @@ class PluginVersionTest(unittest.TestCase):
         self.assertEqual(versions.release_tag("1.6.3", "test"), "test-v1.6.3")
         self.assertEqual(versions.release_tag("1.6.3", "main"), "v1.6.3")
 
+    def test_decimal_carry_and_legacy_baseline(self):
+        for current, expected in [("2.0.0", "2.0.1"), ("2.0.9", "2.1.0"), ("1.9.9", "2.0.0")]:
+            self.assertEqual(versions.next_version(current), expected)
+        baseline = self.commit_baseline("1.9.10")
+        for invalid in ("1.9.11", "2.0.10", "2.10.0"):
+            self.set_version(invalid)
+            with self.assertRaisesRegex(ValueError, "single digits"):
+                versions.read_version(self.root)
+        self.set_version("2.0.0")
+        self.assertEqual(versions.check_increment(self.root, baseline)[0], "2.0.0")
+
     def test_cli_uses_one_numeric_version(self):
-        for args, expected in [(["--artifact"], "Honggo-1.1.15.dylib"), (["--macho"], "1.1.15"),
-                               (["--tag", "--channel", "test"], "test-v1.1.15")]:
+        for args, expected in [(["--artifact"], "Honggo-1.1.5.dylib"), (["--macho"], "1.1.5"),
+                               (["--tag", "--channel", "test"], "test-v1.1.5")]:
             output = StringIO()
-            with self.subTest(args=args), mock.patch.object(versions, "read_version", return_value="1.1.15"), \
+            with self.subTest(args=args), mock.patch.object(versions, "read_version", return_value="1.1.5"), \
                     mock.patch.object(sys, "argv", ["version.py", *args]), redirect_stdout(output):
                 versions.main()
             self.assertEqual(output.getvalue().strip(), expected)
 
     @unittest.skipUnless(shutil.which("bash"), "build script fixture requires bash")
     def test_device_build_uses_numeric_macho_and_test_artifact_versions(self):
-        self.set_version("1.1.15")
+        self.set_version("1.1.5")
         tools_dir = self.root / "tools"
         tools_dir.mkdir()
         for name in ("version.py", "build-ios.sh"):
@@ -111,9 +122,9 @@ class PluginVersionTest(unittest.TestCase):
         subprocess.run([shutil.which("bash"), str(tools_dir / "build-ios.sh")],
                        env=environment, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         arguments = arguments_file.read_text(encoding="utf-8").splitlines()
-        self.assertIn("-Wl,-current_version,1.1.15", arguments)
-        self.assertNotIn("-Wl,-current_version,1.1.15-R1", arguments)
-        self.assertTrue(any(value.endswith("/Honggo-1.1.15.dylib") for value in arguments))
+        self.assertIn("-Wl,-current_version,1.1.5", arguments)
+        self.assertNotIn("-Wl,-current_version,1.1.5-R1", arguments)
+        self.assertTrue(any(value.endswith("/Honggo-1.1.5.dylib") for value in arguments))
 
     def test_adopts_a_version_for_the_original_unversioned_plugin(self):
         baseline = self.commit_baseline()
