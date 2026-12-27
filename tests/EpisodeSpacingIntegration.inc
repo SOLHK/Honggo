@@ -44,6 +44,8 @@
 @end
 @interface SSShortVideoDerivateInfoView : UIView @end
 @implementation SSShortVideoDerivateInfoView @end
+@interface SSShortVideoDerivateLeftContainerView : UIView @end
+@implementation SSShortVideoDerivateLeftContainerView @end
 // This independent class is the exact HUD identity in the user's R14 scene.
 // It must not inherit the legacy test HUD, which concealed the missing adapter.
 @interface FQVShortVideoVPlayerOutterMultiSeriesControlView : UIView
@@ -230,6 +232,20 @@ static void RunOutterEpisodeSpacingChecks(UIView *root) {
             fabs(above.frame.origin.y-(nativeAbove.origin.y-11))<0.01 &&
             fabs(notice.frame.origin.y-(nativeNotice.origin.y-11))<0.01,
             @"only known bottom metadata and right actions move while the full information and payment HUD stays native");
+        if(UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone) {
+            CGRect savedLeft=left.frame,savedAbove=above.frame,savedRight=right.frame,savedEntry=wrapper.frame;
+            UILabel *disclosure=(id)notice.subviews.firstObject;
+            disclosure.text=@"作者声明：内容由AI生成";
+            HGAppearanceSet(@"player.hideAIFictionNotice",@YES,nil);Layout(canvas);Layout(control);Layout(control);
+            Check(notice.hidden && CGRectEqualToRect(left.frame,CGRectOffset(savedLeft,0,24)) &&
+                CGRectEqualToRect(above.frame,CGRectOffset(savedAbove,0,24)) && CGRectEqualToRect(right.frame,savedRight) &&
+                CGRectEqualToRect(wrapper.frame,savedEntry),
+                @"a hidden disclosure frees one row for the title and hot comment without moving actions or episodes");
+            HGAppearanceSet(@"player.hideAIFictionNotice",@NO,nil);Layout(canvas);Layout(control);
+            Check(!notice.hidden && CGRectEqualToRect(left.frame,savedLeft) && CGRectEqualToRect(above.frame,savedAbove),
+                @"showing the disclosure restores both left groups");
+            disclosure.text=nil;
+        }
         SSTabBar *bar=[[SSTabBar alloc] initWithFrame:CGRectMake(0,872,440,84)];
         NSArray *titles=@[@"首页",@"剧场",@"商城",@"我的"];
         for(NSUInteger i=0;i<titles.count;i++) {
@@ -472,6 +488,58 @@ static void RunEpisodeSpacingChecks(UIView *root) {
         Check(action.taps==1,@"spaced episode entry still calls its native action exactly once");
         Check(wrapper.clipsToBounds && fabs(wrapper.layer.cornerRadius-22)<0.01,
             @"episode spacing retains the rounded native wrapper and removes square corners");
+        if(UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone) {
+            NSDictionary *saved=HGAppearanceValues();
+            HGAppearanceApply(@{@"player.hideAIFictionNotice":@NO,@"layout.notice.hidden":@NO,
+                @"player.hideFeedAvatarPhoto":@NO,@"player.hideFeedFollow":@NO,@"layout.avatar.hidden":@NO,
+                @"layout.avatar.scale":@1,@"layout.collect.scale":@1,@"layout.comment.scale":@1,
+                @"layout.like.scale":@1,@"layout.like.x":@0,@"layout.like.y":@0,@"layout.share.scale":@1},nil);
+            SSShortVideoDerivateLeftContainerView *author=[[SSShortVideoDerivateLeftContainerView alloc]
+                initWithFrame:CGRectMake(16,729,312,52)];
+            SSShortVideoAboveLeftContainerView *above=[[SSShortVideoAboveLeftContainerView alloc]
+                initWithFrame:CGRectMake(16,685,312,32)];
+            FQVShortVideoBaseInsertView *row=[[FQVShortVideoBaseInsertView alloc] initWithFrame:CGRectMake(16,781,312,25)];
+            UILabel *notice=[[UILabel alloc] initWithFrame:row.bounds];
+            notice.text=@"作者声明：内容由AI生成";[row addSubview:notice];
+            SSShortVideoRightInteractionView *actions=[[SSShortVideoRightInteractionView alloc]
+                initWithFrame:CGRectMake(382,468,46,338)];
+            UIControl *avatar=[[NSClassFromString(@"SSShortVideoRightInteractionAvatarView") alloc]
+                initWithFrame:CGRectMake(0,0,46,46)];
+            [actions addSubview:avatar];
+            for(Class cls in @[SSShortVideoRightInteractionCollectView.class,SSShortVideoRightInteractionCommentView.class,
+                SSShortVideoRightInteractionLikeView.class,SSShortVideoRightInteractionShareView.class]) {
+                CGFloat y=54+74*(actions.subviews.count-1);
+                [actions addSubview:[[cls alloc] initWithFrame:CGRectMake(0,y,46,62)]];
+            }
+            [info addSubview:above];[info addSubview:author];[info addSubview:actions];[info addSubview:row];
+            HGAppearanceSet(@"player.hideAIFictionNotice",@YES,nil);
+            Layout(canvas);Layout(control);Layout(actions);Layout(control);
+            BOOL spaced=YES;
+            CGFloat bottom=-4;
+            for(UIView *item in actions.subviews) {
+                spaced &= CGRectGetMinY(item.frame)>=bottom+4 && item.bounds.size.width==46;
+                bottom=CGRectGetMaxY(item.frame);
+            }
+            Check(row.hidden && CGRectGetMaxY(author.frame)==806 && above.frame.origin.y==710 &&
+                wrapper.frame.origin.y==809,
+                @"a 25pt hidden derivative disclosure lowers the author, hot comment and danmaku once");
+            Check(avatar.frame.origin.y==25 && spaced && bottom==338 && [actions hitTest:avatar.center withEvent:nil]==avatar,
+                @"the derivative avatar moves 25pt, remains tappable and leaves Share clear");
+            HGAppearanceSet(@"player.separateProgress",@"hide",nil);Layout(control);
+            Check(CGRectGetMaxY(author.frame)==806 && avatar.frame.origin.y==25 && wrapper.frame.origin.y==822,
+                @"derivative rows compact independently of episode spacing");
+            HGAppearanceSet(@"layout.like.y",@8,nil);Layout(actions);Layout(control);
+            Check(CGRectGetMaxY(author.frame)==806 && avatar.frame.origin.y==0 &&
+                actions.subviews[3].frame.origin.y==210,
+                @"a manual Like offset keeps the derivative action rail custom while text still compacts");
+            HGAppearanceSet(@"layout.like.y",@0,nil);Layout(actions);Layout(control);
+            notice.text=@"第1集 剧情简介";Layout(canvas);Layout(control);
+            Check(!row.hidden && author.frame.origin.y==729 && above.frame.origin.y==685 &&
+                avatar.frame.origin.y==0 && actions.subviews[1].frame.origin.y==54,
+                @"reusing a derivative cell without an AI notice restores its native positions");
+            for(UIView *part in @[above,author,actions,row])[part removeFromSuperview];
+            HGAppearanceApply(saved,nil);Layout(control);
+        }
         CGPoint spacedWrapper=wrapper.center,spacedInfo=info.center;
         for(NSUInteger i=0;i<12;i++){Layout(control);Layout(entry);Layout(progress);}
         Check(CGPointEqualToPoint(wrapper.center,spacedWrapper) && CGPointEqualToPoint(info.center,spacedInfo),

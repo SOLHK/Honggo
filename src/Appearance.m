@@ -232,6 +232,27 @@ static void HGATraceCategoryCallback(SEL selector, NSString *phase) {
     if (HGEnhancedDiagnostics())
         HGLog(@"appearance.channel", @{@"selector": NSStringFromSelector(selector), @"phase": phase});
 }
+static BOOL HGAStatusBarCoversCenter(UIView *view,UIWindow *window) {
+    if(view.window!=window || !HGAVisible(view))return NO;
+    CGPoint center=CGPointMake(CGRectGetMidX(window.bounds),CGRectGetMidY(window.bounds));
+    return CGRectContainsPoint([view convertRect:view.bounds toView:window],center);
+}
+
+static BOOL HGAStatusBarListClean(id context) {
+    BOOL clean=NO;
+    return HGABoolGetter(HGReadObjectGetter(context,"stateComponent"),@"isCleanMode",&clean) && clean;
+}
+
+// The host sets clean mode on the list before a replacement cell owns the HUD.
+// During auto-advance even the centre cell can be absent for a layout pass.
+static BOOL HGAStatusBarCleanListOnPage(UIViewController *page,UIWindow *window) {
+    if([page isKindOfClass:objc_lookUpClass("FQVShortVideoListViewController")] &&
+       HGAStatusBarListClean(HGReadObjectGetter(page,"listPlayer")))return YES;
+    for(UIViewController *child in page.childViewControllers)
+        if(HGAStatusBarCoversCenter(child.viewIfLoaded,window) && HGAStatusBarCleanListOnPage(child,window))return YES;
+    return NO;
+}
+
 // The caller owns the system bar while the master switch is active.
 BOOL HGStatusBarHiddenForController(UIViewController *owner) {
     BOOL cleanOnly=HGAppearanceFlag(@"chrome.statusBarCleanOnly");
@@ -249,26 +270,31 @@ BOOL HGStatusBarHiddenForController(UIViewController *owner) {
         page=next;
     }
     if(window && !HGFeedSidebarOwnsLayout(window) && !HGAWindowHasActionSheet(window)) {
+        UIView *cleanPage=cleanOnly ? [HGACleanPages objectForKey:window].page : nil;
+        if(cleanPage && !showPaused && [cleanPage isDescendantOfView:page.viewIfLoaded] &&
+           HGAStatusBarCoversCenter(cleanPage,window) && !HGAWindowHasModalTransitionOverlay(window,cleanPage))return YES;
         Class canvas=objc_lookUpClass("FQVShortVideoPlayerCellView");
         for(UIView *cell in HGAManaged) {
-            if(![cell isKindOfClass:canvas] || cell.window!=window || !HGAVisible(cell) ||
+            if(![cell isKindOfClass:canvas] || !HGAStatusBarCoversCenter(cell,window) ||
                ![cell isDescendantOfView:page.viewIfLoaded])continue;
-            CGRect frame=[cell convertRect:cell.bounds toView:window];
-            if(!CGRectContainsPoint(frame,CGPointMake(CGRectGetMidX(window.bounds),CGRectGetMidY(window.bounds))))continue;
-            id current=HGReadObjectGetter(HGReadObjectGetter(cell,"listVCContext"),"currentModel");
-            if(current && current!=HGReadObjectGetter(cell,"model"))continue;
+            id context=HGReadObjectGetter(cell,"listVCContext");
+            BOOL listClean=cleanOnly && HGAStatusBarListClean(context);
+            id current=HGReadObjectGetter(context,"currentModel");
+            if(current && current!=HGReadObjectGetter(cell,"model") && !(listClean && !showPaused))continue;
             if(HGAWindowHasModalTransitionOverlay(window,cell))break;
             if(showPaused) {
                 BOOL playing=NO;
                 if([objc_getAssociatedObject(cell,&HGACellUserPausedKey) boolValue] ||
                    (!HGABoolGetter(cell,@"isPlaying",&playing) && !HGABoolGetter(cell,@"isUserPlaying",&playing)) || !playing)return NO;
             }
-            if(!cleanOnly)return YES;
-            UIView *cleanPage=[HGACleanPages objectForKey:window].page;
+            if(!cleanOnly || listClean)return YES;
             BOOL nativeClean=NO;
             HGABoolGetter(HGAViewGetter(cell,"vPlayerControlView",cell),@"isCleanMode",&nativeClean);
             return nativeClean || (cleanPage && [cell isDescendantOfView:cleanPage]);
         }
+        if(cleanOnly && !showPaused && HGAStatusBarCoversCenter(page.viewIfLoaded,window) &&
+           !HGAWindowHasModalTransitionOverlay(window,page.viewIfLoaded))
+            return HGAStatusBarCleanListOnPage(page,window);
     }
     return !cleanOnly && !showElsewhere;
 }
@@ -340,10 +366,65 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
         [className isEqual:@"FQVShortVideoProgressView"] ||
         [className isEqual:@"SSShortVideoDerivateInfoView"] || [className isEqual:@"SSShortVideoOutterSeriesInfoView"];
     IMP replacement=NULL;
-    if ([className isEqual:@"FQCShortVideoCommentTopSectionPlugin"] && selector==sel_registerName("shouldShowRankActivity") && !strcmp(encoding,"B16@0:8")) {
+    if ((([className isEqual:@"SSUGShareScreenshotProcessor"] && selector==sel_registerName("canShareWithGlobalState")) ||
+         ([className isEqual:@"SSUGCleanScreenshotHelper"] && selector==sel_registerName("isCleanScreenshotShareEnabled")) ||
+         ([className isEqual:@"SSBizVideoScanShoppingService"] && selector==sel_registerName("enableVideoScreenshotShare"))) &&
+        !strcmp(encoding,"B16@0:8")) {
+        // Cover the global Hybrid/native route, clean player capture and
+        // its fallback share action. Keep image search and manual sharing.
+        replacement=imp_implementationWithBlock(^BOOL(id processor) {
+            if(HGAppearanceFlag(@"chrome.hideScreenshotShare"))return NO;
+            return ((BOOL(*)(id,SEL))original)(processor,selector);
+        });
+    } else if ([className isEqual:@"FQCShortVideoCommentTopSectionPlugin"] && selector==sel_registerName("shouldShowRankActivity") && !strcmp(encoding,"B16@0:8")) {
         replacement=imp_implementationWithBlock(^BOOL(id plugin) {
             if(HGAppearanceEnabled() && HGAppearanceFlag(@"panels.commentHideActivity"))return NO;
             return ((BOOL(*)(id,SEL))original)(plugin,selector);
+        });
+    } else if ([className isEqual:@"FQCShortVideoCommentListViewModel"] &&
+               selector==sel_registerName("titleModels") && !strcmp(encoding,"@16@0:8")) {
+        // Both hideNoticeView and the rotating title read this list. Let the
+        // host collapse its own 32pt inset when the last activity disappears.
+        replacement=imp_implementationWithBlock(^id(id model) {
+            NSArray *titles=((id(*)(id,SEL))original)(model,selector);
+            if(!HGAppearanceEnabled() || !HGAppearanceFlag(@"panels.commentHideActivity") ||
+               ![titles isKindOfClass:NSArray.class] || !titles.count)return titles;
+            NSIndexSet *activities=[titles indexesOfObjectsPassingTest:^BOOL(id item,NSUInteger idx,BOOL *stop) {
+                id header=HGReadObjectGetter(item,"header");
+                if([header isKindOfClass:NSAttributedString.class])header=[header string];
+                return [header isKindOfClass:NSString.class] &&
+                    [[header stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] isEqual:@"活动"];
+            }];
+            if(!activities.count)return titles;
+            NSMutableArray *visible=[titles mutableCopy];
+            [visible removeObjectsAtIndexes:activities];
+            return visible;
+        });
+    } else if ([className isEqual:@"SSShortVideoBottomInsertView"] && selector==sel_registerName("bottomContainerViewWidth") &&
+               !strcmp(encoding,"d16@0:8")) {
+        replacement=imp_implementationWithBlock(^CGFloat(UIView *tray) {
+            if(!HGAPadResizingForComments(tray))return ((CGFloat(*)(id,SEL))original)(tray,selector);
+            id previous=HGAPadEpisodeWidthUI;
+            HGAPadEpisodeWidthUI=HGReadObjectGetter(HGReadObjectGetter(tray,"vcContext"),"uiContext");
+            @try { return ((CGFloat(*)(id,SEL))original)(tray,selector); }
+            @finally { HGAPadEpisodeWidthUI=previous; }
+        });
+    } else if ([className isEqual:@"SSShortVideoBaseLeftContainerView"] &&
+               selector==sel_registerName("refreshLeftContainerViewLayoutForResizing") && !strcmp(encoding,"v16@0:8")) {
+        replacement=imp_implementationWithBlock(^(UIView *left) {
+            BOOL hot=NO,expanded=NO;
+            if(!HGAPadResizingForComments(left) || !HGABoolGetter(left,@"hasVisibleHotComment",&hot) || !hot ||
+               !HGABoolGetter(left,@"titleHasExpanded",&expanded) || expanded) {
+                ((void(*)(id,SEL))original)(left,selector);
+                return;
+            }
+            // The title and the hot comment own separate expand labels. Commit
+            // the native title refresh and its subsequent fade-out together.
+            [UIView performWithoutAnimation:^{
+                ((void(*)(id,SEL))original)(left,selector);
+                UIView *label=HGALazyControlSubview(left,"_expandedLabel","expandedLabel");
+                if(label.alpha==0)[label.layer removeAnimationForKey:@"opacity"];
+            }];
         });
     } else if (controller && selector==@selector(prefersStatusBarHidden) && !strcmp(encoding,"B16@0:8")) {
         replacement=imp_implementationWithBlock(^BOOL(UIViewController *owner) {
@@ -585,6 +666,8 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
         });
     } else if (!strcmp(encoding,"v16@0:8")) {
         BOOL viewLayout=!controller && selector==@selector(layoutSubviews);
+        BOOL editorPosition=[className isEqual:@"FQCShortVideoNewEditorView"] &&
+            (viewLayout || selector==sel_registerName("setupLayout") || selector==sel_registerName("resetContentViewPosition"));
         BOOL refreshFeedParts=(selector==sel_registerName("updateStyleVisibility") &&
             [className isEqual:@"FQCShortVideoDanmakuEntranceView"]) ||
             ((selector==sel_registerName("refreshSubviews") || selector==sel_registerName("resetFollowUI")) &&
@@ -600,17 +683,28 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 return;
             }
             if(trackLayout)HGALayoutReceiver=object;
+            // setupLayout writes frames inside inputContainerView, which is
+            // nested in contentView. UIKit compensates for any live transform
+            // when assigning frame, consuming the lift on every keystroke.
+            HGACommentComposerState *editorState=editorPosition && onMain && !HGAApplying &&
+                !HGAUpdatingCommentEditors && HGAUsesPhoneLayout(object) ?
+                objc_getAssociatedObject(object,&HGACommentComposerKey) : nil;
+            BOOL positioning=editorState.activeInputCard &&
+                (selector==sel_registerName("setupLayout") || editorState.activeInputCard==HGReadObjectGetter(object,"contentView"));
             BOOL recycling=playerCanvas && selector==sel_registerName("resetToRecycle") && onMain;
             BOOL wasApplying=HGAApplying;
-            if(recycling)HGAApplying=YES;
+            if(recycling || positioning)HGAApplying=YES;
             @try {
+                if(positioning) {
+                    for(UIView *shifted in editorState.shiftedViews.allObjects)HGARestoreGeometry(shifted);
+                }
                 if(recycling) {
                     HGVideoBackdropPrepareRendererTransfer(object);
                     HGAResetPlayerFillState(object);
                 }
                 ((void(*)(id,SEL))original)(object,selector);
             } @finally {
-                if(recycling)HGAApplying=wasApplying;
+                if(recycling || positioning)HGAApplying=wasApplying;
                 if(trackLayout)HGALayoutReceiver=previousLayout;
             }
             if(refreshFeedParts && !objc_getAssociatedObject(object,&HGAFeedPartsKey))return;
@@ -662,6 +756,8 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                 return;
             }
             if(backdropChange) {
+                if(onMain && selector==sel_registerName("modelDidDisplay"))
+                    HGAUpdateScopedStatusBar([(UIView *)object window]);
                 if(!HGAApplying) {
                     UIView *target=object;
                     if(onMain && playerCanvas && [(UIView *)object window] &&
@@ -1645,9 +1741,17 @@ void HGInstallAppearance(void) {
         HGAInstallHomeEpisodeSwipeGate();
         HGAInstallLandscapeEpisodeRoute();
         HGAInstallNativeShareRoute();
+        Class screenshot=objc_lookUpClass("SSUGShareScreenshotProcessor");
+        if(screenshot)HGAHook(screenshot,sel_registerName("canShareWithGlobalState"),"B16@0:8",NO);
+        Class capture=objc_lookUpClass("SSUGCleanScreenshotHelper");
+        if(capture)HGAHook(capture,sel_registerName("isCleanScreenshotShareEnabled"),"B16@0:8",NO);
+        Class shopping=objc_lookUpClass("SSBizVideoScanShoppingService");
+        if(shopping)HGAHook(shopping,sel_registerName("enableVideoScreenshotShare"),"B16@0:8",NO);
         HGAInstallRightHitArea();
         Class commentTop=objc_lookUpClass("FQCShortVideoCommentTopSectionPlugin");
         if(commentTop)HGAHook(commentTop,sel_registerName("shouldShowRankActivity"),"B16@0:8",NO);
+        Class commentList=objc_lookUpClass("FQCShortVideoCommentListViewModel");
+        if(commentList)HGAHook(commentList,sel_registerName("titleModels"),"@16@0:8",NO);
         Class commentRail=objc_lookUpClass("SSShortVideoRightInteractionCommentViewManager");
         if(commentRail) {
             HGAHook(commentRail,sel_registerName("updateModelWithVideoDataModel:"),"v24@0:8@16",NO);
@@ -1760,7 +1864,7 @@ void HGInstallAppearance(void) {
                     SEL sel=NSSelectorFromString(selName);
                     if(class_getInstanceMethod(cls,sel))HGAHook(cls,sel,"v20@0:8B16",NO);
                 }
-                for(NSString *voidSel in @[@"show",@"showKeyboard",@"updateLayout",@"resetInputView",
+                for(NSString *voidSel in @[@"show",@"showKeyboard",@"setupLayout",@"updateLayout",@"resetInputView",@"resetContentViewPosition",
                                            @"updateSubViews",@"updateSubviews",@"updateUI",@"refreshUI",
                                            @"refreshLayout",@"updateInputViewLayout",@"updateInputHeight",
                                            @"adjustInputViewHeight"]) {
@@ -1885,6 +1989,7 @@ void HGInstallAppearance(void) {
                     HGAHook(cls,sel_registerName("setVideoDataModel:"),"v24@0:8@16",NO);
             }
             if([name isEqual:@"SSShortVideoBottomInsertView"]) {
+                HGAHook(cls,sel_registerName("bottomContainerViewWidth"),"d16@0:8",NO);
                 if(class_getInstanceMethod(cls,sel_registerName("updatePlayRate:")))
                     HGAHook(cls,sel_registerName("updatePlayRate:"),"v24@0:8d16",NO);
                 if(class_getInstanceMethod(cls,sel_registerName("updateResolution:")))
@@ -2199,6 +2304,9 @@ void HGInstallAppearance(void) {
         }
         Class scrollComponent=NSClassFromString(@"FQVShortVideoListVCScrollComponent");
         Class uiComponent=objc_lookUpClass("FQVShortVideoListVCUIComponent");
+        Class leftContainer=objc_lookUpClass("SSShortVideoBaseLeftContainerView");
+        if([leftContainer isSubclassOfClass:UIView.class])
+            HGAHook(leftContainer,sel_registerName("refreshLeftContainerViewLayoutForResizing"),"v16@0:8",NO);
         if(uiComponent && !HGAPadOriginalVideoSize)
             HGAPadOriginalVideoSize=(void *)HGInstallVerifiedHook(uiComponent,sel_registerName("videoSize"),
                 "{CGSize=dd}16@0:8",(IMP)HGAPadVideoSize,@"appearance");
@@ -2230,7 +2338,7 @@ void HGInstallAppearance(void) {
             HGAHook(scrollComponent,@selector(scrollViewDidEndDragging:willDecelerate:),"v28@0:8@16B24",NO);
         }
         NSArray *controllers=[HGAPanelControllers().allKeys arrayByAddingObjectsFromArray:HGAFinderControllers()];
-        controllers=[controllers arrayByAddingObjectsFromArray:@[@"SSMine737KMPViewController",@"SSMineWorksKMPSubViewController"]];
+        controllers=[controllers arrayByAddingObjectsFromArray:@[@"SSMine737KMPViewController",@"SSMineWorksKMPSubViewController",@"SSKMPRankDetailPageViewController"]];
         for (NSString *name in controllers) {
             Class cls=NSClassFromString(name);
             if (![cls isSubclassOfClass:UIViewController.class]) continue;
@@ -2269,6 +2377,8 @@ void HGInstallAppearance(void) {
                     if(class_getInstanceMethod(cls,selector))HGAHook(cls,selector,"v16@0:8",YES);
                 }
             }
+            if([name isEqual:@"SSKMPRankDetailPageViewController"])
+                HGAHook(cls,@selector(viewDidAppear:),"v20@0:8B16",YES);
             if([name isEqual:@"SSMine737KMPViewController"]) {
                 HGAHook(cls,@selector(viewWillAppear:),"v20@0:8B16",YES);
                 HGAHook(cls,@selector(viewDidAppear:),"v20@0:8B16",YES);

@@ -146,8 +146,8 @@ jobs:
            (github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') &&
             needs.tabbar.result == 'skipped' && needs.settings.result == 'skipped' &&
             needs.adscene.result == 'skipped' && needs.appearance.result == 'skipped')) }}
-    runs-on: macos-26
-    timeout-minutes: 25
+    runs-on: ${{ github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') && contains(github.event.head_commit.message, '[intel-ci]') && 'macos-26-intel' || 'macos-26' }}
+    timeout-minutes: ${{ github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') && contains(github.event.head_commit.message, '[intel-ci]') && 35 || 25 }}
     outputs:
       version: ${{ steps.version.outputs.value }}
       release_tag: ${{ steps.version.outputs.release_tag }}
@@ -264,13 +264,12 @@ jobs:
           SIMULATOR_OS: ${{ needs.iphoneos.outputs.simulator_os }}
         run: |
           set -euo pipefail
+          [[ "$PLUGIN_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           if [ "$GITHUB_REF_NAME" = main ]; then
-            [[ "$PLUGIN_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
             release_args=(--latest)
             release_title="Honggo ${PLUGIN_VERSION}"
             release_description="Honggo ${PLUGIN_VERSION} stable release."
           else
-            [[ "$PLUGIN_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)((-R|beta)[1-9][0-9]*)?$ ]]
             release_args=(--prerelease)
             release_title="Honggo ${PLUGIN_VERSION} 测试版 · iOS ${SDK_VERSION}"
             release_description="Honggo ${PLUGIN_VERSION} testing build."

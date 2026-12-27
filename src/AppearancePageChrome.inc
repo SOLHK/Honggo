@@ -650,11 +650,15 @@ static void HGAApplyFinderAIInk(UIView *owner,UIView *assistant,id artOwner,NSAr
     if(glyph.superview!=assistant)[assistant addSubview:glyph];
 }
 
+static BOOL HGAHideHomeMenu(void) {
+    return HGAppearanceFlag(@"chrome.hideFeedSidebar") || HGAppearanceFlag(@"layout.channels.hide.sidebar");
+}
+
 static BOOL HGAApplyHeaderChrome(UIView *header,BOOL enabled) {
     BOOL finder=HGAHeaderShowsFinder(header);
     UIView *search=HGAViewGetter(header,"searchViewContainer",header);
     BOOL home=enabled && !finder;
-    UIView *sidebar=home && HGAppearanceFlag(@"layout.channels.hide.sidebar") ? HGAViewGetter(header,"sideBar",header) : nil;
+    UIView *sidebar=!finder && (enabled ? HGAHideHomeMenu() : HGAppearanceFlag(@"chrome.hideFeedSidebar")) ? HGAViewGetter(header,"sideBar",header) : nil;
     UIView *searchSlot=nil;
     if(home && HGAppearanceFlag(@"layout.channels.hide.search")) {
         // The container spans the whole header and is reused for the full search row.
@@ -1140,6 +1144,22 @@ static CGFloat HGAMineContentHeight(id owner,SEL cmd) {
     return top && fabs(native-top.doubleValue-70)<=1 ? top.doubleValue : native;
 }
 
+// applySidebarProgress: sets the drawer's full-height frame on every Mine
+// layout, even while closed. Let Compose inset its contents in that frame.
+static void (*HGAOriginalMineSidebarInset)(id,SEL,CGFloat);
+static void HGAMineSidebarInset(id depend,SEL cmd,CGFloat inset) {
+    UIViewController *page=HGReadObjectGetter(depend,"host");
+    if(NSThread.isMainThread && [page isKindOfClass:objc_lookUpClass("SSMine737KMPViewController")]) {
+        UIView *root=page.viewIfLoaded;
+        UIWindow *window=root.window;
+        if(window && HGAUsesPhoneLayout(root) && window.bounds.size.height>window.bounds.size.width) {
+            CGFloat origin=[root convertPoint:CGPointZero toView:window].y;
+            inset=MAX(inset,window.safeAreaInsets.top-origin);
+        }
+    }
+    HGAOriginalMineSidebarInset(depend,cmd,inset);
+}
+
 static void HGAInstallMineShortcutHooks(void) {
     Class mine=objc_lookUpClass("SSMine737KMPViewController");
     SEL height=sel_registerName("minePageKMPContentHeight");
@@ -1147,6 +1167,11 @@ static void HGAInstallMineShortcutHooks(void) {
        !HGAOriginalMineContentHeight && class_getInstanceMethod(mine,height))
         HGAOriginalMineContentHeight=HGInstallVerifiedHook(mine,height,"d16@0:8",(IMP)HGAMineContentHeight,@"appearance");
     Class depend=objc_lookUpClass("SSMinePageKMPDepend");
+    SEL sidebarInset=sel_registerName("updateSidebarTopInset:");
+    if(UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone &&
+       !HGAOriginalMineSidebarInset && class_getInstanceMethod(depend,sidebarInset))
+        HGAOriginalMineSidebarInset=(void (*)(id,SEL,CGFloat))HGInstallVerifiedHook(depend,sidebarInset,
+            "v24@0:8d16",(IMP)HGAMineSidebarInset,@"appearance");
     if(!HGAMineDrawerSetVisible)
         HGAMineDrawerSetVisible=(HGAMineDrawerVisibility)HGInstallVerifiedHook(depend,
             sel_registerName("setSidebarItemVisibleForCellType:visible:"),"v28@0:8q16B24",
@@ -1569,9 +1594,39 @@ static void HGAUpdateMineMenu(UIViewController *controller,UIView *titleBar,NSMu
     [button layoutIfNeeded];
 }
 
-// The Works page is Compose. Its chip labels and actions are drawn separately
-// from their fills. Keep the drawing and the input tree owned by the host.
-static char HGAMineWorksGlassKey;
+// The Works publish icon and title are white DanceUI drawings, not a UIButton
+// title. Invert just that artwork on light pages, never the glass or the list.
+static char HGAMineWorksGlassKey,HGAMineWorksInkKey;
+static id HGAMineWorksInkFilter(void) {
+    static id filter;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        Class type=objc_lookUpClass("CAFilter");
+        SEL factory=sel_registerName("filterWithType:");
+        if(HGAMineMethodMatches(type,factory,"@24@0:8@16"))
+            filter=((id (*)(id,SEL,id))objc_msgSend)(type,factory,@"colorInvert");
+    });
+    return filter;
+}
+
+static void HGAMineWorksUpdateInk(UIViewController *page,NSArray<UIView *> *art) {
+    NSArray<UIView *> *previous=objc_getAssociatedObject(page,&HGAMineWorksInkKey);
+    if(!previous && !art.count)return;
+    id filter=HGAMineWorksInkFilter();
+    for(UIView *view in previous) {
+        if([art containsObject:view])continue;
+        NSMutableArray *filters=[view.layer.filters mutableCopy];
+        [filters removeObjectIdenticalTo:filter];
+        view.layer.filters=filters.count ? filters : nil;
+    }
+    for(UIView *view in art) {
+        NSArray *filters=view.layer.filters;
+        if(![filters containsObject:filter])view.layer.filters=filters.count ? [filters arrayByAddingObject:filter] : @[filter];
+    }
+    if(!art.count || ![previous isEqualToArray:art])
+        objc_setAssociatedObject(page,&HGAMineWorksInkKey,art.count ? art : nil,OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
 static void HGAApplyMineWorksGlass(UIViewController *page) {
     UIView *root=page.viewIfLoaded;
     BOOL enabled=root.window && HGAUsesPhoneLayout(root) && HGAppearanceFlag(@"player.mineGlass") && HGAppearanceEnabled();
@@ -1582,39 +1637,79 @@ static void HGAApplyMineWorksGlass(UIViewController *page) {
     HGAWatchMineComposeRenderer(page,renderer,&HGAMineWorksWatchKey);
     NSMapTable<UIView *,UIView *> *backings=objc_getAssociatedObject(page,&HGAMineWorksGlassKey);
     if(!renderer && !backings)return;
-    NSMutableArray<UIView *> *chips=[NSMutableArray array];
-    NSMutableArray<UIView *> *actions=[NSMutableArray array];
+    NSMutableArray<UIView *> *titles=[NSMutableArray array],*fills=[NSMutableArray array];
     CGFloat width=CGRectGetWidth(renderer.bounds);
-    for(UIView *fill in HGADescendants(renderer,128)) {
-        if(![NSStringFromClass(fill.class) isEqual:@"DanceUI._UIGraphicsView"] ||
-           !HGAVisible(fill.superview) || (fill.hidden && !HGAState(fill,NO).visibility))continue;
-        CGRect r=[fill convertRect:fill.bounds toView:renderer];
+    for(UIView *node in HGADescendants(renderer,128)) {
+        NSString *name=NSStringFromClass(node.class);
+        BOOL graphic=[name isEqual:@"DanceUI._UIGraphicsView"];
+        if(!graphic && ![name hasSuffix:@"CGDrawingView"] && ![node isKindOfClass:UILabel.class])continue;
+        CGRect r=[node convertRect:node.bounds toView:renderer];
         CGFloat w=r.size.width,h=r.size.height;
-        BOOL chip=CGRectGetMinY(r)>=-1 && CGRectGetMaxY(r)<=46 && fabs(w-52)<=2 && fabs(h-29)<=2;
-        BOOL action=CGRectGetMinY(r)>60 && fabs(CGRectGetMidX(r)-width/2)<=2 &&
-            ((fabs(w-66)<=2 && fabs(h-33)<=2) || (fabs(w-80)<=2 && fabs(h-40)<=2));
-        if(!chip && !action)continue;
-        // Exclude picture tiles or empty decorations of the same size.
-        for(UIView *text in fill.superview.subviews) {
-            if(![NSStringFromClass(text.class) hasSuffix:@"CGDrawingView"] && ![text isKindOfClass:UILabel.class])continue;
-            CGRect label=[text convertRect:text.bounds toView:renderer];
-            if(!HGAVisible(text) || fabs(CGRectGetMidX(label)-CGRectGetMidX(r))>3 ||
-               fabs(CGRectGetMidY(label)-CGRectGetMidY(r))>3 || label.size.width>w || label.size.height>h)continue;
-            [(chip ? chips : actions) addObject:fill];
-            break;
+        if(!graphic) {
+            if(!HGAVisible(node))continue;
+            BOOL top=CGRectGetMinY(r)>=-1 && CGRectGetMaxY(r)<=46 && w>=20 && w<=52 && h>=10 && h<=25;
+            BOOL center=CGRectGetMinY(r)>60 && fabs(CGRectGetMidX(r)-width/2)<=18 && w<=80 && h<=40;
+            if(top || center)[titles addObject:node];
+            continue;
         }
+        if(!HGAVisible(node.superview) || (node.hidden && !HGAState(node,NO).visibility))continue;
+        BOOL chip=CGRectGetMinY(r)>=-1 && CGRectGetMaxY(r)<=46 && fabs(w-52)<=2 && fabs(h-29)<=2;
+        BOOL publish=fabs(w-122)<=3 && fabs(h-36)<=2;
+        BOOL action=CGRectGetMinY(r)>60 && fabs(CGRectGetMidX(r)-width/2)<=2 &&
+            (publish || (fabs(w-66)<=2 && fabs(h-33)<=2) || (fabs(w-80)<=2 && fabs(h-40)<=2));
+        if(chip || action)[fills addObject:node];
     }
-    if(chips.count==3)[actions addObjectsFromArray:chips];
-    for(UIView *fill in backings.keyEnumerator.allObjects) {
-        if([actions containsObject:fill])continue;
-        UIView *backing=[backings objectForKey:fill];
-        HGASetHidden(fill,NO);
-        HGARemoveGlass(backing);
-        [backing removeFromSuperview];
-        [backings removeObjectForKey:fill];
-    }
-    for(UIView *fill in actions) {
-        UIView *backing=[backings objectForKey:fill];
+    NSMutableArray<UIView *> *active=[NSMutableArray array],*ink=nil;
+    for(UIView *title in titles) {
+        CGRect label=[title convertRect:title.bounds toView:renderer];
+        UIView *fill=nil;
+        CGRect rect=CGRectZero;
+        for(UIView *candidate in fills) {
+            CGRect r=[candidate convertRect:candidate.bounds toView:renderer];
+            if(fabs(CGRectGetMidX(label)-CGRectGetMidX(r))>(r.size.width>100 ? 16 : 3) ||
+               fabs(CGRectGetMidY(label)-CGRectGetMidY(r))>3 ||
+               label.size.width>r.size.width || label.size.height>r.size.height)continue;
+            fill=candidate;rect=r;break;
+        }
+        if(!fill) {
+            // A chip with no separate fill still has its own title. Restrict
+            // this case to the Works row (16pt inset, 52pt chips, 6pt gaps).
+            CGFloat x=CGRectGetMidX(label),y=CGRectGetMidY(label);
+            CGFloat slot=round((x-42)/58);
+            if(slot<0 || slot>3 || fabs(x-(42+58*slot))>4 || fabs(y-19)>4)continue;
+            rect=CGRectMake(x-26,y-14.5,52,29);
+        }
+        UIView *key=fill ?: title;
+        if([active containsObject:key])continue;
+        // Stop outside the clipped button, but inside the row. A backing below
+        // the entire Compose renderer disappears behind its opaque page fill.
+        UIView *anchor=title;
+        CGRect area=CGRectInset(rect,-2,-2);
+        while(anchor.superview!=renderer) {
+            UIView *group=anchor.superview;
+            if(!CGRectContainsRect(area,[group convertRect:group.bounds toView:renderer]))break;
+            anchor=group;
+        }
+        UIView *mount=anchor.superview;
+        NSArray<UIView *> *siblings=mount.subviews;
+        if(rect.size.width>100) {
+            BOOL light=HGAAdaptivePageStyle(page,title)!=UIUserInterfaceStyleDark;
+            if(light && !HGAMineWorksInkFilter())continue;
+            // The play icon can be a sibling of the title. Keep both above glass.
+            UIView *first=nil;
+            for(UIView *part in siblings) {
+                if(part==fill || HGAOwnView(part) || !HGAVisible(part) ||
+                   !CGRectContainsRect(area,[part convertRect:part.bounds toView:renderer]))continue;
+                if(!first)first=part;
+                if(light) {
+                    if(!ink)ink=[NSMutableArray array];
+                    [ink addObject:part];
+                }
+            }
+            if(first)anchor=first;
+        }
+        [active addObject:key];
+        UIView *backing=[backings objectForKey:key];
         if(!backing) {
             if(!backings) {
                 backings=[NSMapTable strongToStrongObjectsMapTable];
@@ -1624,12 +1719,23 @@ static void HGAApplyMineWorksGlass(UIViewController *page) {
             backing.accessibilityIdentifier=@"honggo.appearance.mine.works";
             backing.userInteractionEnabled=NO;
             backing.accessibilityElementsHidden=YES;
-            [backings setObject:backing forKey:fill];
+            [backings setObject:backing forKey:key];
         }
-        if(!CGRectEqualToRect(backing.frame,fill.frame))backing.frame=fill.frame;
-        if(backing.superview!=fill.superview)[fill.superview insertSubview:backing atIndex:0];
+        CGRect frame=[renderer convertRect:rect toView:mount];
+        if(!CGRectEqualToRect(backing.frame,frame))backing.frame=frame;
+        NSUInteger index=[siblings indexOfObjectIdenticalTo:anchor];
+        if(!index || siblings[index-1]!=backing)[mount insertSubview:backing belowSubview:anchor];
         HGAApplyIsolatedPageButtonGlass(backing,backing.bounds);
         HGASetHidden(fill,YES);
+    }
+    HGAMineWorksUpdateInk(page,ink);
+    for(UIView *key in backings.keyEnumerator.allObjects) {
+        if([active containsObject:key])continue;
+        UIView *backing=[backings objectForKey:key];
+        HGASetHidden(key,NO);
+        HGARemoveGlass(backing);
+        [backing removeFromSuperview];
+        [backings removeObjectForKey:key];
     }
 }
 
@@ -1667,10 +1773,91 @@ static void HGASyncMinePromotion(UIViewController *page,UIView *renderer,BOOL bl
     }
 }
 
+// The 7.4.9.32 Compose drawer can still draw its first 56pt row at y=0
+// after updateSidebarTopInset:. Adjust the incoming full-height frame once,
+// before UIKit sees it. Alternating two sizes after every layout stalls Mine.
+static char HGAMineDrawerTopKey;
+static void (*HGAMineOriginalDrawerFrame)(UIView *,SEL,CGRect);
+static void HGAMineDrawerFrame(UIView *view,SEL cmd,CGRect frame) {
+    CGFloat top=[objc_getAssociatedObject(view,&HGAMineDrawerTopKey) doubleValue];
+    if(top>0 && frame.origin.y==0 && frame.size.height>top &&
+       [view.superview isKindOfClass:objc_lookUpClass("SSMine737KMPRootView")] &&
+       HGReadObjectGetter(view.superview,"sidebarView")==view) {
+        frame.origin.y=top;
+        frame.size.height-=top;
+    }
+    HGAMineOriginalDrawerFrame(view,cmd,frame);
+}
+static void HGAInsetMineDrawer(UIView *root) {
+    UIWindow *window=root.window;
+    if(!window || !HGAUsesPhoneLayout(root))return;
+    UIView *drawer=HGAViewGetter(root,"sidebarView",root);
+    if(![NSStringFromClass(drawer.class) hasPrefix:@"RKMPandroidx.compose.ui.window.ComposeView"])return;
+    CGRect frame=drawer.frame;
+    CGFloat applied=[objc_getAssociatedObject(drawer,&HGAMineDrawerTopKey) doubleValue];
+    if(frame.origin.y!=0 && fabs(frame.origin.y-applied)>0.5)return;
+    CGFloat top=0;
+    if(window.bounds.size.height>window.bounds.size.width) {
+        CGFloat safe=window.safeAreaInsets.top-[root convertPoint:CGPointZero toView:window].y;
+        CGFloat first=CGFLOAT_MAX;
+        Class row=objc_lookUpClass("DanceUI._RenderNodeLayerView");
+        for(UIView *node in HGADescendants(drawer,48)) {
+            if(![node isKindOfClass:row] || node.hidden || fabs(node.bounds.size.height-56)>1 ||
+               fabs(node.bounds.size.width-drawer.bounds.size.width)>1)continue;
+            first=MIN(first,CGRectGetMinY([node convertRect:node.bounds toView:drawer]));
+        }
+        top=MAX(0,safe-(first==CGFLOAT_MAX ? 0 : MAX(0,first)));
+    }
+    if(fabs(top-applied)<0.5 || frame.size.height<=top)return;
+    if(!HGAMineOriginalDrawerFrame)
+        HGAMineOriginalDrawerFrame=(void *)HGInstallVerifiedHook(drawer.class,@selector(setFrame:),
+            "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",(IMP)HGAMineDrawerFrame,@"appearance");
+    if(!HGAMineOriginalDrawerFrame)return;
+    objc_setAssociatedObject(drawer,&HGAMineDrawerTopKey,top>0 ? @(top) : nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    frame.size.height+=frame.origin.y-top;
+    frame.origin.y=top;
+    drawer.frame=frame;
+}
+
+// Move the rank controls and their hit tests together, leaving the bottom fixed.
+static void HGAInsetRankTop(UIView *content) {
+    UIWindow *window=content.window;
+    if(!window || !HGAUsesPhoneLayout(content) || !content.superview)return;
+    static char appliedTopKey;
+    CGRect frame=content.frame;
+    CGFloat applied=[objc_getAssociatedObject(content,&appliedTopKey) doubleValue];
+    if(fabs(frame.origin.y-applied)>0.5 && fabs(frame.origin.y)>0.5)return;
+    CGFloat safe=window.safeAreaInsets.top;
+    CGFloat top=0;
+    if(safe>0 && window.bounds.size.height>window.bounds.size.width) {
+        CGFloat iconY=CGFLOAT_MAX;
+        Class glyph=NSClassFromString(@"DanceUI._InheritedView");
+        for(UIView *v in HGADescendants(content,96)) {
+            if(![v isKindOfClass:glyph] || v.hidden || fabs(v.bounds.size.width-24)>1 ||
+               fabs(v.bounds.size.height-24)>1)continue;
+            CGRect icon=[v convertRect:v.bounds toView:content];
+            if(CGRectGetMinX(icon)<40 && CGRectGetMinY(icon)>=0)iconY=MIN(iconY,CGRectGetMinY(icon));
+        }
+        // The 44pt rank row has 10pt above its 24pt icon.
+        CGFloat padding=10;
+        CGFloat origin=[content.superview convertPoint:CGPointZero toView:window].y;
+        if(iconY<CGFLOAT_MAX)top=MAX(0,safe-origin-MAX(0,iconY-padding));
+        else if(window.windowScene.statusBarManager.statusBarHidden)top=MAX(0,safe-origin);
+        else if(applied>0)return;
+    }
+    CGFloat delta=top-frame.origin.y;
+    if(fabs(delta)<0.5 || frame.size.height-delta<200)return;
+    frame.origin.y=top;
+    frame.size.height-=delta;
+    objc_setAssociatedObject(content,&appliedTopKey,@(top),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    content.frame=frame;
+}
+
 static void HGAApplyMineKMPChrome(UIViewController *controller) {
     HGAInstallMineOffscreenQuiescence();
     HGAUpdateMineComposeQuiescence(controller);
     UIView *root=controller.viewIfLoaded;
+    HGAInsetMineDrawer(root);
     BOOL enabled=HGAppearanceEnabled() && root.window;
     if(HGAMineFilterInstalled) {
         id depend=HGReadObjectGetter(controller,"minePageKMPDepend");
@@ -1843,15 +2030,11 @@ static void HGAApplyMineKMPChrome(UIViewController *controller) {
 static BOOL HGATopChannelHidden(NSString *title) {
     static NSDictionary<NSString *,NSString *> *options;
     static dispatch_once_t once;
-    dispatch_once(&once,^{options=@{@"关注":@"layout.channels.hide.follow",@"漫剧":@"layout.channels.hide.comic",
+    dispatch_once(&once,^{options=@{@"年度大赏":@"layout.channels.hide.annual",
+        @"关注":@"layout.channels.hide.follow",@"漫剧":@"layout.channels.hide.comic",
         @"真人剧":@"layout.channels.hide.live",@"推荐":@"layout.channels.hide.recommend"};});
     NSString *key=title ? options[title] : nil;
     return key && HGAppearanceFlag(key);
-}
-
-static BOOL HGAAllTopControlsHidden(void) {
-    return HGAppearanceFlag(@"layout.channels.hide.sidebar") && HGAppearanceFlag(@"layout.channels.hide.search") &&
-        HGATopChannelHidden(@"关注") && HGATopChannelHidden(@"漫剧") && HGATopChannelHidden(@"真人剧") && HGATopChannelHidden(@"推荐");
 }
 
 static BOOL HGAIsHomeChannel(UIView *view) {

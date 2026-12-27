@@ -381,6 +381,11 @@ static NSIndexPath *HGMenuPath(UITableViewController *menu, NSString *key) {
     return nil;
 }
 
+@interface HGAStatusBarListFixture : FQVShortVideoListViewController
+@property(nonatomic,strong) HGAAutoCleanContextFixture *listPlayer;
+@end
+@implementation HGAStatusBarListFixture @end
+
 static void HGRunStatusBarChecks(SSTabBarController *host) {
     HGOpenAppearance(host,@"chrome");
     HGBackdropFlushFrames(0.4);
@@ -439,6 +444,38 @@ static void HGRunStatusBarChecks(SSTabBarController *host) {
         }
     }
     Check(decisions,@"each scope and their combinations follow playback, clean, pause and other-page state");
+    HGAppearanceApply(@{scopes[0]:@YES,scopes[1]:@NO,scopes[2]:@NO},nil);
+    HGAStatusBarListFixture *list=[HGAStatusBarListFixture new];
+    [samplePage addChildViewController:list];list.view.frame=samplePage.view.bounds;
+    [samplePage.view addSubview:list.view];[list didMoveToParentViewController:samplePage];
+    list.listPlayer=[HGAAutoCleanContextFixture new];
+    list.listPlayer.stateComponent=[HGAGesturePlayerFixture new];
+    list.listPlayer.stateComponent.isCleanMode=YES;
+    [list.view addSubview:canvas];canvas.listVCContext=list.listPlayer;
+    canvas.model=[NSObject new];list.listPlayer.currentModel=[NSObject new];
+    hud.isCleanMode=NO;
+    BOOL continuous=samplePage.prefersStatusBarHidden;
+    [canvas removeFromSuperview];
+    continuous &= samplePage.prefersStatusBarHidden;
+    list.view.hidden=YES;
+    continuous &= !samplePage.prefersStatusBarHidden;
+    list.view.hidden=NO;
+    canvas.model=list.listPlayer.currentModel;[list.view addSubview:canvas];
+    continuous &= samplePage.prefersStatusBarHidden;
+    HGAppearanceSet(scopes[1],@YES,nil);
+    canvas.isPlaying=NO;
+    continuous &= !samplePage.prefersStatusBarHidden;
+    canvas.isPlaying=YES;
+    continuous &= samplePage.prefersStatusBarHidden;
+    list.listPlayer.stateComponent.isCleanMode=NO;
+    Check(continuous && !samplePage.prefersStatusBarHidden,
+        @"clean list survives model handoff, a missing centre cell and a fresh HUD, respecting pause, hidden pages and exit");
+    HGAppearanceApply(@{scopes[1]:@NO,@"gestures.cleanWhilePlaying":@YES},nil);
+    hud.isSeriesType=YES;[canvas playWithType:10];
+    list.listPlayer.currentModel=[NSObject new];
+    Check(samplePage.prefersStatusBarHidden,@"automatic page clean stays hidden while the outgoing model is stale");
+    HGAppearanceSet(@"gestures.cleanWhilePlaying",@NO,nil);
+    Check(!samplePage.prefersStatusBarHidden,@"leaving plugin clean releases the bar during handoff");
     sample.hidden=YES;
     HGAppearanceApply(@{scopes[0]:@NO,scopes[1]:@NO,scopes[2]:@NO},nil);
     before=host.statusBarUpdates;
@@ -482,6 +519,19 @@ static void HGRunStatusBarChecks(SSTabBarController *host) {
     messageSwitch.on=NO;[messageSwitch sendActionsForControlEvents:UIControlEventValueChanged];
     Check(host.badgeShown && !HGAppearanceFlag(@"chrome.hideMessageRedDot"),@"turning the switch off immediately restores a pending message");
     host.badge=nil;
+    for(NSString *key in @[@"chrome.hideFeedSidebar",@"chrome.showTheaterPromotion"]) {
+        NSIndexPath *switchPath=HGMenuPath(menu,key);
+        if(switchPath)[menu.tableView scrollToRowAtIndexPath:switchPath atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+        [menu.tableView layoutIfNeeded];
+        UISwitch *item=(id)[[menu.tableView cellForRowAtIndexPath:switchPath] accessoryView];
+        BOOL initial=[key isEqual:@"chrome.hideFeedSidebar"];
+        BOOL reachable=item.window && item.accessibilityLabel.length>0 && item.on==initial;
+        item.on=!initial;[item sendActionsForControlEvents:UIControlEventValueChanged];
+        NSString *other=initial ? @"chrome.showTheaterPromotion" : @"chrome.hideFeedSidebar";
+        Check(reachable && HGAppearanceFlag(key) && !HGAppearanceFlag(other) && HGAppearanceEnabled()==master,
+            @"the home drawer and theater promotion switches are independently reachable without enabling styling");
+        item.on=initial;[item sendActionsForControlEvents:UIControlEventValueChanged];
+    }
     __block BOOL sheetDismissed = (host.presentedViewController == nil);
     if (!sheetDismissed) {
         [host dismissViewControllerAnimated:NO completion:^{ sheetDismissed = YES; }];
@@ -572,7 +622,13 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
     [window layoutIfNeeded];
     HGOpenAppearance(parent,@"setting.player.fullscreenEntry");
     UIViewController *choiceDestination=navigation.topViewController;
+    // On the Intel simulator a single UIKit turn during presentation can
+    // exceed 1.5s. Still require the same sheet from the original single tap.
+#if defined(__x86_64__)
+    NSDate *choiceDeadline=[NSDate dateWithTimeIntervalSinceNow:5.0];
+#else
     NSDate *choiceDeadline=[NSDate dateWithTimeIntervalSinceNow:1.5];
+#endif
     while ((!choiceDestination.presentedViewController || choiceDestination.presentedViewController.isBeingPresented) &&
            choiceDeadline.timeIntervalSinceNow>0)
         [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
@@ -591,13 +647,27 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
     BOOL savedMasterBeforeSubpage=HGAppearanceEnabled();
     BOOL savedHideLive=HGAppearanceFlag(@"layout.channels.hide.live");
     HGAppearanceApply(@{@"enabled":@NO,@"layout.channels.hide.live":@NO},nil);
+    SSUGShareScreenshotProcessor *shot=[SSUGShareScreenshotProcessor new];
+    SSUGCleanScreenshotHelper *videoShot=[SSUGCleanScreenshotHelper new];
+    SSBizVideoScanShoppingService *fallback=[SSBizVideoScanShoppingService new];
+    shot.available=YES;
+    BOOL nativeShare=[shot canShareWithGlobalState];
+    HGAppearanceSet(@"chrome.hideScreenshotShare",@YES,nil);
+    BOOL suppressed=![shot canShareWithGlobalState] && shot.nativeChecks==1 && !HGAppearanceEnabled() &&
+        ![videoShot isCleanScreenshotShareEnabled] && ![fallback enableVideoScreenshotShare];
+    HGAppearanceSet(@"chrome.hideScreenshotShare",@NO,nil);
+    shot.available=NO;
+    Check(nativeShare && suppressed && ![shot canShareWithGlobalState] && shot.nativeChecks==2 &&
+        [videoShot isCleanScreenshotShareEnabled] && [fallback enableVideoScreenshotShare],
+        @"screenshot sharing can be disabled independently and the original decision restored");
     HGOpenAppearance(parent,@"chrome.hide");
     UITableViewController *chromeSubpage=(id)navigation.topViewController;
     [chromeSubpage loadViewIfNeeded];
     [window layoutIfNeeded];
     NSIndexPath *hideLivePath=chromeSubpage!=parent ? HGMenuPath(chromeSubpage,@"layout.channels.hide.live") : nil;
     UITableViewCell *showLiveCell=hideLivePath ? [chromeSubpage tableView:chromeSubpage.tableView cellForRowAtIndexPath:hideLivePath] : nil;
-    Check([showLiveCell.textLabel.text isEqual:@"显示顶部真人剧"] && [(UISwitch *)showLiveCell.accessoryView isOn],
+    Check(HGMenuPath(chromeSubpage,@"layout.channels.hide.annual") &&
+        [showLiveCell.textLabel.text isEqual:@"显示顶部真人剧"] && [(UISwitch *)showLiveCell.accessoryView isOn],
         @"a visible channel displays its visibility switch as on");
     if(hideLivePath)[chromeSubpage tableView:chromeSubpage.tableView didSelectRowAtIndexPath:hideLivePath];
     Check(chromeSubpage!=parent && hideLivePath && HGAppearanceFlag(@"layout.channels.hide.live") && HGAppearanceEnabled(),
@@ -674,7 +744,7 @@ static void HGRunAppearanceMenuNavigationChecks(UIWindow *window, Class settings
             if(shortcut)[detail tableView:detail.tableView didSelectRowAtIndexPath:shortcut];
             UITableViewController *visibility=(id)navigation.topViewController;
             [visibility loadViewIfNeeded];
-            NSArray *keys=@[@"layout.channels.hide.sidebar",@"layout.channels.hide.follow",@"layout.channels.hide.comic",
+            NSArray *keys=@[@"layout.channels.hide.sidebar",@"layout.channels.hide.annual",@"layout.channels.hide.follow",@"layout.channels.hide.comic",
                 @"layout.channels.hide.live",@"layout.channels.hide.recommend",@"layout.channels.hide.search",
                 @"player.hideFeedAvatarPhoto",@"player.hideFeedFollow",@"layout.collect.hidden",@"player.hideFeedCollectCount",
                 @"layout.comment.hidden",@"player.hideFeedCommentCount",@"layout.like.hidden",@"player.hideFeedLikeCount",

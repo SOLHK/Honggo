@@ -370,6 +370,7 @@ static char HGAFixtureHeaderAnimationKey;
 @interface FQVShortVideoListVCUIComponent : NSObject
 @property(nonatomic,weak) UIViewController *viewController;
 @property(nonatomic) CGSize nativeVideoSize;
+@property(nonatomic) CGFloat landscapeOffsetX;
 - (CGSize)videoSize;
 @end
 @implementation FQVShortVideoListVCUIComponent
@@ -385,13 +386,43 @@ static char HGAFixtureHeaderAnimationKey;
 @interface HGAPadRotationPlayerFixture : NSObject
 @property(nonatomic,strong) FQVShortVideoListVCViewControllerComponent *vcComponent;
 @property(nonatomic,strong) FQVShortVideoListVCPlayerComponent *playerComponent;
+@property(nonatomic,strong) FQVShortVideoListVCUIComponent *uiComponent;
 @end
-@implementation HGAPadRotationPlayerFixture @end
+@implementation HGAPadRotationPlayerFixture
+- (id)uiContext {return self.uiComponent;}
+@end
 
 @interface HGAPadRotationListFixture : FQVShortVideoListViewController
 @property(nonatomic,strong) HGAPadRotationPlayerFixture *listPlayer;
 @end
 @implementation HGAPadRotationListFixture @end
+
+@interface SSShortVideoBottomInsertView (HGASplitWidthFixture)
+- (CGFloat)bottomContainerViewWidth;
+@end
+@implementation SSShortVideoBottomInsertView (HGASplitWidthFixture)
+- (CGFloat)bottomContainerViewWidth {
+    HGAPadRotationPlayerFixture *context=HGReadObjectGetter(self,"vcContext");
+    return 480.0*context.uiComponent.videoSize.width/1180.0;
+}
+@end
+@interface HGASplitTrayFixture : SSShortVideoBottomInsertView
+@property(nonatomic,strong) HGAPadRotationPlayerFixture *vcContext;
+@end
+@implementation HGASplitTrayFixture @end
+
+@interface SSShortVideoBaseLeftContainerView : FQVShortVideoBaseLeftContainerView
+@property(nonatomic) BOOL hasVisibleHotComment,titleHasExpanded;
+@property(nonatomic) NSUInteger resizeCount;
+- (void)refreshLeftContainerViewLayoutForResizing;
+@end
+@implementation SSShortVideoBaseLeftContainerView
+- (void)refreshLeftContainerViewLayoutForResizing {
+    self.resizeCount++;
+    self.expandedLabel.alpha=1;
+    if(self.hasVisibleHotComment && !self.titleHasExpanded)self.expandedLabel.alpha=0;
+}
+@end
 
 // The 7.4.5.33 list has one item per IGList section. Item sizes come from
 // collection.bounds and the layout can still have its previous page attributes.
@@ -648,7 +679,13 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
     shortcut.borderView.hidden=NO;
 }
 @end
-@interface SSMine737KMPRootView : UIView @end
+@interface SSKMPRankDetailPageViewController : UIViewController
+@property(nonatomic,strong) UIView *kmpContentView;
+@end
+@implementation SSKMPRankDetailPageViewController @end
+@interface SSMine737KMPRootView : UIView
+@property(nonatomic,strong) UIView *sidebarView;
+@end
 @implementation SSMine737KMPRootView @end
 @interface SSMyUser637NestedContainerScrollView : UIScrollView @end
 @implementation SSMyUser637NestedContainerScrollView @end
@@ -669,8 +706,12 @@ static void HGATestPadPageRotation(HGAPadSceneWindowFixture *window,UIViewContro
 @interface SSMyUser637TabsView : UIView
 @property(nonatomic,strong) UIButton *searchBtn;
 @property(nonatomic,weak) UIView *currentVCScrollView;
+@property(nonatomic) NSUInteger listReads;
 @end
-@implementation SSMyUser637TabsView @end
+@implementation SSMyUser637TabsView
+@synthesize currentVCScrollView=_currentVCScrollView;
+- (UIView *)currentVCScrollView { self.listReads++; return _currentVCScrollView; }
+@end
 @interface SSVideoFilterPanelEntranceView : UIView
 @property(nonatomic,strong) UIView *backgroundView;
 @end
@@ -717,6 +758,10 @@ static id HGACopyMineSidebarFixture(id self,SEL cmd,signed char visible,signed c
 }
 @end
 @interface SSMinePageKMPDepend : NSObject
+@property(nonatomic,weak) UIViewController *host;
+@property(nonatomic) CGFloat sidebarInset;
+@property(nonatomic) NSUInteger sidebarInsetCalls;
+- (void)updateSidebarTopInset:(CGFloat)inset;
 @property(nonatomic,strong) NSMutableDictionary *controllerHandle;
 @property(nonatomic,strong) NSMutableDictionary *badgeVisibility;
 - (void)updateSidebarItemRedDotForCellType:(NSInteger)type show:(BOOL)shown;
@@ -726,6 +771,7 @@ static id HGACopyMineSidebarFixture(id self,SEL cmd,signed char visible,signed c
 - (void)notifySidebarEntryStateChanged;
 @end
 @implementation SSMinePageKMPDepend
+- (void)updateSidebarTopInset:(CGFloat)inset { self.sidebarInset=inset; self.sidebarInsetCalls++; }
 - (void)updateSidebarItemRedDotForCellType:(NSInteger)type show:(BOOL)shown { self.badgeVisibility[@(type)]=@(shown); }
 - (void)attachControllerHandle:(NSMutableDictionary *)handle { self.controllerHandle=handle; }
 - (void)setSidebarItemVisibleForCellType:(NSInteger)type visible:(BOOL)visible { self.controllerHandle[@(type)]=@(visible); }
@@ -750,6 +796,7 @@ static id HGACopyMineSidebarFixture(id self,SEL cmd,signed char visible,signed c
 
 @interface SSMine737KMPViewController : UIViewController
 @property(nonatomic) CGFloat minePageKMPContentHeight;
+@property(nonatomic) BOOL updatingMinePageKMPLayout;
 @property(nonatomic,weak) UIScrollView *scrollView;
 @property(nonatomic,weak) UIView *bottomView;
 @property(nonatomic,strong) HGAMineTitleHandleFixture *minePageKMPHandle;
@@ -1017,7 +1064,10 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
             HGAppearanceSet(@"layout.channels.hide.sidebar",@YES,nil);
             Layout(header);
             Check(!Find(header,@"honggo.appearance.header.sidebar"),@"the hide preference also removes the replacement menu");
-            HGAppearanceSet(@"layout.channels.hide.sidebar",@NO,nil);
+            HGAppearanceSet(@"chrome.hideFeedSidebar",@YES,nil);
+            HGAppearanceSet(@"layout.channels.hide.sidebar",@NO,nil);Layout(header);
+            Check(!Find(header,@"honggo.appearance.header.sidebar"),@"the disabled drawer cannot regain a replacement button");
+            HGAppearanceSet(@"chrome.hideFeedSidebar",@NO,nil);
             HGAppearanceSet(@"player.headerGlass",@NO,nil);
             Layout(header);
             UIButton *plain=(id)Find(header,@"honggo.appearance.header.sidebar");
@@ -1633,6 +1683,15 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
 
     NSMutableDictionary *allHidden=[NSMutableDictionary dictionary];
     for(NSString *key in keys)allHidden[[@"layout.channels.hide." stringByAppendingString:key]]=@YES;
+    channels.titles=[@[@"年度大赏"] arrayByAddingObjectsFromArray:titles];
+    [categoryList reloadData];Layout(categoryList);
+    HGAppearanceApply(allHidden,nil);Layout(header);
+    BOOL annualOnly=!header.hidden && Find(header,material)!=nil;
+    HGAppearanceSet(@"layout.channels.hide.annual",@YES,nil);Layout(header);
+    Check(annualOnly && header.hidden,@"seasonal channel survives hiding the six other tools and can be hidden independently");
+    channels.titles=titles;
+    [categoryList reloadData];Layout(categoryList);
+    HGAppearanceSet(@"layout.channels.hide.annual",@NO,nil);
     HGAppearanceApply(allHidden,nil);
     Check(header.hidden && !Find(header,material) && !Find(header,@"honggo.appearance.header.sidebar") &&
         !Find(header,@"honggo.appearance.header.search"),
@@ -2018,6 +2077,64 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     nativeMine.minePageKMPHandle.titleBarView=titleBar;
     Class rendererClass=HGAPageFixtureViewClass("DanceUICompose.ComposeRenderingUIViewImpl");
     Class glyphClass=HGAPageFixtureViewClass("DanceUI._InheritedView");
+    if(UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone && root.window.safeAreaInsets.top>0 &&
+       root.window.bounds.size.height>root.window.bounds.size.width) {
+        CGFloat safe=root.window.safeAreaInsets.top;
+        SSMine737KMPViewController *drawer=[SSMine737KMPViewController new];
+        SSMine737KMPRootView *mineRoot=[[SSMine737KMPRootView alloc] initWithFrame:CGRectMake(-252,0,440,956)];
+        drawer.view=mineRoot;
+        Class drawerClass=HGAPageFixtureViewClass("RKMPandroidx.compose.ui.window.ComposeView4");
+        mineRoot.sidebarView=[[drawerClass alloc] initWithFrame:CGRectMake(440,0,252,956)];
+        [mineRoot addSubview:mineRoot.sidebarView];
+        Class rowClass=HGAPageFixtureViewClass("DanceUI._RenderNodeLayerView");
+        UIView *settingsRow=[[rowClass alloc] initWithFrame:CGRectMake(0,0,252,56)];
+        [mineRoot.sidebarView addSubview:settingsRow];
+        [root.window addSubview:mineRoot];
+        SSMinePageKMPDepend *menu=[SSMinePageKMPDepend new];
+        menu.host=drawer;drawer.minePageKMPDepend=menu;
+        CGRect nativeFrame=mineRoot.sidebarView.frame;
+        BOOL stable=YES;
+        for(NSUInteger i=0;i<4;i++) {
+            // The host reapplies the full-height frame even for a closed drawer.
+            mineRoot.frame=CGRectMake(i%2 ? -252 : 0,0,440,956);
+            [menu updateSidebarTopInset:0];
+            mineRoot.sidebarView.frame=nativeFrame;
+            [drawer viewDidLayoutSubviews];
+            CGRect corrected=CGRectMake(440,safe,252,956-safe);
+            stable &= CGRectEqualToRect(mineRoot.sidebarView.frame,corrected) &&
+                mineRoot.frame.origin.x==(i%2 ? -252 : 0) && menu.sidebarInset==safe;
+            mineRoot.sidebarView.frame=nativeFrame;
+            stable &= CGRectEqualToRect(mineRoot.sidebarView.frame,corrected);
+        }
+        CGPoint hit=[settingsRow convertPoint:CGPointMake(80,28) toView:root.window];
+        Check(stable && menu.sidebarInsetCalls==4 && hit.y==safe+28 &&
+            CGRectContainsPoint(root.window.bounds,hit) &&
+            [mineRoot.sidebarView hitTest:[mineRoot.sidebarView convertPoint:hit fromView:root.window] withEvent:nil]==settingsRow,
+            @"Mine applies safe top before repeated native writes, keeping Settings tappable and the bottom fixed");
+        settingsRow.frame=CGRectMake(0,safe,252,56);
+        [drawer viewDidLayoutSubviews];
+        Check(CGRectEqualToRect(mineRoot.sidebarView.frame,nativeFrame),
+            @"an inset supplied by Compose replaces the drawer correction without double padding");
+        [menu updateSidebarTopInset:safe+12];
+        Check(menu.sidebarInset==safe+12 && menu.sidebarInsetCalls==5,
+            @"Mine preserves an already larger native drawer inset");
+        [mineRoot removeFromSuperview];
+        SSKMPRankDetailPageViewController *rank=[SSKMPRankDetailPageViewController new];
+        rank.view=[[UIView alloc] initWithFrame:CGRectMake(0,0,440,956)];
+        rank.kmpContentView=[[UIView alloc] initWithFrame:rank.view.bounds];
+        [rank.view addSubview:rank.kmpContentView];
+        UIView *back=[[glyphClass alloc] initWithFrame:CGRectMake(20,10,24,24)];
+        UIView *share=[[glyphClass alloc] initWithFrame:CGRectMake(400,10,24,24)];
+        [rank.kmpContentView addSubview:back];[rank.kmpContentView addSubview:share];
+        [root.window addSubview:rank.view];HGAppearanceProcessController(rank);HGAppearanceProcessController(rank);
+        Check([rank.view hitTest:CGPointMake(32,safe+22) withEvent:nil]==back &&
+            [rank.view hitTest:CGPointMake(412,safe+22) withEvent:nil]==share &&
+            CGRectGetMaxY(rank.kmpContentView.frame)==956,@"rank return and share hit targets move together below the cutout");
+        back.frame=CGRectOffset(back.frame,0,safe);share.frame=CGRectOffset(share.frame,0,safe);
+        HGAppearanceProcessController(rank);
+        Check(CGRectEqualToRect(rank.kmpContentView.frame,rank.view.bounds),@"a native rank inset replaces the correction");
+        [rank.view removeFromSuperview];
+    }
     UIView *renderer=[[rendererClass alloc] initWithFrame:titleBar.bounds];[titleBar addSubview:renderer];
     UIView *moon=[[glyphClass alloc] initWithFrame:CGRectMake(360,72,24,24)];[renderer addSubview:moon];
     UIView *menu=[[glyphClass alloc] initWithFrame:CGRectMake(400,72,24,24)];[renderer addSubview:menu];
@@ -2519,12 +2636,20 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [historySubVCView addSubview:historyGrid];
     pinnedTabs.currentVCScrollView=historyGrid;
     [historyGrid reloadData];
+    if(UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone) {
+        scrollMineVC.updatingMinePageKMPLayout=YES;
+        pinnedTabs.listReads=0;
+        [mineOuterScroll layoutSubviews];
+        Check(pinnedTabs.listReads==0 && historyGrid.clipsToBounds,
+            @"Mine nested host layout neither traverses currentVCScrollView nor changes the pending list");
+        scrollMineVC.updatingMinePageKMPLayout=NO;
+    }
     [mineOuterScroll layoutSubviews];
     [historyGrid setContentOffset:CGPointMake(0,38) animated:NO];
     [historyGrid layoutIfNeeded];
     // Row 3 (items 9..11) starts at y = 11 + 3*(234+14) = 755 (> 38+689 = 727, win_y = 198+755-38 = 915 < 956)
     UICollectionViewCell *dockBehindCell=[historyGrid cellForItemAtIndexPath:[NSIndexPath indexPathForItem:9 inSection:0]];
-    Check(CGRectEqualToRect(historyGrid.frame,CGRectMake(0,0,440,689)) &&
+    Check(pinnedTabs.listReads>0 && CGRectEqualToRect(historyGrid.frame,CGRectMake(0,0,440,689)) &&
         !historyGrid.clipsToBounds && dockBehindCell!=nil && !dockBehindCell.hidden,
         @"Mine History UICollectionView mounts and keeps bottom Dock-region cells visible during scrolling without mutating list frame");
     [scrollMineRoot removeFromSuperview];
@@ -2591,41 +2716,80 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [profileMine willMoveToParentViewController:nil];[profileMine.view removeFromSuperview];[profileMine removeFromParentViewController];
 
     SSMineWorksKMPSubViewController *worksPage=[SSMineWorksKMPSubViewController new];
+    worksPage.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;
     [host addChildViewController:worksPage];
     worksPage.view.frame=CGRectMake(0,0,440,731);[root addSubview:worksPage.view];
     [worksPage didMoveToParentViewController:host];
     UIView *worksRenderer=[[rendererClass alloc] initWithFrame:worksPage.view.bounds];
     [worksPage.view addSubview:worksRenderer];
-    NSMutableArray<UIView *> *workFills=[NSMutableArray array];
-    NSArray *names=@[@"全部",@"剧作",@"合集",@"写剧评",@"去发布",@"创建合集"];
+    UIView *worksBackground=[[graphicsClass alloc] initWithFrame:worksRenderer.bounds];
+    worksBackground.backgroundColor=UIColor.whiteColor;
+    [worksRenderer addSubview:worksBackground];
+    NSMutableArray<UIView *> *workFills=[NSMutableArray array],*workItems=[NSMutableArray array];
+    NSArray *names=@[@"全部",@"剧作",@"合集",@"写剧评",@"去发表",@"创建合集"];
     BOOL worksOK=YES;
     UIView *lastAction=nil;
     for(NSUInteger i=0;i<names.count;i++) {
         CGRect frame=i<3 ? CGRectMake(16+i*58,4.33,52,29) :
-            i==3 ? CGRectMake(187,280,66,33) : CGRectMake(180,371,80,40);
+            i==3 ? CGRectMake(187,280,66,33) : i==4 ? CGRectMake(159,246,122,36) : CGRectMake(180,371,80,40);
         UIView *item=[[glyphClass alloc] initWithFrame:frame];
+        item.clipsToBounds=YES;
         UIView *fill=[[graphicsClass alloc] initWithFrame:item.bounds];
         UIView *glyph=[[drawingClass alloc] initWithFrame:CGRectInset(item.bounds,10,6)];
+        if(i==4) {
+            glyph.frame=CGRectMake(50,8,42,20);
+            UIView *play=[[graphicsClass alloc] initWithFrame:CGRectMake(30,10,16,16)];
+            play.userInteractionEnabled=NO;
+            play.backgroundColor=glyph.backgroundColor=UIColor.whiteColor;
+            [item addSubview:play];
+            // A redraw replaces one filter with a title-only variant and
+            // moves another control above the previously installed backings.
+            [workFills[0] removeFromSuperview];
+            [worksRenderer bringSubviewToFront:workItems[1]];
+        }
+        if(i==5)[workItems[0] addSubview:workFills[0]];
         glyph.userInteractionEnabled=NO;fill.userInteractionEnabled=NO;
         [item addSubview:glyph];[item addSubview:fill];
-        [worksRenderer addSubview:item];[workFills addObject:fill];
+        [worksRenderer addSubview:item];[workFills addObject:fill];[workItems addObject:item];
         if(i<3)continue;
         [lastAction removeFromSuperview];lastAction=item;
         [worksPage handleFirstFrameRendered];
         HGAppearanceProcessController(worksPage);
-        worksOK &= Count(worksRenderer,@"honggo.appearance.mine.works")==4 && fill.hidden &&
-            !glyph.hidden && HGTestPageGlassSurface(Find(item,material),nil) &&
-            [worksRenderer hitTest:item.center withEvent:nil]==item;
+        worksOK &= Count(worksPage.view,@"honggo.appearance.mine.works")==4 && fill.hidden &&
+            !glyph.hidden && !Find(item,material) && [worksRenderer hitTest:item.center withEvent:nil]==item;
+        NSUInteger matched=0;
+        NSArray<UIView *> *order=worksRenderer.subviews;
+        for(UIView *back in order) {
+            if(![back.accessibilityIdentifier isEqual:@"honggo.appearance.mine.works"])continue;
+            UIView *surface=Find(back,material);
+            NSUInteger index=[order indexOfObjectIdenticalTo:back];
+            worksOK &= index>[order indexOfObjectIdenticalTo:worksBackground] &&
+                HGTestPageGlassSurface(surface,nil) && !back.userInteractionEnabled && !back.layer.filters.count;
+            for(UIView *target in workItems)if(target.window && index+1==[order indexOfObjectIdenticalTo:target] &&
+                fabs(back.center.x-target.center.x)<0.01 && fabs(back.center.y-target.center.y)<0.01 &&
+                CGSizeEqualToSize(back.bounds.size,target.bounds.size))matched++;
+        }
+        worksOK &= matched==4;
         for(NSUInteger chip=0;chip<3;chip++) {
-            UIView *target=workFills[chip].superview;
-            worksOK &= workFills[chip].hidden && HGTestPageGlassSurface(Find(target,material),nil) &&
+            UIView *target=workItems[chip];
+            worksOK &= workFills[chip].hidden==(workFills[chip].superview!=nil) &&
+                !target.layer.filters.count && !Find(target,material) &&
                 [worksRenderer hitTest:target.center withEvent:nil]==target;
         }
+        if(i==4) {
+            BOOL lightInk=item.layer.filters.count==1 && !worksRenderer.layer.filters.count;
+            HGANightThemeEnabledForTests=YES;HGAppearanceProcessController(worksPage);
+            BOOL nightInk=!item.layer.filters.count && fill.hidden;
+            HGANightThemeEnabledForTests=NO;HGAppearanceProcessController(worksPage);
+            Check(lightInk && nightInk && item.layer.filters.count==1 && !glyph.hidden,
+                @"Works publish changes only the white icon and title in Day mode, retaining white in Night mode");
+        }
+        if(i==5)worksOK &= !workItems[4].layer.filters.count;
     }
     HGAppearanceSet(@"player.mineGlass",@NO,nil);HGAppearanceProcessController(worksPage);
     for(UIView *fill in workFills)worksOK &= !fill.hidden;
-    Check(worksOK && !Find(worksRenderer,@"honggo.appearance.mine.works"),
-        @"Mine Works preserves hit owners and text for three filters and each empty-state action, including reuse and restoration");
+    Check(worksOK && !Find(worksPage.view,@"honggo.appearance.mine.works"),
+        @"Works glass sits above opaque Compose content and below native targets across missing fills, redraws and restoration");
     [worksPage willMoveToParentViewController:nil];[worksPage.view removeFromSuperview];[worksPage removeFromParentViewController];
     HGAppearanceSet(@"player.mineGlass",@YES,nil);
 
@@ -3459,7 +3623,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     SSRootViewController *b11Root=[SSRootViewController new];
     b11Win.rootViewController=b11Root;b11Win.hidden=NO;[b11Root loadViewIfNeeded];
     b11Win.frame=CGRectMake(0,0,1180,820);b11Root.view.frame=b11Win.bounds;
-    FQVShortVideoListViewController *b11List=[FQVShortVideoListViewController new];
+    HGAPadRotationListFixture *b11List=[HGAPadRotationListFixture new];
     [b11Root addChildViewController:b11List];[b11List loadViewIfNeeded];
     b11List.view.frame=b11Win.bounds;[b11Root.view addSubview:b11List.view];[b11List didMoveToParentViewController:b11Root];
     FQVShortVideoCell *b11Cell=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,0,1180,820)];
@@ -3512,6 +3676,41 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     // Portrait 9:16 video stays centered at x=(1180-461)/2=359.5 instead of shifting left to 164.5:
     b11Render.frame=CGRectMake(164.5,0,461.0,820.0);
     BOOL splitPortraitCenterOK=fabs(b11Render.frame.origin.x-359.5)<0.5 && fabs(b11Render.frame.size.width-461.0)<0.5;
+    // The drag reports its new viewport before moving the comment panel. Include
+    // a reversal, the old portrait width and the last few points of dismissal.
+    b11List.listPlayer=[HGAPadRotationPlayerFixture new];
+    FQVShortVideoListVCUIComponent *pane=[FQVShortVideoListVCUIComponent new];
+    pane.viewController=b11List;b11List.listPlayer.uiComponent=pane;
+    HGASplitTrayFixture *tray=[[HGASplitTrayFixture alloc] initWithFrame:CGRectMake(0,744,1180,62)];
+    tray.vcContext=b11List.listPlayer;[b11Hud addSubview:tray];
+    SSShortVideoBaseLeftContainerView *leftMeta=[[SSShortVideoBaseLeftContainerView alloc] initWithFrame:CGRectMake(0,640,500,60)];
+    leftMeta.expandedLabel=[UILabel new];[leftMeta addSubview:leftMeta.expandedLabel];
+    leftMeta.hasVisibleHotComment=YES;[b11Hud addSubview:leftMeta];
+    [b11Split viewWillDisappear:YES];
+    BOOL dragOK=YES;
+    for(NSNumber *width in @[@724,@820,@961,@884,@1148,@1176]) {
+        CGFloat w=width.doubleValue,h=w*9.0/16.0;
+        pane.landscapeOffsetX=1180-w;pane.nativeVideoSize=CGSizeMake(w,820);
+        b11Render.frame=CGRectMake(0,(820-h)/2,w,h);
+        b11Metal.frame=CGRectMake(0,0,w,h);
+        dragOK &= fabs(b11Render.frame.size.width-1180)<0.5 && fabs(b11Render.frame.origin.y-78.125)<0.5 &&
+            fabs(b11Metal.frame.size.width-1180)<0.5 && fabs(tray.bottomContainerViewWidth-480)<0.5 &&
+            fabs(pane.videoSize.width-w)<0.5;
+        b11Split.view.frame=CGRectMake(w,0,456,820);
+    }
+    CABasicAnimation *ghost=[CABasicAnimation animationWithKeyPath:@"opacity"];ghost.duration=0.3;
+    [leftMeta.expandedLabel.layer addAnimation:ghost forKey:@"opacity"];
+    [leftMeta refreshLeftContainerViewLayoutForResizing];
+    Check(dragOK && leftMeta.resizeCount==1 && leftMeta.expandedLabel.alpha==0 &&
+        ![leftMeta.expandedLabel.layer animationForKey:@"opacity"],
+        @"interactive comment dismissal keeps the picture and episode width steady without flashing the title over the hot comment");
+    leftMeta.titleHasExpanded=YES;
+    [leftMeta refreshLeftContainerViewLayoutForResizing];
+    Check(leftMeta.expandedLabel.alpha==1,@"explicit title expansion still uses the host control");
+    pane.landscapeOffsetX=0;pane.nativeVideoSize=CGSizeMake(1180,820);
+    b11Split.view.frame=CGRectMake(790,0,390,820);
+    [b11Split viewWillAppear:NO];[b11Split viewDidAppear:NO];
+    [tray removeFromSuperview];[leftMeta removeFromSuperview];
     // With player.fullscreen = @YES, zoomed fill stays at full 1180x820 across split:
     HGAppearanceSet(@"player.fullscreen",@YES,nil);
     b11Render.frame=CGRectMake(0,187.8125,790,444.375);
@@ -3578,14 +3777,17 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     [pushedDrama viewWillAppear:NO];[pushedDrama viewDidAppear:NO];
     BOOL closedOnDramaEnter=(homeCommentCloseCount==1 && homeSplit.view.hidden);
     // 2. Host auto-reopening Home Feed comment while popping back from full drama is immediately closed:
+    // Let the initial close debounce expire before popping. A busy UIKit
+    // run-loop turn can outlast the entire 0.65s return guard.
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.18,false);
     [exitNav popViewControllerAnimated:NO];
+    [exitNav.view layoutIfNeeded];
     [pushedDrama viewWillDisappear:NO];[pushedDrama viewDidDisappear:NO];
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.18,false); // pass 0.15s re-entrancy debounce while inside 0.65s return guard
     homeSplit.view.hidden=NO;
     [homeSplit viewWillAppear:NO];[homeSplit viewDidAppear:NO];
     BOOL closedAutoReopenOnPop=(homeCommentCloseCount==2 && homeSplit.view.hidden);
     // 3. After return guard expires, manually opening Home Feed comments stays open:
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.55,false);
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.73,false);
     homeSplit.view.hidden=NO;
     [homeSplit viewWillAppear:NO];[homeSplit viewDidAppear:NO];
     BOOL manualOpenPreserved=(homeCommentCloseCount==2 && !homeSplit.view.hidden);

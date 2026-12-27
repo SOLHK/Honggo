@@ -204,6 +204,7 @@ static BOOL HGAGestureChromeCovered(UIView *view) {
 }
 @interface HGAAutoCleanContextFixture : NSObject
 @property(nonatomic,strong) id currentModel;
+@property(nonatomic,strong) HGAGesturePlayerFixture *stateComponent;
 @end
 @implementation HGAAutoCleanContextFixture @end
 

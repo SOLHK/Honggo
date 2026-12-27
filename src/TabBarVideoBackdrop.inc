@@ -1512,17 +1512,18 @@ static UIView *HGDetailPlaybackHUD(UIView *canvas) {
                   HGVideoBackdropPortraitImage(HGVideoBackdropCover(player))) {
             // Before the tray is laid out or before the shared single-series HUD
             // transfers to an incoming cell, use the published/cached tray viewport.
+            // A typed IMP uses the native CGRect return convention on both arm64 and x86_64.
             CGRect predicted=CGRectZero;
             SEL frame=sel_registerName("playerViewFrame");
             Method method=class_getInstanceMethod(object_getClass(hud),frame);
             if(method && !strcmp(method_getTypeEncoding(method),"{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"))
-                predicted=((CGRect(*)(id,SEL))objc_msgSend)(hud,frame);
+                predicted=((CGRect(*)(id,SEL))method_getImplementation(method))(hud,frame);
             if(CGRectIsEmpty(predicted)) {
                 id component=HGReadObjectGetter(HGReadObjectGetter(owner,"listPlayer"),"playerComponent");
                 frame=sel_registerName("videoPlayerViewFrameWithModel:");
                 method=class_getInstanceMethod(object_getClass(component),frame);
                 if(method && !strcmp(method_getTypeEncoding(method),"{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16"))
-                    predicted=((CGRect(*)(id,SEL,id))objc_msgSend)(component,frame,model);
+                    predicted=((CGRect(*)(id,SEL,id))method_getImplementation(method))(component,frame,model);
             }
             if(!CGRectIsEmpty(predicted) && fabs(CGRectGetMinY(predicted)-CGRectGetMinY(canvas.bounds))<=0.75 &&
                fabs(CGRectGetMinX(predicted)-CGRectGetMinX(canvas.bounds))<=0.75 &&

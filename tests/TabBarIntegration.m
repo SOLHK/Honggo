@@ -26,6 +26,8 @@ NSArray<NSDictionary *> *HGRunControlTests(UIView *root);
 @interface SSVideoSeriesFeedViewController : UIViewController
 @property(nonatomic) NSUInteger sidebarCalls;
 @property(nonatomic) NSUInteger sidebarTaps;
+@property(nonatomic,strong) UIPanGestureRecognizer *sidebarOpenGesture;
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture;
 @property(nonatomic) BOOL layoutGuardDuringToggle;
 @property(nonatomic) BOOL layoutGuardAtTap;
 @property(nonatomic, getter=isSidebarOpen) BOOL sidebarOpen;
@@ -37,6 +39,7 @@ NSArray<NSDictionary *> *HGRunControlTests(UIView *root);
 - (void)toggleSidebar:(BOOL)opening toggleType:(id)type duration:(double)duration;
 @end
 @implementation SSVideoSeriesFeedViewController
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {return YES;}
 - (void)simpleSideBarViewDidClicked {
     self.sidebarTaps++;
     self.layoutGuardAtTap=HGFeedSidebarOwnsLayout(self.view.window);
@@ -897,6 +900,16 @@ static UIImage *HGWhiteImage(void) {
     CGFloat extended = CGRectGetHeight(host.viewport.frame);
     UIButton *menu = [UIButton new];
     [menu addTarget:page action:@selector(simpleSideBarViewDidClicked) forControlEvents:UIControlEventTouchUpInside];
+    page.sidebarOpenGesture=[UIPanGestureRecognizer new];
+    HGAppearanceSet(@"chrome.hideFeedSidebar",@YES,nil);
+    [menu sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [page toggleSidebar:YES toggleType:@"gesture" duration:0];
+    [self check:!page.sidebarTaps && !page.sidebarCalls && !HGFeedSidebarOwnsLayout(host.view.window) &&
+        ![page gestureRecognizerShouldBegin:page.sidebarOpenGesture] &&
+        [page gestureRecognizerShouldBegin:[UIPanGestureRecognizer new]]
+        name:@"disabling the left drawer rejects taps and drawer pans only"];
+    HGAppearanceSet(@"chrome.hideFeedSidebar",@NO,nil);
+    [self check:[page gestureRecognizerShouldBegin:page.sidebarOpenGesture] name:@"restoring the drawer forwards its gesture"];
     [menu sendActionsForControlEvents:UIControlEventTouchUpInside];
     [self check:page.sidebarTaps == 1 && page.sidebarCalls == 1 && host.sidebarBarMoves == 1 &&
         page.layoutGuardAtTap && page.layoutGuardDuringToggle && host.sidebarBarMoveGuard &&
@@ -1074,6 +1087,7 @@ static UIImage *HGWhiteImage(void) {
     [self.host.view insertSubview:page belowSubview:self.host.customTabBar];
     CGRect frame = scroll.frame;
     CGSize content = scroll.contentSize;
+    BOOL phoneOuter = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
     BOOL correct = YES;
     BOOL capturedFailure = NO;
     for (NSUInteger i = 0; i < 200; i++) {
@@ -1082,13 +1096,15 @@ static UIImage *HGWhiteImage(void) {
         tabs.frame = CGRectMake(0, scroll.contentOffset.y + header, w, h - 175);
         [scroll layoutSubviews];
         CAShapeLayer *mask = (CAShapeLayer *)scroll.layer.mask;
-        correct = correct && [mask isKindOfClass:CAShapeLayer.class] && !scroll.clipsToBounds &&
-            CGRectEqualToRect(frame, scroll.frame) && CGSizeEqualToSize(content, scroll.contentSize) &&
-            scroll.contentInset.bottom == 0 && fabs(mask.frame.origin.x) < 0.01 &&
+        BOOL outerCrop = phoneOuter ? !mask : ([mask isKindOfClass:CAShapeLayer.class] &&
+            fabs(mask.frame.origin.x) < 0.01 &&
             fabs(mask.frame.origin.y - scroll.contentOffset.y) < 0.01 &&
             fabs(mask.frame.size.width - w) < 0.01 && fabs(mask.frame.size.height - h) < 0.01 &&
             CGPathContainsPoint(mask.path, NULL, CGPointMake(20, h - 20), NO) &&
-            !CGPathContainsPoint(mask.path, NULL, CGPointMake(20, h + 1), NO);
+            !CGPathContainsPoint(mask.path, NULL, CGPointMake(20, h + 1), NO));
+        correct = correct && outerCrop && !scroll.clipsToBounds &&
+            CGRectEqualToRect(frame, scroll.frame) && CGSizeEqualToSize(content, scroll.contentSize) &&
+            scroll.contentInset.bottom == 0;
         for (UIView *v in @[tabs, pager, leaf]) {
             CAShapeLayer *innerMask = (CAShapeLayer *)v.layer.mask;
             CGRect rect = [v convertRect:v.bounds toView:page];
@@ -1117,7 +1133,7 @@ static UIImage *HGWhiteImage(void) {
         [self check:tabs.clipsToBounds && pager.clipsToBounds && leaf.clipsToBounds && leaf.layer.mask == nil
             name:@"detaching restores every list ancestor clip"];
         [self.host.view insertSubview:page belowSubview:self.host.customTabBar];
-        [self check:!scroll.clipsToBounds && scroll.layer.mask != nil name:@"returning Mine restores the extended visual clip"];
+        [self check:!scroll.clipsToBounds && (scroll.layer.mask==nil)==phoneOuter name:@"returning Mine restores the extended visual clip"];
     }
     [page removeFromSuperview];
     [owner removeFromParentViewController];

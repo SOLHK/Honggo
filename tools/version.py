@@ -35,14 +35,13 @@ def macho_version(value):
 
 def check_release_channel(value, channel):
     stable = version_tuple(value)[3]
-    if channel == "main" and not stable:
-        raise ValueError("The main release channel requires the stable version without a test/beta suffix.")
+    if not stable:
+        raise ValueError(f"The {channel} release channel requires MAJOR.MINOR.PATCH without a suffix.")
 
 
 def release_tag(value, channel):
     check_release_channel(value, channel)
-    suffix = "-test" if channel == "test" and version_tuple(value)[3] else ""
-    return f"v{value}{suffix}"
+    return f"test-v{value}" if channel == "test" else f"v{value}"
 
 
 def version_from_header(text):
@@ -53,8 +52,22 @@ def version_from_header(text):
     return matches[0]
 
 
+def next_version(value):
+    major, minor, patch = version_tuple(value)[:3]
+    minor, patch = divmod(minor * 10 + patch + 1, 10)
+    carry, minor = divmod(minor, 10)
+    return f"{major + carry}.{minor}.{patch}"
+
+
 def read_version(root=ROOT):
-    return version_from_header((Path(root) / VERSION_HEADER).read_text(encoding="utf-8"))
+    # Only historical baselines may include a revision or beta suffix.
+    value = version_from_header((Path(root) / VERSION_HEADER).read_text(encoding="utf-8"))
+    major, minor, patch, stable, *_ = version_tuple(value)
+    if minor > 9 or patch > 9:
+        raise ValueError("Carry into the next version component after 9. Minor and patch must be single digits.")
+    if not stable:
+        raise ValueError("HG_PLUGIN_VERSION requires MAJOR.MINOR.PATCH without a suffix.")
+    return value
 
 
 def git(root, *arguments, check=True):
@@ -108,6 +121,7 @@ def main():
     parser.add_argument("--check", action="store_true", help="Require a version increase for plugin changes")
     parser.add_argument("--base", default="HEAD^", help="Commit before the update (default: HEAD^)")
     output = parser.add_mutually_exclusive_group()
+    output.add_argument("--next", action="store_true", help="Print the next test version with decimal carry")
     output.add_argument("--artifact", action="store_true", help="Print the versioned dylib filename")
     output.add_argument("--macho", action="store_true", help="Print the numeric Mach-O version without a test suffix")
     output.add_argument("--tag", action="store_true", help="Print the release tag for the selected channel")
@@ -121,6 +135,8 @@ def main():
             print(explanation, file=sys.stderr)
         else:
             version = read_version()
+        if args.next:
+            version = next_version(version)
         if args.tag:
             output_value = release_tag(version, args.channel)
         elif args.channel:

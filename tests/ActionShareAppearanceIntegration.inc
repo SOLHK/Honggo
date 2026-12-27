@@ -177,6 +177,14 @@
 @implementation FQCShortVideoCommentListCollectionView @end
 @interface FQCShortVideoCommentSearchEntranceView : UIView @end
 @implementation FQCShortVideoCommentSearchEntranceView @end
+@interface FQCShortVideoTitleModel : NSObject
+@property(nonatomic,copy) NSString *header;
+@end
+@implementation FQCShortVideoTitleModel @end
+@interface FQCShortVideoCommentListViewModel : NSObject
+@property(nonatomic,copy) NSArray *titleModels;
+@end
+@implementation FQCShortVideoCommentListViewModel @end
 @interface FQCShortVideoCommentTopSectionPlugin : NSObject
 - (BOOL)shouldShowRankActivity;
 @end
@@ -187,10 +195,41 @@
 @property(nonatomic,strong) UIView *contentLabel;
 @end
 @implementation FQCShortVideoBottomToolBar @end
-@interface FQCShortVideoNewEditorView : UIView
-@property(nonatomic,strong) UIView *funcView,*sendButton;
+@interface SSUGShareScreenshotProcessor : NSObject
+@property(nonatomic) BOOL available;
+@property(nonatomic) NSUInteger nativeChecks;
+- (BOOL)canShareWithGlobalState;
 @end
-@implementation FQCShortVideoNewEditorView @end
+@implementation SSUGShareScreenshotProcessor
+- (BOOL)canShareWithGlobalState { self.nativeChecks++;return self.available; }
+@end
+@interface SSUGCleanScreenshotHelper : NSObject
+- (BOOL)isCleanScreenshotShareEnabled;
+@end
+@implementation SSUGCleanScreenshotHelper
+- (BOOL)isCleanScreenshotShareEnabled { return YES; }
+@end
+@interface SSBizVideoScanShoppingService : NSObject
+- (BOOL)enableVideoScreenshotShare;
+@end
+@implementation SSBizVideoScanShoppingService
+- (BOOL)enableVideoScreenshotShare { return YES; }
+@end
+@interface FQCShortVideoNewEditorView : UIView
+@property(nonatomic,strong) UIView *funcView,*sendButton,*contentView,*inputContainerView;
+- (void)resetContentViewPosition;
+- (void)setupLayout;
+@end
+@implementation FQCShortVideoNewEditorView
+- (void)setupLayout {
+    // UIKit will compensate a pre-existing translation when writing the frame.
+    self.inputContainerView.frame=CGRectMake(0,0,self.bounds.size.width,164);
+}
+- (void)resetContentViewPosition {
+    self.inputContainerView.transform=CGAffineTransformIdentity;
+    CGRect r=self.inputContainerView.frame;r.origin.y=0;self.inputContainerView.frame=r;
+}
+@end
 @interface FQCWTextView : UITextView
 @property(nonatomic,strong) UIColor *placeholderColor;
 @end
@@ -748,6 +787,7 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     hostCardMask.path=[UIBezierPath bezierPathWithRect:sibCard.bounds].CGPath;
     sibCard.layer.mask=hostCardMask;
     [sibSliding addSubview:sibCard];
+    sibEditor.contentView=sibSliding;sibEditor.inputContainerView=sibCard;
     FQCWTextView *sibText=[[FQCWTextView alloc] initWithFrame:CGRectMake(16,12,width-32,56)];
     sibText.backgroundColor=UIColor.whiteColor;sibText.textColor=UIColor.blackColor;
     sibText.placeholderColor=UIColor.darkGrayColor;
@@ -823,6 +863,13 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     BOOL sibTypingClean=sibSliding.layer.mask==nil && !sibSliding.layer.masksToBounds &&
         fabs(CGRectGetMinY(sibEditorGlass.frame))<0.01 &&
         fabs(CGRectGetMaxY(sibCardWinTyped)-(kbTop-16.0))<0.5;
+    // The host can finish positioning after the final text notification.
+    for(NSString *draft in @[@"123456",@"123456789",@""]) {
+        sibText.text=draft;
+        [sibEditor resetContentViewPosition];
+        CGRect live=[sibCard convertRect:sibCard.bounds toView:root.window];
+        sibTypingClean &= fabs(CGRectGetMaxY(live)-(kbTop-16))<0.5;
+    }
     // Also verify FQCWTextView subview layout alone restores unclipped lift.
     sibSliding.layer.mask=hostTopCornerMask;
     sibCard.transform=CGAffineTransformIdentity;
@@ -833,6 +880,16 @@ static void RunCommentSheetAppearanceChecks(UIViewController *host) {
     if(!sibTypingClean)NSLog(@"COMMENT_TYPING mask=%@ card=%@ relayout=%@ kbTop=%.1f",sibSliding.layer.mask,
         NSStringFromCGRect(sibCardWinTyped),NSStringFromCGRect(sibCardWinRelayout),kbTop);
     sibAfterKeyboardClean &= sibTypingClean;
+    if(UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone) {
+        // 7.5.1.33: full-screen KVO editor, 164pt card, 348pt keyboard.
+        CGRect box=sibSliding.frame;box.origin.y=kbTop-164;sibSliding.frame=box;
+        for(NSUInteger i=0;i<10;i++) {
+            [sibEditor setupLayout];
+            CGRect live=[sibCard convertRect:sibCard.bounds toView:root.window];
+            sibAfterKeyboardClean &= fabs(CGRectGetMaxY(live)-(kbTop-16))<0.5 &&
+                fabs(sibCard.transform.ty+16)<0.5 && [sibText.text isEqual:@""];
+        }
+    }
     HGAppearanceSet(@"panels.commentDetachedInput",@NO,nil);Layout(sibEditor);
     CGFloat phRestoredWhite=0,phRestoredAlpha=0;
     BOOL phRestored=[sibPlaceholder.textColor getWhite:&phRestoredWhite alpha:&phRestoredAlpha] && fabs(phRestoredWhite-0.35)<0.02;
@@ -2148,16 +2205,25 @@ static void RunActionShareAppearanceChecks(SSTabBarController *host) {
             @"panels.commentHideInputPlaceholder":@YES},nil);
         HGAppearanceProcessController(commentVC);
         FQCShortVideoCommentTopSectionPlugin *activity=[FQCShortVideoCommentTopSectionPlugin new];
-        BOOL activityVisible=[activity shouldShowRankActivity];
+        FQCShortVideoCommentListViewModel *listModel=[FQCShortVideoCommentListViewModel new];
+        FQCShortVideoTitleModel *reward=[FQCShortVideoTitleModel new],*notice=[FQCShortVideoTitleModel new];
+        reward.header=@"活动";notice.header=@"公告";
+        listModel.titleModels=@[reward];
+        BOOL activityVisible=[activity shouldShowRankActivity] && listModel.titleModels.count==1;
         HGAppearanceSet(@"panels.commentHideActivity",@YES,nil);
-        BOOL activityOff=![activity shouldShowRankActivity];
+        BOOL activityOff=![activity shouldShowRankActivity] && listModel.titleModels.count==0;
+        NSArray *rotation=@[reward,notice];
+        listModel.titleModels=rotation;
+        Check([listModel.titleModels isEqual:@[notice]] && rotation.count==2,
+            @"the comment title rotation keeps ordinary notices and leaves source models intact");
         cDraft.text=@"有趣评论千千万，不如你也来一条？";
         HGAppearanceProcessController(commentVC);
         BOOL sharedHintHidden=cDraft.hidden;
         cDraft.text=@"已输入的草稿内容";
         HGAppearanceProcessController(commentVC);
         HGAppearanceSet(@"panels.commentHideActivity",@NO,nil);
-        Check(activityVisible && activityOff && [activity shouldShowRankActivity] && sharedHintHidden && !cDraft.hidden,
+        Check(activityVisible && activityOff && [activity shouldShowRankActivity] &&
+            [listModel.titleModels isEqual:rotation] && sharedHintHidden && !cDraft.hidden,
             @"rank activity can be disabled independently and reused hint label becomes visible for a draft");
         BOOL hiddenWithoutGlass=collapseBtn.hidden && hotSearch.hidden && fabs(cList.contentInset.top)<0.5 &&
             fabs(cList.contentOffset.y)<0.5 && cPlaceholder.hidden &&

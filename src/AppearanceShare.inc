@@ -1171,6 +1171,14 @@ static CGFloat HGACurrentKeyboardTopInWindow(UIWindow *win) {
             bestTop=CGRectGetMinY(kbWin);
         }
     }
+    // A number/pinyin switch can update the docked keyboard guide without
+    // changing the notification's end frame. Use the edge in this window.
+    if(HGAUsesPhoneLayout(win)) {
+        CGRect guide=win.keyboardLayoutGuide.layoutFrame;
+        if(guide.size.width>=winW*0.70 && guide.size.height>=80 && guide.size.height<=winH*0.75 &&
+           CGRectGetMaxY(guide)>=winH-48 && (!isfinite(bestTop) || CGRectGetMinY(guide)<bestTop))
+            bestTop=CGRectGetMinY(guide);
+    }
     // Inspect live system keyboard windows (UITextEffectsWindow / UIRemoteKeyboardWindow)
     // because on iOS 26/27 UIKeyboardItemContainerView can sit higher (e.g. Writing Tools /
     // Siri bar) than the host editor's cached keyboard inset.
@@ -1590,6 +1598,12 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
                     inputCard=node;
                 }
             }
+            // Prefer the actual card over a temporary short sliding wrapper.
+            UIView *nativeCard=HGAViewGetter(editor,"inputContainerView",editor);
+            if(nativeCard && nativeCard!=inputCard && HGAUsesPhoneLayout(editor) &&
+               [anchorText isDescendantOfView:nativeCard] && HGAViewGetter(editor,"sendButton",nativeCard) &&
+               nativeCard.bounds.size.width>=edW*0.85 && nativeCard.bounds.size.height>=40 &&
+               nativeCard.bounds.size.height<=380)inputCard=nativeCard;
             if(!inputCard && edH<=380)inputCard=editor;
             if(inputCard) {
                 sliding=(inputCard!=editor && inputCard.superview && inputCard.superview!=editor) ?
@@ -1641,12 +1655,19 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
         state=[HGACommentComposerState new];
         objc_setAssociatedObject(editor,&HGACommentComposerKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    if(state.activeInputCard && state.activeInputCard!=inputCard) {
+        HGARestoreGeometry(state.activeInputCard);
+        [state.shiftedViews removeObject:state.activeInputCard];
+    }
     state.activeInputCard=inputCard;
     state.scrimView=scrim;
     HGAEnsureCommentEditorKeyboardObserver(editor);
     HGAEnsureCommentEditorSubviewHook(sliding);
     HGAEnsureCommentEditorSubviewHook(inputCard);
     HGAEnsureCommentEditorSubviewHook(anchorText);
+    // 7.5.1 lays out a FQCWTextView wrapper around the actual FQInnerTextView.
+    if(HGAUsesPhoneLayout(editor) && [anchorText.superview isKindOfClass:objc_lookUpClass("FQCWTextView")])
+        HGAEnsureCommentEditorSubviewHook(anchorText.superview);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     if(scrim)HGAComposerClearBackground(state,scrim,UIColor.clearColor);
@@ -1673,6 +1694,9 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
     }
 
     BOOL emojiOpen=emoticonBoard && !emoticonBoard.hidden && emoticonBoard.alpha>0.01;
+    BOOL nativeEmoji=NO;
+    if(emojiOpen && HGAUsesPhoneLayout(editor) && HGABoolGetter(editor,@"isShowEmoticonBoard",&nativeEmoji))
+        emojiOpen=nativeEmoji;
     UIUserInterfaceStyle appearance=HGACommentComposerAppearance(editor);
     BOOL dark=(appearance==UIUserInterfaceStyleDark);
     CGFloat cardW=CGRectGetWidth(inputCard.bounds),cardH=CGRectGetHeight(inputCard.bounds);
@@ -1696,6 +1720,8 @@ static void HGAUpdateCommentDetachedEditor(UIView *editor) {
             CGFloat overlap=CGRectGetMaxY(baseCardInWin)-kbTop;
             if(overlap>=-24.0 && overlap<=96.0) {
                 CGFloat desiredBottom=kbTop-16.0;
+                // A host-provided gap already contributes to the clearance.
+                // Apply only the remaining displacement in window coordinates.
                 liftY=MIN(0.0,desiredBottom-CGRectGetMaxY(baseCardInWin));
             }
         }

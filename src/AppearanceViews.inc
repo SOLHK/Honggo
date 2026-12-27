@@ -2184,6 +2184,8 @@ static void HGAUpdateFictionNotice(UIView *canvas) {
     for(UIView *view in previous)
         if(![matched containsObject:view])HGASetHidden(view,NO);
     if(matched || previous)objc_setAssociatedObject(canvas,&hiddenViewsKey,matched,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for(UIView *row in previous)if(![matched containsObject:row])HGAUpdateBottomLayoutForView(row);
+    for(UIView *row in matched)if(![previous containsObject:row])HGAUpdateBottomLayoutForView(row);
 }
 
 static void HGAPadInvokeVoidIfPresent(id target,const char *selectorName) {
@@ -2372,6 +2374,13 @@ static BOOL HGAPadCanvasAlreadyReconciledForPortrait(UIView *canvas,CGSize targe
 static char HGAPadSplitAppearingKey, HGAPadSplitDismissedUntilKey, HGAPadSplitClipStateKey, HGAPadSplitSavedFrameKey;
 static char HGAPadLastClosedSplitCommentKey, HGAPadPushedDramaTagKey;
 static CFTimeInterval HGAPadDramaReturnGuardUntil;
+static CGSize (*HGAPadOriginalVideoSize)(id,SEL);
+
+static BOOL HGAPadHasSplitOffset(id ui) {
+    SEL offset=sel_registerName("landscapeOffsetX");
+    return HGAMethodHasEncoding(object_getClass(ui),offset,"d16@0:8") &&
+        ((CGFloat(*)(id,SEL))objc_msgSend)(ui,offset)>0;
+}
 
 static void HGAStripLayerGeometryAnimations(CALayer *layer) {
     if(!layer)return;
@@ -2487,6 +2496,17 @@ static BOOL HGAPadKeepFullscreenOnLandscapeSplitForOwner(UIViewController *owner
     if(ws.height<600.0 || ws.width<=ws.height)return NO;
     if(!HGAPadOwnerSupportsVideoLayout(owner) || HGAPadNativeListRotation(owner) ||
        HGAPadWindowHasNativeRotation(window))return NO;
+    // splitUpdateViewOffsetX: resizes the player before the coordinator moves
+    // the panel. Its previous minX can differ by an entire drag step.
+    id ui=HGReadObjectGetter(HGReadObjectGetter(owner,"listPlayer"),"uiComponent");
+    if(HGAPadOriginalVideoSize && [ui isKindOfClass:objc_lookUpClass("FQVShortVideoListVCUIComponent")] &&
+       HGAPadHasSplitOffset(ui)) {
+        CGSize pane=HGAPadOriginalVideoSize(ui,sel_registerName("videoSize"));
+        if(pane.width>=ws.width*0.45 && pane.width<ws.width) {
+            if(outSplitWidth)*outSplitWidth=pane.width;
+            return YES;
+        }
+    }
     return HGAPadSplitSecondaryInController(owner,outSplitWidth)!=nil;
 }
 
@@ -2540,7 +2560,7 @@ static void HGAStripPadColdExpandIfNeeded(UIView *view) {
 }
 
 static CGRect HGAPadExpandSplitRect(CGRect rect,CGFloat splitW,CGSize fullPage,CGSize window) {
-    if(splitW<window.width*0.45 || splitW>=window.width-40.0 ||
+    if(splitW<window.width*0.45 || splitW>=window.width ||
        fullPage.width<window.width-2.0 || rect.size.width<=0 || rect.size.height<=0)return rect;
     // Full-split container / full-height rect anchored at x=0 with split width.
     if(fabs(rect.origin.x)<=2.0 && fabs(rect.size.width-splitW)<=14.0) {
@@ -2818,7 +2838,10 @@ static void HGAPadHandleSplitSecondaryLifecycle(UIViewController *secondary,SEL 
             }
         }
     } else if(selector==@selector(viewWillDisappear:) || selector==@selector(viewDidDisappear:)) {
-        objc_setAssociatedObject(secondary,&HGAPadSplitAppearingKey,@NO,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        // An interactive close may reverse, and the final resize still belongs
+        // to this split until the secondary actually leaves the screen.
+        if(selector==@selector(viewDidDisappear:))
+            objc_setAssociatedObject(secondary,&HGAPadSplitAppearingKey,@NO,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if(selector==@selector(viewWillDisappear:) && owner) {
             NSNumber *until=@(CACurrentMediaTime()+0.80);
             objc_setAssociatedObject(owner,&HGAPadSplitDismissedUntilKey,until,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -3476,8 +3499,8 @@ static BOOL HGAPadReconcileShortVideoCellSubtree(UIView *cellOrCanvas) {
                 (inRotation && HGAPadPreviousRotationWasLandscape(subOwner));
             BOOL enteredPortraitFromLandscape=portraitBounds && fromLandscape && !alreadyResetForSize;
             CGFloat splitW=0;
-            BOOL splitVisible=!inRotation && HGAPadSplitSecondaryInController(subOwner,&splitW)!=nil;
             BOOL keepSplitFull=!inRotation && HGAPadKeepFullscreenOnLandscapeSplit(sub,&splitW);
+            BOOL splitVisible=keepSplitFull || (!inRotation && HGAPadSplitSecondaryInController(subOwner,&splitW)!=nil);
             if(!inRotation)HGAPadSyncSplitPlayerFrames(sub,cell,keepSplitFull,splitW);
             BOOL cellChildrenChanged=NO;
             for(UIView *child in sub.subviews) {
@@ -3738,7 +3761,21 @@ static CGRect HGAPadAvoidanceFrame(id component,id model,CGRect defaultFrame,CGR
     return result;
 }
 
-static CGSize (*HGAPadOriginalVideoSize)(id,SEL);
+// Only the episode entry measures against the unsplit viewport. The host
+// still lays out the right-hand controls and progress rail in the left pane.
+static __weak id HGAPadEpisodeWidthUI;
+
+static BOOL HGAPadResizingForComments(UIView *view) {
+    if(!NSThread.isMainThread)return NO;
+    UIWindow *window=view.window;
+    CGSize size=window.bounds.size;
+    if(size.height<600 || size.width<=size.height || !HGAppearanceEnabled() ||
+       HGAPadWindowHasNativeRotation(window))return NO;
+    UIViewController *owner=HGAOwner(view);
+    return HGAPadOwnerSupportsVideoLayout(owner) && !HGAPadNativeListRotation(owner) &&
+        HGAPadSplitHostedCommentController(HGAPadSplitSecondaryInController(owner,NULL))!=nil;
+}
+
 static CGSize HGAPadVideoSize(id component, SEL selector) {
     CGSize native=HGAPadOriginalVideoSize(component,selector);
     if(MIN(native.width,native.height)<500 || !NSThread.isMainThread)return native;
@@ -3751,6 +3788,13 @@ static CGSize HGAPadVideoSize(id component, SEL selector) {
     UIWindow *win=root.window;
     if(!win || HGAPadWindowHasNativeRotation(win))return native;
     CGSize size=root.bounds.size,winSize=win.bounds.size;
+    // A dragged pane can pass through exactly the old portrait width.
+    if(winSize.width>winSize.height && winSize.height>=600 && native.width<winSize.width &&
+       HGAPadHasSplitOffset(component)) {
+        if(component==HGAPadEpisodeWidthUI && fabs(size.width-winSize.width)<=2)
+            return CGSizeMake(size.width,native.height);
+        return native;
+    }
     if(!HGAPadRootViewportMatchesWindow(size.width,size.height,winSize.width,winSize.height) ||
        (fabs(native.width-size.width)>2 && fabs(native.width-size.height)>2 &&
         fabs(native.width-winSize.height)>2))return native;
@@ -4309,7 +4353,7 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
         BOOL avatar=[role isEqual:@"avatar"];
         BOOL hideOwner=[role isEqual:@"info"] ? [NSStringFromClass(view.class) hasSuffix:@"LeftContainerView"] : outer;
         if(!avatar)HGASetHidden(view,enabled && hideOwner && (HGAppearanceFlag([prefix stringByAppendingString:@".hidden"]) ||
-            (header && !headerShowsFinder && HGAAllTopControlsHidden())));
+            (header && !headerShowsFinder && HGAAllTopControlsHidden(view))));
         if([role isEqual:@"progress"])HGAUpdateFeedProgressWidth(view);
         else {
             BOOL geometryOwner=outer;
@@ -4365,7 +4409,7 @@ static void HGAProcessView(UIView *view, BOOL fromLayout) {
         HGAApplyIcon(view,role,flat,sparkles,NO);
         if(header) {
             if(!view.window && HGAppearanceEnabled() && outer && !headerShowsFinder && !view.hidden &&
-               headerCustom && !HGAAllTopControlsHidden()) {
+               headerCustom && !HGAAllTopControlsHidden(view)) {
                 HGASuspendHeaderWindowlessState(view);
             } else {
                 HGAApplyHeaderSeparatedGlass(view,glass,enabled && outer && !headerShowsFinder && !view.hidden,
@@ -4474,6 +4518,10 @@ void HGAppearanceProcessController(UIViewController *controller) {
                     [deferredViews addObject:node];
                 }
             }
+            return;
+        }
+        if([controller isKindOfClass:objc_lookUpClass("SSKMPRankDetailPageViewController")]) {
+            HGAInsetRankTop(HGAViewGetter(controller,"kmpContentView",controller.viewIfLoaded));
             return;
         }
         if(HGAIsFinderController(controller)){HGAApplyFinderChrome(controller);return;}
