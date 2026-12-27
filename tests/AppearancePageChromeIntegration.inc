@@ -370,6 +370,7 @@ static char HGAFixtureHeaderAnimationKey;
 @interface FQVShortVideoListVCUIComponent : NSObject
 @property(nonatomic,weak) UIViewController *viewController;
 @property(nonatomic) CGSize nativeVideoSize;
+@property(nonatomic) CGFloat landscapeOffsetX;
 - (CGSize)videoSize;
 @end
 @implementation FQVShortVideoListVCUIComponent
@@ -385,13 +386,43 @@ static char HGAFixtureHeaderAnimationKey;
 @interface HGAPadRotationPlayerFixture : NSObject
 @property(nonatomic,strong) FQVShortVideoListVCViewControllerComponent *vcComponent;
 @property(nonatomic,strong) FQVShortVideoListVCPlayerComponent *playerComponent;
+@property(nonatomic,strong) FQVShortVideoListVCUIComponent *uiComponent;
 @end
-@implementation HGAPadRotationPlayerFixture @end
+@implementation HGAPadRotationPlayerFixture
+- (id)uiContext {return self.uiComponent;}
+@end
 
 @interface HGAPadRotationListFixture : FQVShortVideoListViewController
 @property(nonatomic,strong) HGAPadRotationPlayerFixture *listPlayer;
 @end
 @implementation HGAPadRotationListFixture @end
+
+@interface SSShortVideoBottomInsertView (HGASplitWidthFixture)
+- (CGFloat)bottomContainerViewWidth;
+@end
+@implementation SSShortVideoBottomInsertView (HGASplitWidthFixture)
+- (CGFloat)bottomContainerViewWidth {
+    HGAPadRotationPlayerFixture *context=HGReadObjectGetter(self,"vcContext");
+    return 480.0*context.uiComponent.videoSize.width/1180.0;
+}
+@end
+@interface HGASplitTrayFixture : SSShortVideoBottomInsertView
+@property(nonatomic,strong) HGAPadRotationPlayerFixture *vcContext;
+@end
+@implementation HGASplitTrayFixture @end
+
+@interface SSShortVideoBaseLeftContainerView : FQVShortVideoBaseLeftContainerView
+@property(nonatomic) BOOL hasVisibleHotComment,titleHasExpanded;
+@property(nonatomic) NSUInteger resizeCount;
+- (void)refreshLeftContainerViewLayoutForResizing;
+@end
+@implementation SSShortVideoBaseLeftContainerView
+- (void)refreshLeftContainerViewLayoutForResizing {
+    self.resizeCount++;
+    self.expandedLabel.alpha=1;
+    if(self.hasVisibleHotComment && !self.titleHasExpanded)self.expandedLabel.alpha=0;
+}
+@end
 
 // The 7.4.5.33 list has one item per IGList section. Item sizes come from
 // collection.bounds and the layout can still have its previous page attributes.
@@ -3592,7 +3623,7 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     SSRootViewController *b11Root=[SSRootViewController new];
     b11Win.rootViewController=b11Root;b11Win.hidden=NO;[b11Root loadViewIfNeeded];
     b11Win.frame=CGRectMake(0,0,1180,820);b11Root.view.frame=b11Win.bounds;
-    FQVShortVideoListViewController *b11List=[FQVShortVideoListViewController new];
+    HGAPadRotationListFixture *b11List=[HGAPadRotationListFixture new];
     [b11Root addChildViewController:b11List];[b11List loadViewIfNeeded];
     b11List.view.frame=b11Win.bounds;[b11Root.view addSubview:b11List.view];[b11List didMoveToParentViewController:b11Root];
     FQVShortVideoCell *b11Cell=[[FQVShortVideoCell alloc] initWithFrame:CGRectMake(0,0,1180,820)];
@@ -3645,6 +3676,41 @@ static void VerifyPageChrome(UIView *root,SSTabBar *bar,SSTabBarController *host
     // Portrait 9:16 video stays centered at x=(1180-461)/2=359.5 instead of shifting left to 164.5:
     b11Render.frame=CGRectMake(164.5,0,461.0,820.0);
     BOOL splitPortraitCenterOK=fabs(b11Render.frame.origin.x-359.5)<0.5 && fabs(b11Render.frame.size.width-461.0)<0.5;
+    // The drag reports its new viewport before moving the comment panel. Include
+    // a reversal, the old portrait width and the last few points of dismissal.
+    b11List.listPlayer=[HGAPadRotationPlayerFixture new];
+    FQVShortVideoListVCUIComponent *pane=[FQVShortVideoListVCUIComponent new];
+    pane.viewController=b11List;b11List.listPlayer.uiComponent=pane;
+    HGASplitTrayFixture *tray=[[HGASplitTrayFixture alloc] initWithFrame:CGRectMake(0,744,1180,62)];
+    tray.vcContext=b11List.listPlayer;[b11Hud addSubview:tray];
+    SSShortVideoBaseLeftContainerView *leftMeta=[[SSShortVideoBaseLeftContainerView alloc] initWithFrame:CGRectMake(0,640,500,60)];
+    leftMeta.expandedLabel=[UILabel new];[leftMeta addSubview:leftMeta.expandedLabel];
+    leftMeta.hasVisibleHotComment=YES;[b11Hud addSubview:leftMeta];
+    [b11Split viewWillDisappear:YES];
+    BOOL dragOK=YES;
+    for(NSNumber *width in @[@724,@820,@961,@884,@1148,@1176]) {
+        CGFloat w=width.doubleValue,h=w*9.0/16.0;
+        pane.landscapeOffsetX=1180-w;pane.nativeVideoSize=CGSizeMake(w,820);
+        b11Render.frame=CGRectMake(0,(820-h)/2,w,h);
+        b11Metal.frame=CGRectMake(0,0,w,h);
+        dragOK &= fabs(b11Render.frame.size.width-1180)<0.5 && fabs(b11Render.frame.origin.y-78.125)<0.5 &&
+            fabs(b11Metal.frame.size.width-1180)<0.5 && fabs(tray.bottomContainerViewWidth-480)<0.5 &&
+            fabs(pane.videoSize.width-w)<0.5;
+        b11Split.view.frame=CGRectMake(w,0,456,820);
+    }
+    CABasicAnimation *ghost=[CABasicAnimation animationWithKeyPath:@"opacity"];ghost.duration=0.3;
+    [leftMeta.expandedLabel.layer addAnimation:ghost forKey:@"opacity"];
+    [leftMeta refreshLeftContainerViewLayoutForResizing];
+    Check(dragOK && leftMeta.resizeCount==1 && leftMeta.expandedLabel.alpha==0 &&
+        ![leftMeta.expandedLabel.layer animationForKey:@"opacity"],
+        @"interactive comment dismissal keeps the picture and episode width steady without flashing the title over the hot comment");
+    leftMeta.titleHasExpanded=YES;
+    [leftMeta refreshLeftContainerViewLayoutForResizing];
+    Check(leftMeta.expandedLabel.alpha==1,@"explicit title expansion still uses the host control");
+    pane.landscapeOffsetX=0;pane.nativeVideoSize=CGSizeMake(1180,820);
+    b11Split.view.frame=CGRectMake(790,0,390,820);
+    [b11Split viewWillAppear:NO];[b11Split viewDidAppear:NO];
+    [tray removeFromSuperview];[leftMeta removeFromSuperview];
     // With player.fullscreen = @YES, zoomed fill stays at full 1180x820 across split:
     HGAppearanceSet(@"player.fullscreen",@YES,nil);
     b11Render.frame=CGRectMake(0,187.8125,790,444.375);
