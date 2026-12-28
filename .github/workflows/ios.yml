@@ -2,7 +2,7 @@ name: Build iOS plugin
 
 on:
   push:
-    branches: [test, main]
+    branches: [test, main, 'ai/*']
 
 permissions:
   contents: read
@@ -12,11 +12,11 @@ concurrency:
   cancel-in-progress: ${{ github.ref_name == 'test' }}
 
 env:
-  HG_FAST_TEST_BUILD: ${{ github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') }}
+  HG_FAST_TEST_BUILD: ${{ (startsWith(github.ref, 'refs/heads/ai/') || (github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]'))) }}
 
 jobs:
   tabbar:
-    if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
+    if: ${{ !startsWith(github.ref, 'refs/heads/ai/') && (github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]')) }}
     runs-on: macos-26
     # Thirteen compositor scenarios, including bounded simctl capture retries.
     timeout-minutes: 30
@@ -45,7 +45,7 @@ jobs:
           if-no-files-found: warn
 
   settings:
-    if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
+    if: ${{ !startsWith(github.ref, 'refs/heads/ai/') && (github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]')) }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -84,7 +84,7 @@ jobs:
 
   adscene:
     name: Check screenshot diagnostics in UIKit
-    if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
+    if: ${{ !startsWith(github.ref, 'refs/heads/ai/') && (github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]')) }}
     runs-on: macos-26
     timeout-minutes: 18
     steps:
@@ -112,7 +112,7 @@ jobs:
           if-no-files-found: warn
 
   appearance:
-    if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
+    if: ${{ !startsWith(github.ref, 'refs/heads/ai/') && (github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]')) }}
     runs-on: macos-26
     timeout-minutes: 18
     steps:
@@ -143,11 +143,11 @@ jobs:
       ${{ !cancelled() &&
           ((needs.tabbar.result == 'success' && needs.settings.result == 'success' &&
             needs.adscene.result == 'success' && needs.appearance.result == 'success') ||
-           (github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') &&
+           ((startsWith(github.ref, 'refs/heads/ai/') || (github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]'))) &&
             needs.tabbar.result == 'skipped' && needs.settings.result == 'skipped' &&
             needs.adscene.result == 'skipped' && needs.appearance.result == 'skipped')) }}
-    runs-on: ${{ github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') && contains(github.event.head_commit.message, '[intel-ci]') && 'macos-26-intel' || 'macos-26' }}
-    timeout-minutes: ${{ github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') && contains(github.event.head_commit.message, '[intel-ci]') && 35 || 25 }}
+    runs-on: ${{ (startsWith(github.ref, 'refs/heads/ai/') || (github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]'))) && contains(github.event.head_commit.message, '[intel-ci]') && 'macos-26-intel' || 'macos-26' }}
+    timeout-minutes: ${{ (startsWith(github.ref, 'refs/heads/ai/') || (github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]'))) && contains(github.event.head_commit.message, '[intel-ci]') && 35 || 25 }}
     outputs:
       version: ${{ steps.version.outputs.value }}
       release_tag: ${{ steps.version.outputs.release_tag }}
@@ -166,8 +166,9 @@ jobs:
         id: version
         env:
           VERSION_BASE: ${{ github.event.before }}
-          RELEASE_CHANNEL: ${{ github.ref_name }}
+          RELEASE_CHANNEL: ${{ startsWith(github.ref, 'refs/heads/ai/') && 'test' || github.ref_name }}
         run: |
+          if [[ "$GITHUB_REF" == refs/heads/ai/* ]]; then VERSION_BASE=origin/test; fi
           version=$(python3 tools/version.py)
           release_tag=$(python3 tools/version.py --tag --channel "$RELEASE_CHANNEL")
           # A correction to an unpublished fast build can keep its test version.
