@@ -25,6 +25,9 @@ static NSArray<NSString *> *HGALandscapeChromeClasses(void) {
 
 static const CGFloat HGALandscapeButtonDiameter = 44;
 static const CGFloat HGALandscapeGap = 10;
+static const CGFloat HGALandscapeFooterLift = 2;
+static const CGFloat HGALandscapeCompactFooterHeight = 40;
+static const CGFloat HGALandscapeRowGap = 4;
 
 // The host wins normal hit testing. The HUD can explicitly return this button
 // for the extra rim of a nontracking playback option outside its native bounds.
@@ -90,21 +93,49 @@ static UIView *HGALandscapeHit(UIView *hud,SEL cmd,CGPoint point,UIEvent *event)
     return native;
 }
 
-// A model/title refresh may replace the label or lay it out again while enabled.
-static void HGALandscapePositionLabel(HGALandscapeSurface *state, UILabel *label, CGFloat minX, CGFloat maxX,CGFloat dy) {
+// A model refresh may change only the width. Don't adopt our last x/y as
+// native coordinates when the host rewrites a different part of the frame.
+static void HGALandscapePositionLabel(HGALandscapeSurface *state, UILabel *label, CGRect slot, BOOL centered) {
     UILabel *previous = state.positionedLabel;
-    if (previous && previous != label && CGRectEqualToRect(previous.frame, state.appliedLabelFrame))
-        previous.frame = state.hostLabelFrame;
+    if (previous) {
+        CGRect native=previous.frame, applied=state.appliedLabelFrame;
+        if (native.origin.x==applied.origin.x) native.origin.x=state.hostLabelFrame.origin.x;
+        if (native.origin.y==applied.origin.y) native.origin.y=state.hostLabelFrame.origin.y;
+        if (native.size.width==applied.size.width) native.size.width=state.hostLabelFrame.size.width;
+        if (previous!=label && !CGRectEqualToRect(previous.frame,native)) previous.frame=native;
+        state.hostLabelFrame=native;
+    }
     if (!label) { state.positionedLabel = nil; return; }
-    if (previous != label || !CGRectEqualToRect(label.frame, state.appliedLabelFrame))
-        state.hostLabelFrame = label.frame;
+    if (previous!=label) state.hostLabelFrame=label.frame;
     CGRect adjusted = state.hostLabelFrame;
-    adjusted.origin.x = MAX(CGRectGetMinX(adjusted), minX);
-    adjusted.origin.y += dy;
-    adjusted.size.width = MIN(adjusted.size.width, MAX(0, maxX - adjusted.origin.x));
+    adjusted.origin.y=CGRectGetMidY(slot)-adjusted.size.height/2;
+    if (centered) {
+        CGFloat textWidth=ceil([label sizeThatFits:CGSizeMake(CGFLOAT_MAX,adjusted.size.height)].width);
+        adjusted.size.width=MIN(CGRectGetWidth(slot),textWidth>0 ? textWidth : adjusted.size.width);
+        adjusted.origin.x=CGRectGetMidX(slot)-adjusted.size.width/2;
+    } else {
+        adjusted.origin.x=MAX(adjusted.origin.x,CGRectGetMinX(slot));
+        adjusted.size.width=MIN(adjusted.size.width,MAX(0,CGRectGetMaxX(slot)-adjusted.origin.x));
+    }
     state.positionedLabel = label;
     state.appliedLabelFrame = adjusted;
     if (!CGRectEqualToRect(label.frame, adjusted)) label.frame = adjusted;
+}
+
+static UILabel *HGALandscapeInputLabel(UIView *root,UIView *input) {
+    UIView *label=HGAViewGetter(root,"danmakuInputLabel",input);
+    if ([label isKindOfClass:UILabel.class]) return (UILabel *)label;
+    // Some hosts expose just the input container. Accept only an unambiguous
+    // static label, never the internal label of a button or editor.
+    if ([input isKindOfClass:UITextField.class] || [input isKindOfClass:UITextView.class] ||
+        [input isKindOfClass:UIButton.class]) return nil;
+    UILabel *candidate=nil;
+    for (UIView *child in input.subviews) {
+        if (![child isKindOfClass:UILabel.class] || child.hidden) continue;
+        if (candidate) return nil;
+        candidate=(UILabel *)child;
+    }
+    return candidate;
 }
 
 // Host layout can rewrite just one axis (for example when the brightness
@@ -128,7 +159,7 @@ static void HGARestoreLandscapeSurface(UIView *target,HGALandscapeSurface *state
     HGASetHidden(state.coveredPaint,NO);
     HGARestoreGeometry(state.counter);
     HGARestoreGeometry(state.counterIcon);
-    HGALandscapePositionLabel(state,nil,0,0,0);
+    HGALandscapePositionLabel(state,nil,CGRectZero,NO);
     if(state.positionedTarget)HGALandscapeOffsetTarget(state,target,0,0);
     HGASetHidden(state.nativeOptionTitle,NO);
     [state.glass.press.view removeGestureRecognizer:state.glass.press];
@@ -200,6 +231,26 @@ static CGFloat HGALandscapeSlotWidth(UIView *target, NSArray<UIView *> *peers, C
         width=MIN(width,MAX(0,distance-HGALandscapeGap));
     }
     return width;
+}
+
+// On the compact player the next glyph sits directly above Like, only 40pt
+// between centers. Measure in the info view before applying any footer lift so
+// repeated passes and the two independently refreshed footer groups agree.
+static CGFloat HGALandscapeRowDistance(UIView *info) {
+    UIView *next=HGAViewGetter(info,"nextBtn",info);
+    if (!next || next.hidden || CGRectIsEmpty(next.bounds) || next.bounds.size.width>HGALandscapeButtonDiameter)
+        return CGFLOAT_MAX;
+    UIView *left=HGAViewGetter(info,"bottomLeftView",info);
+    UIView *like=HGAViewGetter(left,"likeBtnView",left);
+    if (!like || like.hidden || CGRectIsEmpty(like.bounds)) return CGFLOAT_MAX;
+    NSMapTable *states=objc_getAssociatedObject(left,&HGALandscapeSurfacesKey);
+    HGALandscapeSurface *state=[states objectForKey:like];
+    CGPoint center=like.center;
+    if (state.positionedTarget && center.y==state.appliedCenter.y) center.y=state.hostCenter.y;
+    CGPoint lower=[like.superview convertPoint:center toView:info];
+    CGPoint upper=[next.superview convertPoint:next.center toView:info];
+    if (fabs(lower.x-upper.x)>=HGALandscapeButtonDiameter || lower.y<=upper.y) return CGFLOAT_MAX;
+    return lower.y-upper.y;
 }
 
 // Narrow layouts let the compact input and the first playback option approach
@@ -374,6 +425,9 @@ static void HGALandscapeApplyView(UIView *root) {
     }
     BOOL adjustment=control || adjustmentButton || inflow;
     CGFloat footerDivider=(biz || options) ? HGALandscapeFooterDivider(root,options) : NAN;
+    UIView *playerInfo=info ? root : (biz || options) ? HGAAncestorNamed(root,@"FQVShortVideoPlayerLandscapeBaseInfoView") : nil;
+    CGFloat rowDistance=playerInfo ? HGALandscapeRowDistance(playerInfo) : CGFLOAT_MAX;
+    BOOL compact=rowDistance<HGALandscapeButtonDiameter+HGALandscapeRowGap+HGALandscapeFooterLift;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     for(UIView *target in targets) {
@@ -386,11 +440,11 @@ static void HGALandscapeApplyView(UIView *root) {
         else if(control) HGALandscapeOffsetTarget(state,target,6,-6);
         else if(adjustmentButton) HGALandscapeOffsetTarget(state,target,[kind isEqual:@"FQVLandscapeVolumeButton"] ? -6 : 6,4);
         else if(inflow) HGALandscapeOffsetTarget(state,target,4,-3);
-        else if(biz || options) HGALandscapeOffsetTarget(state,target,0,-2);
+        else if(biz || options) HGALandscapeOffsetTarget(state,target,0,compact ? 0 : -HGALandscapeFooterLift);
         NSArray<UIView *> *counter=[counters objectForKey:target];
         BOOL inside=adjustment || target==input || counter || (target!=back && !target.clipsToBounds &&
             ![target isKindOfClass:UIImageView.class] && ![target isKindOfClass:UILabel.class]);
-        CGFloat diameter=HGALandscapeButtonDiameter;
+        CGFloat diameter=compact && (biz || options) ? HGALandscapeCompactFooterHeight : HGALandscapeButtonDiameter;
         CGSize size=CGSizeMake(diameter,diameter);
         if (options && [target isKindOfClass:UIButton.class]) {
             UIButton *option=(UIButton *)target;
@@ -408,6 +462,11 @@ static void HGALandscapeApplyView(UIView *root) {
             CGFloat contentW=CGRectIsNull(contentUnion) ? ceil(text) : MAX(ceil(text),ceil(CGRectGetWidth(contentUnion)));
             UIStackView *stack=[target.superview isKindOfClass:UIStackView.class] ? (UIStackView *)target.superview : nil;
             size.width=HGALandscapeSlotWidth(target,stack.arrangedSubviews ?: targets,MAX(52,contentW+20));
+        } else if (target==next && compact) {
+            // Keep the icon, time and scrubber on their native baseline. If
+            // even the icon won't fit, leave the native button undecorated.
+            CGFloat available=2*(rowDistance-HGALandscapeRowGap)-HGALandscapeCompactFooterHeight;
+            size.width=size.height=available<28 ? 0 : MIN(diameter,available);
         } else if (target==input || inflow || target==next) {
             size.width=MAX(diameter,CGRectGetWidth(target.bounds)+(target==input ? 0 : 8));
         } else if (biz) {
@@ -462,12 +521,15 @@ static void HGALandscapeApplyView(UIView *root) {
                     CGRect right=[nav convertRect:nav.bounds toView:title.superview];
                     if (CGRectGetMinX(right)>CGRectGetMaxX(arrow))edge=MIN(edge,CGRectGetMinX(right)-12);
                 }
-                HGALandscapePositionLabel(state,(UILabel *)title,CGRectGetMaxX(arrow)+14,edge,5);
-            }
+                CGFloat start=CGRectGetMaxX(arrow)+14;
+                CGRect slot=CGRectMake(start,arrow.origin.y,MAX(0,edge-start),arrow.size.height);
+                HGALandscapePositionLabel(state,(UILabel *)title,slot,NO);
+            } else HGALandscapePositionLabel(state,nil,CGRectZero,NO);
         } else if (target==input) {
-            UILabel *placeholder=(id)HGAViewGetter(root,"danmakuInputLabel",input);
-            if ([placeholder isKindOfClass:UILabel.class] && placeholder.superview==input)
-                HGALandscapePositionLabel(state,placeholder,CGRectGetMinX(frame)+10,CGRectGetMaxX(frame)-10,0);
+            UILabel *placeholder=HGALandscapeInputLabel(root,input);
+            CGRect slot=[input convertRect:frame toView:placeholder.superview];
+            slot=CGRectInset(slot,MIN(10,CGRectGetWidth(slot)/2),0);
+            HGALandscapePositionLabel(state,placeholder,slot,YES);
         }
     }
     [CATransaction commit];

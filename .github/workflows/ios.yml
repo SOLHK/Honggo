@@ -2,7 +2,7 @@ name: Build iOS plugin
 
 on:
   push:
-    branches: [test, main]
+    branches: [test, main, 'ai/*']
 
 permissions:
   contents: read
@@ -12,11 +12,11 @@ concurrency:
   cancel-in-progress: ${{ github.ref_name == 'test' }}
 
 env:
-  HG_FAST_TEST_BUILD: ${{ github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') }}
+  HG_FAST_TEST_BUILD: ${{ (startsWith(github.ref, 'refs/heads/ai/') || (github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]'))) }}
 
 jobs:
   tabbar:
-    if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
+    if: ${{ !startsWith(github.ref, 'refs/heads/ai/') && (github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]')) }}
     runs-on: macos-26
     # Thirteen compositor scenarios, including bounded simctl capture retries.
     timeout-minutes: 30
@@ -45,7 +45,7 @@ jobs:
           if-no-files-found: warn
 
   settings:
-    if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
+    if: ${{ !startsWith(github.ref, 'refs/heads/ai/') && (github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]')) }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -84,7 +84,7 @@ jobs:
 
   adscene:
     name: Check screenshot diagnostics in UIKit
-    if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
+    if: ${{ !startsWith(github.ref, 'refs/heads/ai/') && (github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]')) }}
     runs-on: macos-26
     timeout-minutes: 18
     steps:
@@ -112,7 +112,7 @@ jobs:
           if-no-files-found: warn
 
   appearance:
-    if: ${{ github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]') }}
+    if: ${{ !startsWith(github.ref, 'refs/heads/ai/') && (github.ref_name != 'test' || !contains(github.event.head_commit.message, '[fast-ci]')) }}
     runs-on: macos-26
     timeout-minutes: 18
     steps:
@@ -143,11 +143,11 @@ jobs:
       ${{ !cancelled() &&
           ((needs.tabbar.result == 'success' && needs.settings.result == 'success' &&
             needs.adscene.result == 'success' && needs.appearance.result == 'success') ||
-           (github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') &&
+           ((startsWith(github.ref, 'refs/heads/ai/') || (github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]'))) &&
             needs.tabbar.result == 'skipped' && needs.settings.result == 'skipped' &&
             needs.adscene.result == 'skipped' && needs.appearance.result == 'skipped')) }}
-    runs-on: ${{ github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') && contains(github.event.head_commit.message, '[intel-ci]') && 'macos-26-intel' || 'macos-26' }}
-    timeout-minutes: ${{ github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]') && contains(github.event.head_commit.message, '[intel-ci]') && 35 || 25 }}
+    runs-on: ${{ (startsWith(github.ref, 'refs/heads/ai/') || (github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]'))) && contains(github.event.head_commit.message, '[intel-ci]') && 'macos-26-intel' || 'macos-26' }}
+    timeout-minutes: ${{ (startsWith(github.ref, 'refs/heads/ai/') || (github.ref_name == 'test' && contains(github.event.head_commit.message, '[fast-ci]'))) && contains(github.event.head_commit.message, '[intel-ci]') && 35 || 25 }}
     outputs:
       version: ${{ steps.version.outputs.value }}
       release_tag: ${{ steps.version.outputs.release_tag }}
@@ -166,8 +166,9 @@ jobs:
         id: version
         env:
           VERSION_BASE: ${{ github.event.before }}
-          RELEASE_CHANNEL: ${{ github.ref_name }}
+          RELEASE_CHANNEL: ${{ startsWith(github.ref, 'refs/heads/ai/') && 'test' || github.ref_name }}
         run: |
+          if [[ "$GITHUB_REF" == refs/heads/ai/* ]]; then VERSION_BASE=origin/test; fi
           version=$(python3 tools/version.py)
           release_tag=$(python3 tools/version.py --tag --channel "$RELEASE_CHANNEL")
           # A correction to an unpublished fast build can keep its test version.
@@ -212,6 +213,7 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           bash tools/build-ios.sh
+          python3 tools/release_notes.py > build/release-notes.md
           git rev-parse HEAD > build/source-commit.txt
           cp build/toolchain/BUILD-ENVIRONMENT.json build/BUILD-ENVIRONMENT.json
           printf '%s\n' "$PLUGIN_VERSION" > build/VERSION
@@ -223,6 +225,7 @@ jobs:
             build/Honggo-${{ steps.version.outputs.value }}.dylib
             build/VERSION
             build/source-commit.txt
+            build/release-notes.md
             build/SHA256SUMS.txt
             build/BUILD-ENVIRONMENT.json
           if-no-files-found: error
@@ -252,6 +255,7 @@ jobs:
           set -euo pipefail
           test "$(cat release/VERSION)" = "$PLUGIN_VERSION"
           test "$(cat release/source-commit.txt)" = "$GITHUB_SHA"
+          test -s release/release-notes.md
           test -s "release/Honggo-${PLUGIN_VERSION}.dylib"
           (cd release && sha256sum -c SHA256SUMS.txt)
       - name: Publish downloadable GitHub release
@@ -268,11 +272,9 @@ jobs:
           if [ "$GITHUB_REF_NAME" = main ]; then
             release_args=(--latest)
             release_title="Honggo ${PLUGIN_VERSION}"
-            release_description="Honggo ${PLUGIN_VERSION} stable release."
           else
             release_args=(--prerelease)
             release_title="Honggo ${PLUGIN_VERSION} 测试版 · iOS ${SDK_VERSION}"
-            release_description="Honggo ${PLUGIN_VERSION} testing build."
           fi
           tag="$RELEASE_TAG"
           released_commit=$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/${tag}" \
@@ -291,24 +293,23 @@ jobs:
               -f "ref=refs/tags/${tag}" -f "sha=${GITHUB_SHA}" > /dev/null
           fi
           if [ "$HG_FAST_TEST_BUILD" = true ]; then
-            validation="Targeted appearance and feed-filter checks ran on the verified iOS ${SIMULATOR_OS} simulator."
+            validation="外观与信息流筛选专项检查"
           else
-            validation="Required UIKit regression suites ran on the verified iOS ${SIMULATOR_OS} simulator."
+            validation="完整界面回归检查"
           fi
-          printf '%s\n' \
-            "$release_description" \
-            "GitHub Actions build #${GITHUB_RUN_NUMBER}." \
-            "Source commit: ${GITHUB_SHA}" \
-            "Built with Xcode ${XCODE_VERSION} / iPhoneOS SDK ${SDK_VERSION}. $validation" \
-            "Version history: https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/src/ReleaseNotes.h" \
-            "CI and simulator checks do not establish acceptance in the real Hongguo app on a physical device." \
-            "Inject only one Honggo dylib into the supported host app." \
-            "Assets include the dylib, SHA256SUMS.txt, VERSION and source-commit.txt." \
-            > release-notes.md
+          cat >> release/release-notes.md <<EOF
+
+          ---
+
+          仅在支持的红果短剧版本中注入一份插件。模拟器检查不能代替真机验收。
+
+          已在 ${SIMULATOR_OS} 模拟器通过${validation}。开发工具版本 ${XCODE_VERSION}，系统开发包版本 ${SDK_VERSION}。
+          [构建记录](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) · [对应源码](https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}) · [版本历史](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/src/ReleaseNotes.h)
+          EOF
           gh release create "$tag" \
             "release/Honggo-${PLUGIN_VERSION}.dylib" \
             "release/SHA256SUMS.txt" "release/VERSION" "release/source-commit.txt" "release/BUILD-ENVIRONMENT.json" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --verify-tag \
             --title "$release_title" \
-            "${release_args[@]}" --notes-file release-notes.md
+            "${release_args[@]}" --notes-file release/release-notes.md

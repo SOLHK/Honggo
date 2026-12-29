@@ -72,6 +72,7 @@
 @property(nonatomic,strong) UIImageView *danmakuBtnView;
 @property(nonatomic,strong) UIView *danmakuInputView;
 @property(nonatomic,strong) UIView *danmakuInputBGView;
+@property(nonatomic,strong) UILabel *danmakuInputLabel;
 @property(nonatomic,readonly) UIImageView *likeIcon;
 @property(nonatomic,readonly) UILabel *likeCountLabel;
 @property(nonatomic) BOOL fixtureSwitchHidden;
@@ -276,6 +277,8 @@ static void RunLandscapeChromeChecks(SSTabBarController *host) {
     [interactions.danmakuInputView addSubview:nativeInputPaint];
     UILabel *placeholder=[[UILabel alloc] initWithFrame:CGRectInset(interactions.danmakuInputView.bounds,12,0)];
     placeholder.text=@"发条友善的弹幕吧";
+    placeholder.font=[UIFont systemFontOfSize:14];
+    CGRect originalPlaceholder=placeholder.frame;
     [interactions.danmakuInputView addSubview:placeholder];
     [interactions addSubview:interactions.danmakuInputView];
 
@@ -289,7 +292,7 @@ static void RunLandscapeChromeChecks(SSTabBarController *host) {
     [bottom addSubview:stack];
     info.bottomRightView=bottom;
     [bottomGroup addSubview:bottom];
-    UISlider *progress=[[UISlider alloc] initWithFrame:CGRectMake(43,267,734,34)];
+    UISlider *progress=[[UISlider alloc] initWithFrame:CGRectMake(100,271,677,34)];
     [page addSubview:progress];
 
     CGRect nextFrame=next.frame,progressFrame=progress.frame,originalInputFrame=interactions.danmakuInputView.frame;
@@ -320,6 +323,15 @@ static void RunLandscapeChromeChecks(SSTabBarController *host) {
     Check(Find(top,identifier)==backGlass && CGRectEqualToRect(backGlass.frame,previousBackFrame) &&
         CGRectEqualToRect(info.titleL.frame,titleFrame) && [info.titleL.text isEqual:longTitle] && !info.titleL.hidden,
         @"a long native title remains visible without widening the back arrow glass");
+    for (NSUInteger i=0;i<10;i++) {
+        CGRect refreshed=info.titleL.frame;
+        refreshed.size.width=740+i;
+        info.titleL.frame=refreshed;
+        [info setVideoDataModel:longTitle];
+    }
+    Check(fabs(CGRectGetMidY(info.titleL.frame)-CGRectGetMidY(backGlass.frame))<0.1 &&
+        CGRectGetMaxX(info.titleL.frame)<=CGRectGetMinX(navigation.frame)-12,
+        @"width-only episode refreshes keep the title centered on Back and clear of navigation");
     UIView *likeGlass=Find(interactions.likeBtnView,identifier);
     UILabel *count=interactions.likeCountLabel;
     CGRect countInk=[count textRectForBounds:count.bounds limitedToNumberOfLines:count.numberOfLines];
@@ -339,6 +351,10 @@ static void RunLandscapeChromeChecks(SSTabBarController *host) {
         CGRectGetMinX(inputRect)-CGRectGetMaxX(switchGlass.frame)>=9.9 &&
         CGRectGetMinX(moreRect)-CGRectGetMaxX(shareGlass.frame)>=9.9,
         @"the share and more circles and the danmaku switch and input retain a gap within native hit geometry");
+    Check(CGRectGetMinX(placeholder.frame)>=CGRectGetMinX(inputGlass.frame)+10 &&
+        CGRectGetMaxX(placeholder.frame)<=CGRectGetMaxX(inputGlass.frame)-10 &&
+        fabs(CGRectGetMidX(placeholder.frame)-CGRectGetMidX(inputGlass.frame))<0.1,
+        @"the sole static placeholder follows the trimmed capsule even without a label getter");
     BOOL equalCircles=HGALandscapeFixtureIsCircle(switchGlass) && HGALandscapeFixtureIsCircle(shareGlass);
     UIView *lockGlass=Find(controls.screenLockBtn,identifier), *lightGlass=Find(brightness,identifier);
     CGRect lockRect=[lockGlass convertRect:lockGlass.bounds toView:controls], lightRect=[lightGlass convertRect:lightGlass.bounds toView:controls];
@@ -397,6 +413,42 @@ static void RunLandscapeChromeChecks(SSTabBarController *host) {
     [next sendActionsForControlEvents:UIControlEventTouchUpInside];
     [inflow sendActionsForControlEvents:UIControlEventTouchUpInside];
 
+    // Compact 7.5.1 layout: next and Like share a column, 40pt apart.
+    CGRect compactNext=CGRectMake(34,272,32,32);
+    next.frame=compactNext;
+    [next setTitle:nil forState:UIControlStateNormal];
+    [next setImage:[UIImage systemImageNamed:@"forward.end.fill"] forState:UIControlStateNormal];
+    UIView *wrapper=[[UIView alloc] initWithFrame:CGRectMake(4,2,138,28)];
+    [interactions.danmakuInputView addSubview:wrapper];
+    CGRect nestedFrame=CGRectMake(0,1,138,22);
+    UILabel *nested=[[UILabel alloc] initWithFrame:nestedFrame];
+    nested.text=placeholder.text;
+    nested.font=placeholder.font;
+    interactions.danmakuInputLabel=nested;
+    [wrapper addSubview:nested];
+    [placeholder removeFromSuperview];
+    for (NSUInteger i=0;i<3;i++) {
+        HGAppearanceProcessView(info);
+        [interactions refreshUI];
+    }
+    UIView *nextGlass=Find(next,identifier);
+    CGRect upper=[nextGlass convertRect:nextGlass.bounds toView:info];
+    CGRect lower=[likeGlass convertRect:likeGlass.bounds toView:info];
+    Check(nextGlass && CGRectGetMinY(lower)-CGRectGetMaxY(upper)>=4 &&
+        CGRectGetWidth(upper)==CGRectGetHeight(upper) && CGRectGetWidth(upper)>=32 &&
+        CGRectEqualToRect(next.frame,compactNext) && CGRectEqualToRect(progress.frame,progressFrame) &&
+        [controls hitTest:next.center withEvent:nil]==next && HGALandscapeFixtureIsCircle(likeGlass),
+        @"compact next and Like glass stay apart without displacing the playback row or changing its hit target");
+    CGRect nestedRect=[nested convertRect:nested.bounds toView:interactions.danmakuInputView];
+    Check(CGRectEqualToRect(placeholder.frame,originalPlaceholder) &&
+        CGRectContainsRect(CGRectInset(inputGlass.frame,10,0),nestedRect) &&
+        fabs(CGRectGetMidY(nestedRect)-CGRectGetMidY(inputGlass.frame))<0.1,
+        @"a replacement nested danmaku label uses the final capsule coordinates and releases the old label");
+    next.frame=nextFrame;
+    HGAppearanceProcessView(info);
+    Check(CGRectGetWidth(nextGlass.bounds)>=CGRectGetWidth(nextFrame) && CGRectGetHeight(likeGlass.bounds)==44,
+        @"a wide next-episode control regains its full capsule after compact playback");
+
     [controls updateScreenLockButtonStyle];
     volume.hidden=YES;
     Check(controls.screenLockBtn.hidden && Find(controls.screenLockBtn,identifier).superview==controls.screenLockBtn &&
@@ -404,7 +456,8 @@ static void RunLandscapeChromeChecks(SSTabBarController *host) {
         @"landscape lock and volume glass follow their native owners when hidden");
     HGAppearanceSet(@"player.controlsGlass",@NO,nil);
     for(UIView *root in @[info,navigation,controls,volume,inflow,interactions,bottom]) HGAppearanceProcessView(root);
-    Check(!Find(page,identifier) && fabs(info.titleL.frame.origin.x-56)<0.1 && !((UIButton *)bottom.resolutionBtn).titleLabel.hidden && [next.backgroundColor isEqual:UIColor.darkGrayColor] && action.taps==2 &&
+    Check(!Find(page,identifier) && CGRectEqualToRect(info.titleL.frame,CGRectMake(56,13,749,26)) &&
+        CGRectEqualToRect(nested.frame,nestedFrame) && !((UIButton *)bottom.resolutionBtn).titleLabel.hidden && [next.backgroundColor isEqual:UIColor.darkGrayColor] && action.taps==2 &&
         stack.arrangedSubviews.count==3 && volume.clipsToBounds && volume.opaque && !nativeInputPaint.hidden &&
         [volume.backgroundColor isEqual:UIColor.systemTealColor] &&
         CGRectEqualToRect(interactions.likeCountLabel.frame,originalCountFrame) &&

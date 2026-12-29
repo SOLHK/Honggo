@@ -1,6 +1,6 @@
 # Honggo
 
-红果短剧去广告与原生液态玻璃界面增强插件（iOS dylib），当前 `main` 源码版本 **2.0.2**（适配红果 7.5.1）；已发布的正式版本以 Releases 为准。
+红果短剧去广告与原生液态玻璃界面增强插件（iOS dylib），当前 `main` 源码版本 **2.0.3**（适配红果 7.5.1）；已发布的正式版本以 Releases 为准。
 
 📢 [Naloia 官网](https://naloia.com/) · **官方频道：** [Telegram @Naloiafeed](https://t.me/Naloiafeed) · 新版本会优先在频道发布，后续再同步推送至 GitHub。插件更新、功能公告与最新动态请以频道为准。
 
@@ -8,7 +8,7 @@
 
 **[下载 Honggo 正式版](https://github.com/SOLHK/Honggo/releases/latest)** · [全部版本与测试版](https://github.com/SOLHK/Honggo/releases)
 
-在正式版发布页的 Assets 中下载与发布版本同名的 `Honggo-<版本号>.dylib`（2.0.2 构建通过后对应 `Honggo-2.0.2.dylib`）。这是注入签名工具使用的插件文件，不是独立 iOS App，也不是 Source code ZIP。升级时移除旧的 Honggo / HongguoGlass，仅注入一份新插件。
+在正式版发布页的 Assets 中下载与发布版本同名的 `Honggo-<版本号>.dylib`（2.0.3 构建通过后对应 `Honggo-2.0.3.dylib`）。这是注入签名工具使用的插件文件，不是独立 iOS App，也不是 Source code ZIP。升级时移除旧的 Honggo / HongguoGlass，仅注入一份新插件。
 
 - **测试版源码和适配说明：** [test 分支](https://github.com/SOLHK/Honggo/tree/test)
 - **正式版源码：** [main 分支](https://github.com/SOLHK/Honggo/tree/main)
@@ -16,6 +16,11 @@
 - **发布规则：** 自动编译、外观与原有 UIKit 回归、配置校验和插件检查全部成功后，Actions 才发布对应产物；`main` 发布无后缀正式版，`test` 发布 Pre-release。真实红果 App 的使用体验仍需真机验收。
 
 可下载版本以 Releases 为准。源码已经增加某功能，不代表对应安装包已发布；请核对发布页的版本、`source-commit.txt` 和 `SHA256SUMS.txt`。
+
+## 2.0.3 更新
+
+- 修复横屏播放时剧名和集数下移的问题，使标题与返回按钮对齐。
+- 紧凑布局下拉开「下一集」和点赞按钮的玻璃间距，弹幕提示文字在输入框内居中显示。
 
 ## 2.0.2 更新
 
