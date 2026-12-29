@@ -2,7 +2,7 @@ name: Build iOS plugin
 
 on:
   push:
-    branches: [test, main, 'ai/*']
+    branches: [test, main, 'ai/*', '!ai/honggo-ipad-regression']
 
 permissions:
   contents: read

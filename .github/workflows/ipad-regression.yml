@@ -1,0 +1,29 @@
+name: iPad split pane regression
+on:
+  push:
+    branches: [ai/honggo-ipad-regression]
+permissions:
+  contents: read
+jobs:
+  ipad:
+    runs-on: xcode-27
+    timeout-minutes: 22
+    env:
+      BASE: 209dbcdd93fd0e35febe7937d559ef2f14edec86
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate source and simulator
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse origin/test)" = "$BASE"
+          git merge-base --is-ancestor "$BASE" HEAD
+          git archive "$BASE" src | tar -x -C "$RUNNER_TEMP"
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+      - name: Require both defects on the unmodified source
+        run: bash tests/ipad/run.sh baseline "$RUNNER_TEMP/src" "$BASE"
+      - name: Require clean results with identical tests
+        run: bash tests/ipad/run.sh candidate "$GITHUB_WORKSPACE/src" "$GITHUB_SHA"

@@ -403,7 +403,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
     } else if ([className isEqual:@"SSShortVideoBottomInsertView"] && selector==sel_registerName("bottomContainerViewWidth") &&
                !strcmp(encoding,"d16@0:8")) {
         replacement=imp_implementationWithBlock(^CGFloat(UIView *tray) {
-            if(!HGAPadResizingForComments(tray))return ((CGFloat(*)(id,SEL))original)(tray,selector);
+            if(!HGAPadResizingForCommentsOrEpisodes(tray))return ((CGFloat(*)(id,SEL))original)(tray,selector);
             id previous=HGAPadEpisodeWidthUI;
             HGAPadEpisodeWidthUI=HGReadObjectGetter(HGReadObjectGetter(tray,"vcContext"),"uiContext");
             @try { return ((CGFloat(*)(id,SEL))original)(tray,selector); }
@@ -413,7 +413,7 @@ static void HGAHook(Class cls, SEL selector, const char *encoding, BOOL controll
                selector==sel_registerName("refreshLeftContainerViewLayoutForResizing") && !strcmp(encoding,"v16@0:8")) {
         replacement=imp_implementationWithBlock(^(UIView *left) {
             BOOL hot=NO,expanded=NO;
-            if(!HGAPadResizingForComments(left) || !HGABoolGetter(left,@"hasVisibleHotComment",&hot) || !hot ||
+            if(!HGAPadResizingForCommentsOrEpisodes(left) || !HGABoolGetter(left,@"hasVisibleHotComment",&hot) || !hot ||
                !HGABoolGetter(left,@"titleHasExpanded",&expanded) || expanded) {
                 ((void(*)(id,SEL))original)(left,selector);
                 return;

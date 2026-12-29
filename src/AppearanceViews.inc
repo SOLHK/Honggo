@@ -3765,15 +3765,21 @@ static CGRect HGAPadAvoidanceFrame(id component,id model,CGRect defaultFrame,CGR
 // still lays out the right-hand controls and progress rail in the left pane.
 static __weak id HGAPadEpisodeWidthUI;
 
-static BOOL HGAPadResizingForComments(UIView *view) {
+static BOOL HGAPadResizingForCommentsOrEpisodes(UIView *view) {
     if(!NSThread.isMainThread)return NO;
     UIWindow *window=view.window;
     CGSize size=window.bounds.size;
     if(size.height<600 || size.width<=size.height || !HGAppearanceEnabled() ||
        HGAPadWindowHasNativeRotation(window))return NO;
     UIViewController *owner=HGAOwner(view);
-    return HGAPadOwnerSupportsVideoLayout(owner) && !HGAPadNativeListRotation(owner) &&
-        HGAPadSplitHostedCommentController(HGAPadSplitSecondaryInController(owner,NULL))!=nil;
+    if(!HGAPadOwnerSupportsVideoLayout(owner) || HGAPadNativeListRotation(owner))return NO;
+    UIViewController *secondary=HGAPadSplitSecondaryInController(owner,NULL);
+    if(HGAPadSplitHostedCommentController(secondary))return YES;
+    // Scope only the two metadata hooks to the visible episodes sheet. Leave
+    // comment dismissal, the video viewport and unrelated navigation stacks alone.
+    if(![secondary isKindOfClass:UINavigationController.class])return NO;
+    UIViewController *top=((UINavigationController *)secondary).topViewController;
+    return [HGAPanelKind(top) isEqual:@"episodes"];
 }
 
 static CGSize HGAPadVideoSize(id component, SEL selector) {
