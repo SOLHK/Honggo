@@ -27,6 +27,8 @@
     HGInstallAppearance();
     HGAppearanceApply(@{@"enabled":@YES,@"player.landscapeSplitMovesVideo":@NO},nil);
     self.records=[NSMutableArray array];
+    NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    [NSFileManager.defaultManager removeItemAtURL:[docs URLByAppendingPathComponent:@"split.json"] error:nil];
     self.window=[[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.list=[HGAPadRotationListFixture new];
     self.list.listPlayer=[HGAPadRotationPlayerFixture new];

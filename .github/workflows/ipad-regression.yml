@@ -7,8 +7,9 @@ permissions:
 jobs:
   ipad:
     runs-on: xcode-27
-    timeout-minutes: 22
+    timeout-minutes: 40
     env:
+      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
       BASE: 209dbcdd93fd0e35febe7937d559ef2f14edec86
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -23,7 +24,30 @@ jobs:
           git archive "$BASE" src | tar -x -C "$RUNNER_TEMP"
           xcodebuild -version
           xcrun --sdk iphonesimulator --show-sdk-version
+      - name: Select provisioned iPad Pro on runtime 27.0
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          devices=json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-0"]
+          device=next(d for d in devices if d["name"]=="iPad Pro 11-inch (M5)" and d["isAvailable"])
+          print("IPAD_ID="+device["udid"])' >> "$GITHUB_ENV"
+      - name: Build baseline simulator test targets
+        timeout-minutes: 8
+        run: bash tests/ipad/run.sh baseline build "$RUNNER_TEMP/src" "$BASE"
+      - name: Drive baseline gestures
+        timeout-minutes: 10
+        run: bash tests/ipad/run.sh baseline test
       - name: Require both defects on the unmodified source
-        run: bash tests/ipad/run.sh baseline "$RUNNER_TEMP/src" "$BASE"
+        timeout-minutes: 2
+        run: bash tests/ipad/run.sh baseline check
+      - name: Build candidate simulator test targets
+        timeout-minutes: 8
+        run: bash tests/ipad/run.sh candidate build "$GITHUB_WORKSPACE/src" "$GITHUB_SHA"
+      - name: Drive candidate gestures
+        timeout-minutes: 10
+        run: bash tests/ipad/run.sh candidate test
       - name: Require clean results with identical tests
-        run: bash tests/ipad/run.sh candidate "$GITHUB_WORKSPACE/src" "$GITHUB_SHA"
+        timeout-minutes: 2
+        run: bash tests/ipad/run.sh candidate check
