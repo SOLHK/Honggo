@@ -7,9 +7,10 @@ permissions:
 jobs:
   ipad:
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 35
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+      PHASE: baseline
       BASE: 209dbcdd93fd0e35febe7937d559ef2f14edec86
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -33,21 +34,35 @@ jobs:
           devices=json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-0"]
           device=next(d for d in devices if d["name"]=="iPad Pro 11-inch (M5)" and d["isAvailable"])
           print("IPAD_ID="+device["udid"])' >> "$GITHUB_ENV"
-      - name: Build baseline simulator test targets
+      - name: Build selected simulator test targets
+        id: build
         timeout-minutes: 8
-        run: bash tests/ipad/run.sh baseline build "$RUNNER_TEMP/src" "$BASE"
-      - name: Drive baseline gestures
-        timeout-minutes: 10
-        run: bash tests/ipad/run.sh baseline test
-      - name: Require both defects on the unmodified source
+        run: |
+          if [[ "$PHASE" == baseline ]]; then
+            bash tests/ipad/run.sh baseline build "$RUNNER_TEMP/src" "$BASE"
+          else
+            bash tests/ipad/run.sh candidate build "$GITHUB_WORKSPACE/src" "$GITHUB_SHA"
+          fi
+      - name: Drive split gestures
+        id: gestures
+        timeout-minutes: 15
+        run: bash tests/ipad/run.sh "$PHASE" test
+      - name: Extract XCTest assertions
+        if: always() && steps.build.outcome != 'skipped'
         timeout-minutes: 2
-        run: bash tests/ipad/run.sh baseline check
-      - name: Build candidate simulator test targets
-        timeout-minutes: 8
-        run: bash tests/ipad/run.sh candidate build "$GITHUB_WORKSPACE/src" "$GITHUB_SHA"
-      - name: Drive candidate gestures
-        timeout-minutes: 10
-        run: bash tests/ipad/run.sh candidate test
-      - name: Require clean results with identical tests
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          TEST_OUTCOME: ${{ steps.gestures.outcome }}
+        run: bash tests/ipad/run.sh "$PHASE" assertions
+      - name: Collect measurements and check selected phase
+        if: always() && steps.build.outcome == 'success'
         timeout-minutes: 2
-        run: bash tests/ipad/run.sh candidate check
+        run: bash tests/ipad/run.sh "$PHASE" check
+      - name: Preserve iPad regression evidence
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: ipad-${{ env.PHASE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/split-${{ env.PHASE }}/evidence/
+          retention-days: 7
+          if-no-files-found: error
