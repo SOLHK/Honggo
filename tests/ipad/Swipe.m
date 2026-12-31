@@ -16,7 +16,7 @@
         return size.width>size.height && size.height>=600 && [status.label isEqualToString:@"ready"];
     }];
     XCTestExpectation *startup=[[XCTNSPredicateExpectation alloc] initWithPredicate:ready object:app];
-    XCTWaiterResult startupResult=[XCTWaiter waitForExpectations:@[startup] timeout:30];
+    XCTWaiterResult startupResult=[XCTWaiter waitForExpectations:@[startup] timeout:90];
     XCTAssertEqual(startupResult,XCTWaiterResultCompleted,
         @"Landscape ready timeout: window=%@ app=%@ status=%@",
         window.exists ? NSStringFromCGRect(window.frame) : @"missing",
@@ -29,15 +29,15 @@
             i+1,i<4 ? @"episodes" : @"comment",
             close ? @"close" : @"open",cancel ? @"cancel" : @"finish"];
         XCUICoordinate *edge=[[window coordinateWithNormalizedOffset:CGVectorMake(1,0.4)]
-            coordinateWithOffset:CGVectorMake(close ? -366 : -16,0)];
+            coordinateWithOffset:CGVectorMake(close ? -366 : -28,0)];
         CGFloat delta=(close ? 1 : -1)*(cancel ? 105 : 340);
         NSLog(@"Gesture %@ dx=%.0f",gesture,delta);
         [edge pressForDuration:0.12 thenDragToCoordinate:[edge coordinateWithOffset:CGVectorMake(delta,0)]
-            withVelocity:450 thenHoldForDuration:0.1];
+            withVelocity:270 thenHoldForDuration:0.1];
         NSString *expected=[NSString stringWithFormat:@"done-%d",i+1];
         NSPredicate *predicate=[NSPredicate predicateWithFormat:@"label == %@",expected];
         XCTestExpectation *done=[[XCTNSPredicateExpectation alloc] initWithPredicate:predicate object:status];
-        XCTWaiterResult result=[XCTWaiter waitForExpectations:@[done] timeout:10];
+        XCTWaiterResult result=[XCTWaiter waitForExpectations:@[done] timeout:30];
         XCTAssertEqual(result,XCTWaiterResultCompleted,
             @"Gesture %@ timeout: expected=%@ actual=%@ dx=%.0f window=%@",
             gesture,expected,status.exists ? status.label : @"missing",delta,

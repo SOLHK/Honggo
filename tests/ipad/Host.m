@@ -18,13 +18,41 @@ static CGFloat HGEdgeVisibility(UIView *view, UIWindow *window, CGRect *visible)
         if(p.masksToBounds)
             rect=CGRectIntersection(rect,[p convertRect:p.bounds toLayer:root]);
         if(CGRectIsEmpty(rect) || CGRectIsNull(rect))return 0;
-        if(p==root) {
+        if(p==root || p.modelLayer==window.layer) {
             if(visible)*visible=rect;
             return alpha;
         }
     }
     return 0;
 }
+
+// Preserve normal delivery. Record only the synthetic simulator touch path.
+static void HGEdgeTrace(NSString *message) {
+    static NSFileHandle *file;
+    if(!file) {
+        NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+        NSURL *url=[docs URLByAppendingPathComponent:@"edge-touch.txt"];
+        [NSFileManager.defaultManager createFileAtPath:url.path contents:nil attributes:nil];
+        file=[NSFileHandle fileHandleForWritingAtPath:url.path];
+    }
+    [file writeData:[[message stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]];
+}
+@interface HGEdgeWindow : UIWindow @end
+@implementation HGEdgeWindow
+- (void)sendEvent:(UIEvent *)event {
+    if(event.type==UIEventTypeTouches)for(UITouch *touch in event.allTouches) {
+        CGPoint p=[touch locationInView:self];
+        HGEdgeTrace([NSString stringWithFormat:@"touch %ld %.2f %.2f %@",(long)touch.phase,
+            p.x,p.y,NSStringFromClass(touch.view.class)]);
+    }
+    [super sendEvent:event];
+}
+@end
+
+@interface HGEdgeList : HGAPadRotationListFixture @end
+@implementation HGEdgeList
+- (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return UIRectEdgeRight; }
+@end
 
 @interface HGEdgeScene : UIResponder <UIWindowSceneDelegate,UIGestureRecognizerDelegate>
 @property(nonatomic,strong) UIWindow *window;
@@ -40,6 +68,7 @@ static CGFloat HGEdgeVisibility(UIView *view, UIWindow *window, CGRect *visible)
 @property(nonatomic,strong) NSFileHandle *trace;
 @property(nonatomic) CGFloat maxModelDrift, previousOffset;
 @property(nonatomic) CGSize readySize;
+@property(nonatomic) CGPoint touchStart;
 @property(nonatomic) NSUInteger readyFrames, panelFrames;
 @property(nonatomic) BOOL ready, unrelatedOK, disabledOK, finished;
 @property(nonatomic,strong) NSMutableArray *records;
@@ -62,14 +91,15 @@ static CGFloat HGEdgeVisibility(UIView *view, UIWindow *window, CGRect *visible)
     NSURL *traceURL=[docs URLByAppendingPathComponent:@"frames.jsonl"];
     [NSFileManager.defaultManager createFileAtPath:traceURL.path contents:nil attributes:nil];
     self.trace=[NSFileHandle fileHandleForWritingAtPath:traceURL.path];
-    self.window=[[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
-    self.list=[HGAPadRotationListFixture new];
+    self.window=[[HGEdgeWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    self.list=[HGEdgeList new];
     self.list.listPlayer=[HGAPadRotationPlayerFixture new];
     FQVShortVideoListVCUIComponent *ui=[FQVShortVideoListVCUIComponent new];
     ui.viewController=self.list;
     self.list.listPlayer.uiComponent=ui;
     self.window.rootViewController=self.list;
     [self.window makeKeyAndVisible];
+    [self.list setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
     self.status=[[UILabel alloc] initWithFrame:CGRectMake(60,50,300,50)];
     self.status.accessibilityIdentifier=@"result";
     self.status.text=@"waiting-landscape";
@@ -98,6 +128,7 @@ static CGFloat HGEdgeVisibility(UIView *view, UIWindow *window, CGRect *visible)
     [self.window addGestureRecognizer:pan];
     self.link=[CADisplayLink displayLinkWithTarget:self selector:@selector(sample:)];
     [self.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    HGEdgeTrace(@"scene activated");
     [self saveReport];
 }
 - (void)saveReport {
@@ -119,13 +150,23 @@ static CGFloat HGEdgeVisibility(UIView *view, UIWindow *window, CGRect *visible)
     if(![data writeToURL:self.reportURL atomically:YES])self.status.text=@"report-write-failed";
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
-    if(!self.ready || self.sampling || self.returning || self.finished)return NO;
-    if(self.opened)return CGRectContainsPoint(self.panel.view.bounds,[touch locationInView:self.panel.view]);
-    return [touch locationInView:self.window].x>=self.window.bounds.size.width-32;
+    self.touchStart=[touch locationInView:self.window];
+    BOOL allowed=self.ready && !self.sampling && !self.returning && !self.finished &&
+        (self.opened ? CGRectContainsPoint(self.panel.view.bounds,[touch locationInView:self.panel.view])
+                     : self.touchStart.x>=self.window.bounds.size.width-32);
+    HGEdgeTrace([NSString stringWithFormat:@"receive %.2f width %.2f open %d allowed %d",
+        self.touchStart.x,self.window.bounds.size.width,self.opened,allowed]);
+    return allowed;
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
-    CGPoint velocity=[(UIPanGestureRecognizer *)gesture velocityInView:self.window];
-    return fabs(velocity.x)>fabs(velocity.y) && (self.opened ? velocity.x>0 : velocity.x<0);
+    UIPanGestureRecognizer *pan=(UIPanGestureRecognizer *)gesture;
+    CGPoint d=[pan translationInView:self.window], v=[pan velocityInView:self.window];
+    CGPoint p=[pan locationInView:self.window];
+    if(fabs(d.x)+fabs(d.y)<1)d=CGPointMake(p.x-self.touchStart.x,p.y-self.touchStart.y);
+    if(fabs(d.x)+fabs(d.y)<1)d=v;
+    BOOL allowed=fabs(d.x)>fabs(d.y) && (self.opened ? d.x>0 : d.x<0);
+    HGEdgeTrace([NSString stringWithFormat:@"begin dx %.2f dy %.2f vx %.2f allowed %d",d.x,d.y,v.x,allowed]);
+    return allowed;
 }
 - (void)mount:(UIViewController *)child {
     self.panel=[[FQVSplitSecondaryViewController alloc] initWithRootViewController:child];

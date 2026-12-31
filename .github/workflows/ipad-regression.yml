@@ -7,7 +7,7 @@ permissions:
 jobs:
   ipad:
     runs-on: xcode-27
-    timeout-minutes: 35
+    timeout-minutes: 42
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
       PHASE: baseline
@@ -43,9 +43,12 @@ jobs:
           else
             bash tests/ipad/run.sh candidate build "$GITHUB_WORKSPACE/src" "$GITHUB_SHA"
           fi
+      - name: Boot the selected device before launching XCTest
+        timeout-minutes: 6
+        run: xcrun simctl bootstatus "$IPAD_ID" -b
       - name: Drive split gestures
         id: gestures
-        timeout-minutes: 15
+        timeout-minutes: 18
         run: bash tests/ipad/run.sh "$PHASE" test
       - name: Extract XCTest assertions
         if: always() && steps.build.outcome != 'skipped'
